@@ -7362,3 +7362,50 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 2 | 机制通路存活（Linux 变异）+ 范围内测试 | 变异"接收端的本机 pane 按 Windows 编码"（`key_bytes` 改用 `encode_key_record`）在 Linux 上让 e2e 在 `:356` 超时失败（bash 不认 win32 编码）——接收端按自己的系统编码这一点有测试守着。还原后重建。fmt、`clippy exit 0`；Windows lib 859、console 16、e2e 202；Linux lib 843、e2e 197；全过。 | 干净（2/3） |
 | 3 | 逻辑正确与不变量 + 范围内测试 | 按键变成 pane 的字节只剩一处：`pane.rs` 的 `key_bytes`（私有，`press` 的本机分支）；平台编码器只被它调用；所有按键入口（当前窗口、同步输入、popup、`link watch` 收到的键、对方发来的 `Keys`、`link attach` 的客户端经 `press_active`）都走 `press`（`rg` 列出 10 处调用，全是 `press`/`press_active`）。fmt、`clippy exit 0`；Windows lib 859、console 16、e2e 202；Linux lib 843、e2e 197；全过。 | 干净（3/3），验收通过 |
 | CI | macOS CI（提交 5a77600）| `test (macos-latest)`：`an_exit_waits_until_the_output_is_read` 在 `:2617` 失败，`settle()` 在 `end()` 之后用了 33.9 ms，测试要 < 20 ms。**不是代码的问题**，依据：`ended` 为真时 `settle` 只做一次原子读、不睡眠（代码上无等待）；Windows 和 ubuntu 同一提交通过；这段 0.99.2 以来未改。34 ms 是负载高的 runner 挂起线程（推断）。按"能加固就加固"：让读线程一直在读（无 `end` 时会等满 500 ms），断言改为 < `EXIT_DRAIN_MOST / 2`，相差约 10 倍。本地连跑 5/5；变异"settle 忽略 end"仍在 `:2638` 失败。不重新计数。 | 非代码问题，检查已加固 |
+
+## 255. 另一台机器只有一个 pane 的窗口取这边终端的尺寸（`link-fit`）；老版本提示每 10 秒一次
+
+用户 2026-11-29："为啥mac上全屏pane，在这里打开只有一部分"；"是否可以加一条规则，如果pane是zoom的，就是全屏的，在本地显示自动适配到本地全屏，这个可以在设置里关掉"；"每个电脑都可以显示远程pane自动适配"；"改吧"。
+
+- 原因：另一台机器的会话按它在那边的尺寸显示（Mac 186×52，这边 303×72），"看不改尺寸"是 0.63 起的设计。字符终端没法缩放，适配只能改那边的尺寸。
+- 规则（相似问题：tmux `window-size latest`，"谁最后用按谁的尺寸"）：看的一方的客户端在看对方**只有一个 pane（单独或 zoom）**的窗口时，把自己的尺寸发过去（`ToServer::View`，oneof tag 6；`Answer.views` tag 7）；被看的一方 `stream_view` 把会话改成这个尺寸（只在 `window-size latest` 且没被手机 `web-fit` 占着时）；它自己的客户端一用，现有的 `fit_session` 就拿回；看的一方再用（按键、鼠标、改尺寸、命令），发现对方已拿回才再发——对方尺寸变化本身从不触发再发，两边不会来回抢。看别处、切到分屏窗口、客户端走掉、`link-fit off`：发"不再看"（cols 0），对方回到自己最后用过的客户端的尺寸；连接断了对方也自己回（`views_of_ended_feeds`）。分屏窗口不改。每台机器都既是看的一方也是被看的一方，同一份代码两个方向。
+- 选项：先叫 `remote-fit`；`config::tests::set_options` 抓到它让 `rem` 不再唯一指向 `remain-on-exit`（配置里的缩写会坏）。用全部 107 个选项名算：`remote-fit` 坏 1 个前缀，`link-fit`、`mirror-fit`、`fit-remote` 都是 0；取 `link-fit`（和 `link-*` 一族同名）。默认 on，设置看板可关。
+- 老版本提示（第 254 条只说一次，用户就没看到）：每 10 秒最多一次，写两边版本（"<机器> runs keepane 1.0.1, this one 1.0.3: update it…"）；`Answer.version` 记在镜像上。
+- 新 bug 评估：本机会话的尺寸规则不变（`fit_session` 未改，只多了一个调用方）；对方不收（老版本）时什么也不发；`manual`/`smallest`/`largest` 的机器不受影响。
+- 测试：e2e `a_one_pane_window_of_another_machine_takes_this_terminals_size`（两台 server：100×30 的客户端看 wb → wb 100×30；那边客户端按键 → 60×20，0.8 s 内不被拉回；这边按键 → 100×30；切到分屏会话 → wb 交还 60×20、split 尺寸不变；`link-fit off` → 不改）。4 个变异（忽略 `used`、对方变化也触发再发、分屏也适配、从不交还）各在对应断言失败。单元：老版本提示 10 s 后重复、带两边版本。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 范围内测试 | Windows e2e 202/203：新 e2e 在 `:17126` 失败（Mac 端按键后 15 s 未回到 60×20）。全量连跑复现到第二种形态："not pulled back by itself"，60×20 后 0.8 s 内又被拉回 100×30。**代码的问题**（竞态）：切换时回车的按下发了请求，紧接着的松开也是一次"使用"，这时对方的新形状还没回来，看到的仍是旧尺寸，被当成"已拿回"又发一次；负载高时第二次请求排在对方客户端的按键之后到达。修：对方的形状显示过所请求的尺寸（`applied`）之后，尺寸不同才算拿回；请求在路上不重发。新单元测试 `a_one_pane_window_there_is_asked_this_terminals_size_once` 逐步覆盖（请求在路上不重发、对方变化不触发、使用后才重发、分屏/关掉/客户端走掉交还、1.0.2 对方不收）；变异"去掉 applied"在 `:1837` 失败。全量 e2e 连跑 6 次 6/6 通过（50–74 s）。 | 有发现，重新计数 |
+
+### 255 补：从 Mac 打到 Windows 的 pane，回车成了 `m`
+
+用户 2026-11-29（验收进行中）："我在mac上现在无法远程win的pane，输入文字可以，但是回车之类的不行，我按回车输入m"。
+
+- 原因：Unix 控制台（`vtinput`）把每个字符记成"键码 0 + 字符"，回车是字符 13、键码 0。Windows 端按 win32-input-mode 编码，ConPTY 按键码读：键码 0 的 13 被当成 Ctrl+M，PSReadLine 打出 `m`。读字符的程序（cmd、测试的玩具 shell）一直当回车，所以以前的测试没抓到。1.0.1 以前 Mac 发 VT 字节，绕开了；`link watch` 从 Mac 打到 Windows、SSH 登到 Windows 的输入都一直有同样的问题（推断，未在机器上逐一验证）。这次是 1.0.2 让镜像打字也走了按键记录，暴露出来的回归。
+- 定性：结构缺陷——`KeyRecord` 约定为"Windows 控制台的记录"，会发字节的终端给出的记录没有键码；只有 win32 编码器需要键码（逻辑键这层的 `control_char_key` 早就能读无键码的控制字符）。修在用它的唯一一处：`keys::console_record` 给无键码的控制字符补上控制台的键码（回车、Tab、退格→VK_BACK 字符 8、Esc、Ctrl+字母、Ctrl+\ ] ^ _），Windows 的 `to_pane` 先过它再编码。有键码的记录（真 Windows 控制台）原样。只需更新 Windows 那一边，Mac 的 1.0.2 不用动。
+- 测试：单元 `a_control_character_gets_its_key_code_and_keeps_its_meaning`（全部 0x01–0x1f 和 0x7f，带不带 Alt，补键码前后 `key_from_record` 相同；文字和有键码的记录不变）；e2e `a_pane_of_another_machine_is_watched_live...` 加一段：在 pwsh（Unix 上 bash）pane 里用无键码的记录打 `echo via-bytes` + 字符 13，那一行要执行。变异"不补键码"让它在 `:356` 超时失败（原测试回车带 `vk: 13`，用玩具 shell，两样都绕开了这个 bug）。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 2 | 范围内测试 | fmt、`clippy exit 0`；Windows lib 861 / 2 ignored、console 16 / 1 ignored、e2e 203；Linux lib 845 / 2 ignored、e2e 198；全过；C 盘 159.7 GB。 | 干净（1/3） |
+| 3 | 静态一致性 + 范围内测试 | `link-fit` 在 config 的三张表（`:611` 可缩写、`:982` 可显示、`:1080` 可翻转）、设置、读取（`:1506`/`:1765`）、`optinfo`、man、两份 README、link.md 都在，名字一致；读它的只有 `remote_fit` 一处。fmt、`clippy exit 0`；Windows lib 861、console 16、e2e 203；Linux lib 845、e2e 198；全过。（用户这时要求键码的改法等他决定：本轮只跑测试，不改代码。） | 干净（2/3） |
+
+### 255 补 2：机器之间只传 keepane 自己的键（用户定的根治）
+
+用户 2026-11-29："为什么会缺少键码"；"那是我们协议的问题，不应该是从协议里区分吗？"；"而且这套协议是keepane用的，keepane负责翻译输入终端"；"改吧"。并要求记入全局规则："遇到问题要分析出问题的根源，优先从根源上解决，而不是从现象上解决"（已写进 ~/.claude/CLAUDE.md "修 bug 先定性"一节）。
+
+- 根源：1.0.2 的 `Keys` 借用 Windows 控制台记录的格式；会发字节的终端（Mac）没有真实键码，填 0，"键码 0 = 从字节猜的"成了隐含约定，只有 Windows 编码器不知道。上一版的 `console_record`（接收方补键码）是现象上的补丁，已撤掉，没提交。
+- 设计：键在进入 keepane 的地方翻译一次（`Pane::press`：终端的记录 → `key_from_record` → keepane 的键，按住的键按次数展开，松开和单独的修饰键不是键）；机器之间只传 keepane 的键：`link_proto::Key { char | named, ctrl, alt, shift }`（tag 7–11；1–6 的记录字段作废不复用）。不用键名字符串：`C-A` 按 tmux 语义读回 `C-a`，结构化字段才准确（`every_named_key_comes_back_from_its_name` 只依赖命名键）。握手 `Answer.keepane_keys`（tag 8）；`keys`（tag 6）从 1.0.3 起不设，让 1.0.2 说"去更新"而不是发记录。接收方 `Pane::press_key`：Windows 用 `keys::console_records`（键码、扫描码、Ctrl+字母给控制字符、BMP 外给两半），Unix 用 `encode_key`。`/link/keys`（`link watch`、`link attach`）同样只传 keepane 的键；`link-keys` 命令行仍收按键记录（公开格式不变），在发送方翻译。
+- 本机 pane 不变：仍用整条控制台记录（修饰键、松开、输入法都在）。"行已送出"改为从逻辑键判断（`key_from_record` 读出 Enter 且无 Shift），不再看键码或字节。
+- 新 bug 评估：老版本对方（1.0.2）不再收到可用的键：镜像打字有"去更新"提示；`link watch` 打字会得到对方的 400（老版本的原话）。用户定"不管老版本"。
+- 开发中抓到的：`cargo fmt` 把 `tell(MirrorNews::Live {…})` 拆成多行后，替换 `keys: answer.keys` 没生效，镜像打字 e2e 超时；改为读 `keepane_keys` 后通过。attach e2e 断言旧错误文字 "key records"，改为新文字。另见到一个**原有的** vt100 崩溃：`grid.rs:728` `prev_pos.row -= scrolled` 下溢，只在 attach e2e 中途失败、留下 2×2 客户端时出现，3 次正常运行都没有——单独报告用户，本条不修。
+- 测试：`a_key_as_console_records_is_the_same_key`（全部 ASCII、中文、BMP 外、命名键、修饰键组合，读回同一个键；Ctrl+大写除外，控制台本来就给不出）、`a_key_goes_across_as_keepanes_key`（protobuf 和 JSON 往返；两样都给、都不给、未知名、带修饰的名、代理半个字符都不是键）、`the_keys_flag_in_the_answer_reads_both_ways`（与 1.0.2 互读）、`a_key_into_a_pane_of_another_machine_goes_as_keepanes_key`（松开/单独 Shift 不发、按住 3 次发 3 个、字节 13 是 Enter、字节 3 是 C-c）；e2e：pwsh pane 里无键码的回车执行那一行（`link watch` 路径）、镜像打字、`link-fit`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 范围内测试 + 失败定性 | Windows lib 862、console 16 全过；e2e 202/203、Linux e2e 197/198：同一个 `full_control_is_taken_over_tailscale_only_unless_lan` 在 `:8264` 得 400（要 200）。**不是代码的问题**，依据：它直接向 `/link/keys` 发 1.0.2 的记录 JSON（`"vk":0,"ch":97`），新协议按设计拒收（400 正是 `link_keys_in` 对非 keepane 键的回答）；错在测试的期望过时——也是我改协议后没先 `rg` 旧格式的疏漏。`rg` 全部 `/link/keys` 与记录 JSON：只有这一处发到线上（8315、8984 是 `link-keys` 命令行参数，公开格式不变）。改为 `{"char":97}`，并加一条"记录格式 400"。只重跑该测试：Windows、Linux 各 1/1 过。 | 干净（1/3），测试已更正 |
+| 2 | 机制通路存活（变异）| 变异"Windows 收到的键用 VT 编码"（不经 `console_records`）让两个相关 e2e **照样通过**：ConPTY 也读 VT，回车用 VT 也行——发布说明里"Shift+Enter 跨机器到 Windows"没有测试守着。**发现（测试缺口）**：e2e 加一段（仅 Windows）：经 `link-keys` 在 pwsh 打 `echo one-line` + Shift+Enter，要出现 `>>` 续行、`one-line` 不得已执行；再打 `echo two-line` + 回车，两行都执行。变异重跑：等不到 `>>`，在 `:356` 失败。另一变异"Enter 不给键码"被这个 e2e 和单元测试都抓到。 | 有发现，重新计数 |
+| 3 | 范围内测试 | fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过；C 盘 169.0 GB。 | 干净（1/3） |
+| 4 | 逻辑正确与不变量 + 范围内测试 | 机器之间传键的地方只剩两处，都只装 keepane 的键：stream 的 `RemoteKeys::send`（`mirrored.rs:99`）和 `/link/keys` 的发送（`link_out` 由记录翻译）；把记录直接放进 `link_proto::Key` 的路已不存在（`rg` 0 处）。键变成 pane 字节只在 `pane.rs` 两处：本机记录 `key_bytes`（`:2325`）与 keepane 键 `key_to_pane`（`:2284`）；attach 客户端经 `console_records` 进 `handle_key`。fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过。 | 干净（2/3） |
+| 5 | 可复现性 + 范围内测试 | 10 个 link 相关 e2e（镜像打字、`link watch`/pwsh、Shift+Enter、attach、`link-fit`、Tailscale 限制）连跑 5 次：5/5 通过，29.3–31.6 s。fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过。 | 干净（3/3），验收通过 |
