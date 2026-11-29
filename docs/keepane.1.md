@@ -451,9 +451,21 @@ sent as it is, with one range of it on request (`Range`, 206; past its end,
 needed, UTF-8 names under `NAME/`), links in it and what cannot be read
 left out (a file that stops reading part of the way, cut there). Every
 download is `application/octet-stream` with `Content-Disposition:
-attachment`, and every answer carries `Content-Security-Policy: sandbox`:
-nothing is shown as a page on the page's address. A link that ended, was
-stopped or never was answers 404; a download under way goes on. With the
+attachment` and `Content-Security-Policy: sandbox`. A browser (its
+`Accept` naming `text/html`) gets a page first: what the link shares,
+shown by its first bytes, and a Download button (`?dl=1`); a program gets
+the download as before. The page has no script and loads nothing from
+elsewhere; Markdown is rendered with its HTML shown as text (`?view=source`
+its source), text shown up to 256 KiB, a picture or a PDF sent inline by
+`?raw=1` (a PDF without the sandbox, which stops the browser's viewer), an
+`.html` page framed and sent under `sandbox allow-scripts` without
+`allow-same-origin` (its scripts run apart from the page's site; nothing it
+links to loads). A folder's page lists its entries (links left out), each
+`?f=PATH` under it, `..`, empty, absolute and `\` parts refused. A link for
+`--once` shows nothing until `?view=1`, whose page is all of the view
+(a picture inline, at most 10 MiB; a PDF, HTML or folder not shown) and
+ends it. A link that ended, was stopped or never was answers 404 (a page
+to a browser); a download under way goes on. With the
 page off, `share` serves it, as it was last served (else as `keepane web`
 does). `keepane share` (or `-l`) lists what is shared, `-l -J` every
 share as JSON with the ended ones (state `active`, `missing` while its
@@ -466,10 +478,10 @@ the sessions directory, written on every change: a server that restores
 the sessions at start (`restore-on-start`) brings each share whose time
 is not up back on its token, serving the page for them, and says so (and
 when the page's port is not the one a link was given on). The last 100
-ended shares are kept. Each share, the first download from each address and
-each whole download are said on the status line and kept in
-`show-messages`. The page asks the server `web-share-open` (a token and the
-address asking) for what a link shares, and tells it `web-share-sent` (the
+ended shares are kept. Each share, the first download and the first view
+from each address, and each whole download are said on the status line and kept in
+`show-messages`. The page asks the server `web-share-open` (a token, the
+address asking, and `download`, `view` or `quiet`) for what a link shares, and tells it `web-share-sent` (the
 same, and a note) when all of it went: keepane's own commands, not for
 people.
 

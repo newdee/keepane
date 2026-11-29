@@ -77,21 +77,55 @@ async fn a_share_is_a_link_until_stopped() {
     );
     assert!(listed.contains(&format!("/s/{token}")) && listed.contains(&format!("/s/{folder}")), "{listed}");
 
-    let opened = text(s.share_open(&token, "192.168.1.20"));
+    let opened = text(s.share_open(&token, "192.168.1.20", "download"));
     let v: serde_json::Value = serde_json::from_str(&opened).unwrap();
     assert_eq!((v["dir"].as_bool(), v["name"].as_str()), (Some(false), Some("report.pdf")));
     assert_eq!(std::path::PathBuf::from(v["path"].as_str().unwrap()), crate::git::real(&d.join("report.pdf")));
-    text(s.share_open(&token, "192.168.1.20"));
+    text(s.share_open(&token, "192.168.1.20", "download"));
     let said = |s: &Server, what: &str| s.messages.iter().filter(|m| m.ends_with(what)).count();
     assert_eq!(said(&s, "share 1: 192.168.1.20 is downloading report.pdf"), 1, "said once an address");
-    assert_eq!(text(s.share_open("aaaaaaaaaaaaaaaaaaaaaa", "x")), format!("error: {}", crate::share::ENDED));
+    assert_eq!(
+        text(s.share_open("aaaaaaaaaaaaaaaaaaaaaa", "x", "download")),
+        format!("error: {}", crate::share::ENDED)
+    );
 
     assert_eq!(text(s.exec_share(ShareWhat::Stop(Some(1)), None)), "share 1 stopped: its link no longer works");
-    assert!(text(s.share_open(&token, "192.168.1.20")).starts_with("error: "));
+    assert!(text(s.share_open(&token, "192.168.1.20", "download")).starts_with("error: "));
     assert!(text(s.exec_share(ShareWhat::Stop(Some(1)), None)).contains("no share 1"));
     assert!(text(s.exec_share(ShareWhat::Stop(None), None)).starts_with("share 2 stopped: its link"));
     assert_eq!(text(s.exec_share(ShareWhat::Stop(None), None)), "nothing was shared");
     assert!(text(s.exec_share(ShareWhat::List { json: false }, None)).starts_with("nothing is shared"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A view of the page is said apart from a download (each the first time
+/// an address does it); the page's picture or frame says nothing. The
+/// answer says whether the link is for once and when it ends. A link for
+/// once ends on its one view, said as a view, not counted as sent.
+#[tokio::test]
+async fn a_view_is_said_apart_from_a_download_and_ends_a_link_for_once() {
+    let d = temp("view");
+    let mut s = server();
+    let (_, token) = add(&mut s, &d.join("report.pdf"), Some(60), false);
+    let (_, once) = add(&mut s, &d.join("report.pdf"), None, true);
+    let said = |s: &Server, what: &str| s.messages.iter().filter(|m| m.ends_with(what)).count();
+    let v: serde_json::Value = serde_json::from_str(&text(s.share_open(&token, "10.0.0.5", "view"))).unwrap();
+    assert_eq!(v["once"], false);
+    assert!(v["until"].as_u64().is_some(), "{v}");
+    s.share_open(&token, "10.0.0.5", "view");
+    s.share_open(&token, "10.0.0.5", "quiet");
+    assert_eq!(said(&s, "share 1: 10.0.0.5 is viewing report.pdf"), 1, "said once an address");
+    assert_eq!(said(&s, "is downloading report.pdf"), 0, "a view, not a download");
+    s.share_open(&token, "10.0.0.5", "download");
+    assert_eq!(said(&s, "share 1: 10.0.0.5 is downloading report.pdf"), 1, "then a download, said too");
+    let v: serde_json::Value = serde_json::from_str(&text(s.share_open(&once, "10.0.0.6", "quiet"))).unwrap();
+    assert_eq!(v["once"].as_bool(), Some(true));
+    assert_eq!(said(&s, "10.0.0.6 is viewing report.pdf"), 0, "not opened yet: nothing said");
+    text(s.share_sent(&once, "10.0.0.6", "viewed"));
+    assert_eq!(said(&s, "share 2: report.pdf viewed by 10.0.0.6; it was for once: ended"), 1);
+    assert!(text(s.share_open(&once, "10.0.0.6", "quiet")).starts_with("error: "), "ended");
+    let ended = s.shares.ended.iter().find(|e| e.token == once).expect("among the ended");
+    assert_eq!(ended.sent, 0, "a view is not a download");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -108,7 +142,7 @@ async fn once_and_time_end_a_share() {
     assert!(text(s.exec_share(ShareWhat::List { json: false }, None)).contains("sent 1"));
     text(s.share_sent(&once, "10.0.0.2", ""));
     assert!(s.messages.iter().any(|m| m.ends_with("share 1: report.pdf sent to 10.0.0.2; it was for once: ended")));
-    assert!(text(s.share_open(&once, "10.0.0.2")).starts_with("error: "));
+    assert!(text(s.share_open(&once, "10.0.0.2", "download")).starts_with("error: "));
     // Sent after it was stopped: nothing to count, no error.
     assert_eq!(text(s.share_sent(&once, "10.0.0.2", "")), "ok");
 
@@ -116,7 +150,7 @@ async fn once_and_time_end_a_share() {
     assert_eq!(s.shares.list.len(), 1, "not yet");
     s.shares.list[0].until = Some(now_ms() - 1000);
     // Opened at the very moment it ends: ended.
-    assert!(text(s.share_open(&timed, "10.0.0.2")).starts_with("error: "));
+    assert!(text(s.share_open(&timed, "10.0.0.2", "download")).starts_with("error: "));
     assert!(s.messages.iter().any(|m| m.ends_with("share 2 ended: folder (its time was up)")));
     assert!(s.shares.list.is_empty());
     // Both kept as ended, the latest first, each with how it ended.
@@ -232,8 +266,8 @@ async fn shares_are_kept_and_come_back_on_their_links() {
     let mut s = server();
     s.opts.sessions_dir = dir.clone();
     assert_eq!(s.shares_load(), 1, "the one still in time");
-    assert!(text(s.share_open(&kept, "10.0.0.9")).contains("report.pdf"), "on the same link");
-    assert!(text(s.share_open(&timed, "10.0.0.9")).starts_with("error: "), "ended meanwhile");
+    assert!(text(s.share_open(&kept, "10.0.0.9", "download")).contains("report.pdf"), "on the same link");
+    assert!(text(s.share_open(&timed, "10.0.0.9", "download")).starts_with("error: "), "ended meanwhile");
     // Numbers go on after the kept ones.
     let (out, _) = add(&mut s, &d.join("folder"), None, false);
     assert!(out.contains("share 4: "), "{out}");
@@ -247,17 +281,17 @@ async fn shares_are_kept_and_come_back_on_their_links() {
     );
     // Expired, extended: back on its link.
     assert!(text(s.exec_share(ShareWhat::Extend { id: 2, for_secs: Some(3600) }, None)).contains("back"));
-    assert!(text(s.share_open(&timed, "10.0.0.9")).contains("folder"));
+    assert!(text(s.share_open(&timed, "10.0.0.9", "download")).contains("folder"));
     // Stopped: only on a new link.
     let out = text(s.exec_share(ShareWhat::Extend { id: 3, for_secs: None }, None));
     assert!(out.contains("was stopped") && out.contains("share again 3"), "{out}");
     let out = text(s.exec_share(ShareWhat::Again(3), None));
     assert!(out.contains("share 5: ") && !out.contains(&stopped), "{out}");
-    assert!(text(s.share_open(&stopped, "10.0.0.9")).starts_with("error: "));
+    assert!(text(s.share_open(&stopped, "10.0.0.9", "download")).starts_with("error: "));
     // Its file gone: missing, the link answers nothing now; back with it.
     std::fs::rename(d.join("report.pdf"), d.join("away.pdf")).unwrap();
     assert_eq!(state(&s, 1), Some("missing".into()));
-    assert!(text(s.share_open(&kept, "10.0.0.9")).contains("not on that machine now"));
+    assert!(text(s.share_open(&kept, "10.0.0.9", "download")).contains("not on that machine now"));
     std::fs::rename(d.join("away.pdf"), d.join("report.pdf")).unwrap();
     assert_eq!(state(&s, 1), Some("active".into()));
     // What happened to it is kept with it.
@@ -271,7 +305,7 @@ async fn shares_are_kept_and_come_back_on_their_links() {
     // Again on a running one: a new link, the old one ends.
     let out = text(s.exec_share(ShareWhat::Again(1), None));
     assert!(out.contains("share 1 ended; shared again on a new link"), "{out}");
-    assert!(text(s.share_open(&kept, "10.0.0.9")).starts_with("error: "));
+    assert!(text(s.share_open(&kept, "10.0.0.9", "download")).starts_with("error: "));
     assert_eq!(state(&s, 1), Some("stopped".into()));
     // At most `ENDED_KEPT` ended ones are kept.
     for _ in 0..(ENDED_KEPT + 5) {

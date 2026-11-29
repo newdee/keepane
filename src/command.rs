@@ -931,11 +931,12 @@ pub enum Cmd {
     BoardPick {
         place: Option<(u8, String)>,
     },
-    /// `web-share-open token peer`: what a link shares, asked by the phones'
-    /// page when the link is opened.
+    /// `web-share-open token peer [download|view|quiet]`: what a link shares,
+    /// asked by the phones' page when the link is opened; how to note it.
     ShareOpen {
         token: String,
         peer: String,
+        mode: String,
     },
     /// `web-share-sent token peer [note]`: all of it went to `peer`.
     ShareSent {
@@ -2322,7 +2323,7 @@ impl fmt::Display for Cmd {
             }
             Cmd::Share(ShareWhat::Stop(Some(id))) => write!(f, "share stop {id}"),
             Cmd::Share(ShareWhat::Stop(None)) => f.write_str("share stop --all"),
-            Cmd::ShareOpen { token, peer } => write!(f, "web-share-open {token} {}", quote(peer)),
+            Cmd::ShareOpen { token, peer, mode } => write!(f, "web-share-open {token} {} {}", quote(peer), quote(mode)),
             Cmd::ShareSent { token, peer, note } => write!(f, "web-share-sent {token} {} {}", quote(peer), quote(note)),
             Cmd::WebUploaded { pane, path, bytes, peer } => {
                 write!(f, "web-uploaded {pane} {} {bytes} {}", quote(path), quote(peer))
@@ -5175,13 +5176,18 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
         n if n.starts_with("chat-") => Cmd::Chat(parse_chat(n, &mut a)?),
         "web-share-open" | "web-share-sent" => {
             let (token, peer) = (a.next(), a.next());
-            let note = if n == "web-share-sent" { a.next().unwrap_or("").to_string() } else { String::new() };
+            // The sent's note, or the open's mode.
+            let note = a.next().unwrap_or("").to_string();
             a.none_left(n)?;
             let (Some(token), Some(peer)) = (token, peer) else {
                 return Err(format!("{n}: a token and the address that asked"));
             };
             let (token, peer) = (token.to_string(), peer.to_string());
-            if n == "web-share-open" { Cmd::ShareOpen { token, peer } } else { Cmd::ShareSent { token, peer, note } }
+            if n == "web-share-open" {
+                Cmd::ShareOpen { token, peer, mode: note }
+            } else {
+                Cmd::ShareSent { token, peer, note }
+            }
         }
         "web-uploaded" => {
             let (pane, path, bytes, peer) = (a.next(), a.next(), a.next(), a.next());

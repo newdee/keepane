@@ -55,8 +55,11 @@ pub(super) struct Share {
     by: Option<PaneId>,
     /// Times all of it went.
     sent: u32,
-    /// Addresses that opened it (each said once).
+    /// Addresses that opened it to download (each said once).
     seen: Vec<String>,
+    /// Addresses that viewed its page (each said once; keepane 1.0.5 on).
+    #[serde(default)]
+    viewed: Vec<String>,
     /// The port its link was given on: the link is the same again only on
     /// it (0: not known).
     #[serde(default)]
@@ -385,6 +388,7 @@ impl Server {
             by,
             sent: 0,
             seen: Vec::new(),
+            viewed: Vec::new(),
             port,
             ended: None,
             events: Vec::new(),
@@ -472,7 +476,10 @@ impl Server {
     }
 
     /// `web-share-open`: what the link shares, as JSON, for the page to send.
-    pub(super) fn share_open(&mut self, token: &str, peer: &str) -> Outcome {
+    /// `mode`: a download (said the first time an address opens it), a view
+    /// of its page (said the first time an address views it), or quiet (the
+    /// page's picture or frame, a link for once not opened yet).
+    pub(super) fn share_open(&mut self, token: &str, peer: &str, mode: &str) -> Outcome {
         self.shares_tick();
         let Some(s) = self.shares.list.iter_mut().find(|s| crate::web::same_key(&s.token, token)) else {
             return Outcome::Error(crate::share::ENDED.into());
@@ -481,29 +488,50 @@ impl Server {
         if !s.path.exists() {
             return Outcome::Error("what this link shares is not on that machine now".into());
         }
-        let json = serde_json::json!({ "path": s.path.to_string_lossy(), "dir": s.dir, "name": s.name }).to_string();
-        if !s.seen.iter().any(|p| p == peer) {
-            s.seen.push(peer.to_string());
-            s.event(format!("opened by {peer}"));
-            let text = format!("share {}: {peer} is downloading {}", s.id, s.name);
+        let json = serde_json::json!({
+            "path": s.path.to_string_lossy(), "dir": s.dir, "name": s.name, "once": s.once, "until": s.until,
+        })
+        .to_string();
+        let text = match mode {
+            "view" if !s.viewed.iter().any(|p| p == peer) => {
+                s.viewed.push(peer.to_string());
+                s.event(format!("viewed by {peer}"));
+                Some(format!("share {}: {peer} is viewing {}", s.id, s.name))
+            }
+            "view" | "quiet" => None,
+            _ if !s.seen.iter().any(|p| p == peer) => {
+                s.seen.push(peer.to_string());
+                s.event(format!("opened by {peer}"));
+                Some(format!("share {}: {peer} is downloading {}", s.id, s.name))
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
             self.shares_save();
             self.share_note(&text);
         }
         Outcome::Text(json)
     }
 
-    /// `web-share-sent`: all of it went; once, it ends here.
+    /// `web-share-sent`: all of it went (`viewed`: a link for once's one
+    /// view, its page, went); once, it ends here.
     pub(super) fn share_sent(&mut self, token: &str, peer: &str, note: &str) -> Outcome {
         let Some(i) = self.shares.list.iter().position(|s| crate::web::same_key(&s.token, token)) else {
             return Outcome::Ok;
         };
         let s = &mut self.shares.list[i];
-        s.sent += 1;
-        s.event(format!("sent to {peer}"));
-        let mut text = format!("share {}: {} sent to {peer}", s.id, s.name);
-        if !note.is_empty() {
-            text.push_str(&format!(" ({note})"));
-        }
+        let mut text = if note == "viewed" {
+            s.event(format!("viewed by {peer}"));
+            format!("share {}: {} viewed by {peer}", s.id, s.name)
+        } else {
+            s.sent += 1;
+            s.event(format!("sent to {peer}"));
+            let mut t = format!("share {}: {} sent to {peer}", s.id, s.name);
+            if !note.is_empty() {
+                t.push_str(&format!(" ({note})"));
+            }
+            t
+        };
         if s.once {
             text.push_str("; it was for once: ended");
             let id = s.id;

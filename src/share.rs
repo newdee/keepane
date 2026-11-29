@@ -1,10 +1,11 @@
 //! `keepane share`: a file or a folder given out by a link (docs/design/share.md).
 //!
 //! The server keeps what is shared (`server::share_host`); the phones' page
-//! answers `/s/<token>` with `serve` here: a file as it is (one range of it,
-//! for a download carried on), a folder as a zip written while it is read.
-//! Whatever is shared is sent as a download, never shown: a page of HTML
-//! shared would otherwise run on the phone page's own address.
+//! answers `/s/<token>` with `serve` here: a browser a page showing it
+//! (`share_page`), a download otherwise or when asked: a file as it is (one
+//! range of it, for a download carried on), a folder as a zip written while
+//! it is read. A shared HTML page is shown only under a sandbox that is not
+//! the phone page's site (`share_page::HTML_POLICY`).
 
 use anyhow::Result;
 use std::net::IpAddr;
@@ -373,21 +374,98 @@ struct Opened {
     path: PathBuf,
     dir: bool,
     name: String,
+    /// It ends after one whole download or one view.
+    #[serde(default)]
+    once: bool,
+    /// When it ends (Unix ms), if it does.
+    #[serde(default)]
+    until: Option<u64>,
 }
 
-async fn head(stream: &mut TcpStream, status: u16, headers: &[(&str, String)]) -> Result<()> {
+/// The largest picture a link for once shows (inline, in the page itself:
+/// the page is all of what one view gets).
+const ONCE_PICTURE_MOST: u64 = 10 * 1024 * 1024;
+/// The most entries a folder's page lists.
+const FOLDER_MOST: usize = 2000;
+
+/// What a request to a share's link asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Want {
+    /// The page: the file shown, a download button (a browser's request).
+    Page,
+    /// The file or folder as a download (`?dl=1`, or a program: `curl`).
+    Download,
+    /// The file itself, shown inline, for the page's picture or frame
+    /// (`?raw=1`).
+    Raw,
+}
+
+/// What a request asks for: `?dl=1` a download, `?raw=1` the file inline;
+/// otherwise a browser (its `Accept` names HTML) gets the page and any other
+/// client (`curl`, `wget`, a script) the download, as before the page was.
+fn want(req: &crate::web::Request) -> Want {
+    let has = |k: &str| req.query.iter().any(|(n, _)| n == k);
+    let browser = req.headers.iter().any(|(n, v)| n == "accept" && v.contains("text/html"));
+    match () {
+        _ if has("dl") => Want::Download,
+        _ if has("raw") => Want::Raw,
+        _ if browser => Want::Page,
+        _ => Want::Download,
+    }
+}
+
+/// `rel` (`a/b.txt`) under the shared folder `dir`: each part a plain name,
+/// and no link on the way (a folder's zip leaves links out too); none else.
+pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut p = dir.to_path_buf();
+    for part in rel.split('/') {
+        let plain = !part.is_empty()
+            && part != "."
+            && part != ".."
+            && !part.contains(['\\', ':', '\0'])
+            && !part.chars().any(char::is_control);
+        if !plain {
+            return None;
+        }
+        p.push(part);
+        if std::fs::symlink_metadata(&p).ok()?.file_type().is_symlink() {
+            return None;
+        }
+    }
+    Some(p)
+}
+
+/// `s` for a query value: everything but letters, digits and `-._~/`
+/// written `%XX`.
+fn query_value(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+async fn head(stream: &mut TcpStream, status: u16, headers: &[(&str, String)], policy: Option<&str>) -> Result<()> {
     let reason = match status {
         200 => "OK",
         206 => "Partial Content",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
         _ => "Error",
     };
     let mut h = format!(
         "HTTP/1.1 {status} {reason}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
-         Referrer-Policy: no-referrer\r\nContent-Security-Policy: sandbox\r\nConnection: close\r\n"
+         Referrer-Policy: no-referrer\r\nConnection: close\r\n"
     );
+    if let Some(p) = policy {
+        h.push_str(&format!("Content-Security-Policy: {p}\r\n"));
+    }
     for (k, v) in headers {
         h.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -399,7 +477,7 @@ async fn head(stream: &mut TcpStream, status: u16, headers: &[(&str, String)]) -
 async fn plain(stream: &mut TcpStream, status: u16, text: &str, head_only: bool) -> Result<()> {
     let headers =
         [("Content-Type", "text/plain; charset=utf-8".to_string()), ("Content-Length", text.len().to_string())];
-    head(stream, status, &headers).await?;
+    head(stream, status, &headers, Some("sandbox")).await?;
     if !head_only {
         stream.write_all(text.as_bytes()).await?;
     }
@@ -407,42 +485,330 @@ async fn plain(stream: &mut TcpStream, status: u16, text: &str, head_only: bool)
     Ok(())
 }
 
-/// `GET` or `HEAD /s/<token>`: what it shares, sent; the server told when
-/// all of it went (`web-share-sent`), a `HEAD` aside.
-pub async fn serve(
-    stream: &mut TcpStream,
-    method: &str,
-    path: &str,
-    range: Option<&str>,
-    peer: IpAddr,
-    socket: &str,
-) -> Result<()> {
-    let head_only = method == "HEAD";
-    if method != "GET" && !head_only {
-        return plain(stream, 405, "GET", false).await;
+/// A page of HTML from `share_page`, under its policy.
+async fn html(stream: &mut TcpStream, status: u16, page: &str, head_only: bool) -> Result<()> {
+    let headers =
+        [("Content-Type", "text/html; charset=utf-8".to_string()), ("Content-Length", page.len().to_string())];
+    head(stream, status, &headers, Some(crate::share_page::POLICY)).await?;
+    if !head_only {
+        stream.write_all(page.as_bytes()).await?;
     }
-    let token = path.strip_prefix("/s/").unwrap_or("");
-    if !valid_token(token) {
-        return plain(stream, 404, ENDED, head_only).await;
-    }
-    let peer = peer.to_string();
-    let opened = match crate::client::query(socket, &["web-share-open", token, &peer]).await {
-        Ok((0, out, _)) => serde_json::from_str::<Opened>(&out).ok(),
-        _ => None,
-    };
-    let Some(o) = opened else { return plain(stream, 404, ENDED, head_only).await };
-    let sent =
-        if o.dir { send_folder(stream, &o, head_only).await? } else { send_file(stream, &o, range, head_only).await? };
-    if let Some(note) = sent {
-        let _ = crate::client::query(socket, &["web-share-sent", token, &peer, &note]).await;
-    }
+    stream.shutdown().await.ok();
     Ok(())
 }
 
-/// A file, or the range of it asked for. Some(note) when the end of the
-/// file went out.
-async fn send_file(stream: &mut TcpStream, o: &Opened, range: Option<&str>, head_only: bool) -> Result<Option<String>> {
-    let mut f = match tokio::fs::File::open(&o.path).await {
+/// A link that shares nothing now: a page saying so to a browser (ended, or
+/// never was; else its file is away and it comes back with it), the text to
+/// anything else.
+async fn ended(stream: &mut TcpStream, want: Want, why: &str, head_only: bool) -> Result<()> {
+    if want == Want::Page {
+        let page = if why == ENDED { crate::share_page::ended_page(why) } else { crate::share_page::away_page(why) };
+        return html(stream, 404, &page, head_only).await;
+    }
+    plain(stream, 404, why, head_only).await
+}
+
+/// `GET` or `HEAD /s/<token>`: a browser gets a page showing what it shares
+/// (docs/design/share-preview.md); `?dl=1`, or any other client, the
+/// download (a file as it is, a range of it for a download carried on; a
+/// folder as a zip written while it is read); `?raw=1` the file inline for
+/// the page. `?f=a/b` is a file or folder in a shared folder. The server is
+/// told when all of a download went (`web-share-sent`), and a view
+/// (`web-share-open … view`); a link for once ends on either.
+pub async fn serve(stream: &mut TcpStream, req: &crate::web::Request, peer: IpAddr, socket: &str) -> Result<()> {
+    let head_only = req.method == "HEAD";
+    if req.method != "GET" && !head_only {
+        return plain(stream, 405, "GET", false).await;
+    }
+    let want = want(req);
+    let token = req.path.strip_prefix("/s/").unwrap_or("");
+    if !valid_token(token) {
+        return ended(stream, want, ENDED, head_only).await;
+    }
+    let q = |k: &str| req.query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let once_view = q("view") == Some("1");
+    // How the server notes it: a download, a view, or nothing (the page's
+    // picture or frame, a link for once not opened yet).
+    let mode = match want {
+        Want::Download => "download",
+        Want::Page if !once_view => "view",
+        _ => "quiet",
+    };
+    let peer = peer.to_string();
+    let opened = match crate::client::query(socket, &["web-share-open", token, &peer, mode]).await {
+        Ok((0, out, _)) => serde_json::from_str::<Opened>(&out).map_err(|e| e.to_string()),
+        Ok((_, _, err)) => Err(err.trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let o = match opened {
+        Ok(o) => o,
+        Err(why) => return ended(stream, want, if why.is_empty() { ENDED } else { &why }, head_only).await,
+    };
+    // A file or folder in a shared folder.
+    let f = q("f").filter(|_| o.dir);
+    let (path, name) = match f {
+        Some(rel) => match inside(&o.path, rel) {
+            Some(p) => {
+                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                (p, name)
+            }
+            None => {
+                let why = "no such file in what this link shares";
+                if want == Want::Page {
+                    return html(stream, 404, &crate::share_page::missing_page(why), head_only).await;
+                }
+                return plain(stream, 404, why, head_only).await;
+            }
+        },
+        None => (o.path.clone(), o.name.clone()),
+    };
+    let is_dir = path.is_dir();
+    match want {
+        Want::Download => {
+            let sent = if is_dir {
+                send_folder(stream, &path, &name, head_only).await?
+            } else {
+                send_file(stream, &path, &name, req.range.as_deref(), head_only, Disposition::Attachment).await?
+            };
+            if let Some(mut note) = sent {
+                if let Some(rel) = f {
+                    note = if note.is_empty() { rel.to_string() } else { format!("{rel}: {note}") };
+                }
+                let _ = crate::client::query(socket, &["web-share-sent", token, &peer, &note]).await;
+            }
+            Ok(())
+        }
+        // A link for once has no picture or frame of its own: its one view
+        // is the page, whole.
+        Want::Raw if o.once => ended(stream, want, "a link for once is shown on its page only", head_only).await,
+        Want::Raw if is_dir => plain(stream, 415, "a folder: open its page", head_only).await,
+        Want::Raw => send_raw(stream, &path, &name, req.range.as_deref(), head_only).await,
+        Want::Page => {
+            let page = page_for(&o, &path, &name, is_dir, f, q("view"), once_view).await;
+            html(stream, 200, &page, head_only).await?;
+            if o.once && once_view && !head_only {
+                let _ = crate::client::query(socket, &["web-share-sent", token, &peer, "viewed"]).await;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// How long until `until` (Unix ms), as the page's `… left`.
+fn left_text(until: Option<u64>) -> String {
+    let Some(u) = until else { return String::new() };
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let secs = u.saturating_sub(now) / 1000;
+    let text = match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        3600..172_800 => format!("{} h", secs / 3600),
+        _ => format!("{} d", secs / 86_400),
+    };
+    format!("{text} left")
+}
+
+/// The page for what `path` is (a file, or a folder of a shared folder).
+async fn page_for(
+    o: &Opened,
+    path: &Path,
+    name: &str,
+    is_dir: bool,
+    f: Option<&str>,
+    view: Option<&str>,
+    once_view: bool,
+) -> String {
+    use crate::share_page::{Meta, Preview, page};
+    use crate::web::preview::{Kind, TEXT_MOST, kind};
+    let at = |extra: &str| {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(rel) = f {
+            parts.push(format!("f={}", query_value(rel)));
+        }
+        if !extra.is_empty() {
+            parts.push(extra.to_string());
+        }
+        format!("?{}", parts.join("&"))
+    };
+    let mut meta = Meta {
+        name: name.to_string(),
+        kind: String::new(),
+        size: String::new(),
+        left: left_text(o.until),
+        once: o.once,
+        download: at("dl=1"),
+        tabs: Vec::new(),
+        banner: None,
+    };
+    if is_dir {
+        meta.kind = "Folder".into();
+        let mut entries: Vec<crate::share_page::Entry> = Vec::new();
+        if let Ok(mut rd) = tokio::fs::read_dir(path).await {
+            while let Ok(Some(e)) = rd.next_entry().await {
+                let Ok(ft) = e.file_type().await else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let entry_name = e.file_name().to_string_lossy().into_owned();
+                let rel = match f {
+                    Some(base) => format!("{base}/{entry_name}"),
+                    None => entry_name.clone(),
+                };
+                let size = if ft.is_dir() { 0 } else { e.metadata().await.map(|m| m.len()).unwrap_or(0) };
+                entries.push(crate::share_page::Entry {
+                    name: entry_name,
+                    dir: ft.is_dir(),
+                    size,
+                    href: format!("?f={}", query_value(&rel)),
+                });
+            }
+        }
+        entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        entries.truncate(FOLDER_MOST);
+        meta.size = format!("{} item{}", entries.len(), if entries.len() == 1 { "" } else { "s" });
+        // A folder on a link for once: its download only (a view would
+        // show its names and end it).
+        let preview =
+            if o.once { Preview::Once { view: at("view=1"), can_view: false } } else { Preview::Folder { entries } };
+        return page(&meta, &preview);
+    }
+    let size = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
+    meta.size = crate::share_page::size_text(size);
+    let mut head = Vec::new();
+    if let Ok(file) = tokio::fs::File::open(path).await {
+        let _ = file.take(TEXT_MOST as u64).read_to_end(&mut head).await;
+    }
+    let whole = head.len() as u64 >= size;
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let found = kind(&head, whole);
+    let (is_md, is_html) = (matches!(ext.as_str(), "md" | "markdown"), matches!(ext.as_str(), "html" | "htm"));
+    meta.kind = match found {
+        Some(Kind::Text) if is_md => "Markdown".into(),
+        Some(Kind::Text) if is_html => "HTML page".into(),
+        Some(Kind::Text) => "Text".into(),
+        Some(Kind::Picture(mime)) => format!("{} picture", mime.trim_start_matches("image/").to_uppercase()),
+        Some(Kind::Pdf) => "PDF".into(),
+        None => "File".into(),
+    };
+    let text = || {
+        let ok = match std::str::from_utf8(&head) {
+            Ok(_) => head.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        String::from_utf8_lossy(&head[..ok]).into_owned()
+    };
+    let cut = (!whole).then_some(size);
+    let source = view == Some("source");
+    let raw = at("raw=1");
+    if o.once && !once_view {
+        let can_view = match found {
+            Some(Kind::Text) => true,
+            Some(Kind::Picture(_)) => size <= ONCE_PICTURE_MOST,
+            _ => false,
+        };
+        return page(&meta, &Preview::Once { view: at("view=1"), can_view });
+    }
+    let preview = match found {
+        Some(Kind::Text) if size == 0 => Preview::None { why: "This file is empty.".into() },
+        Some(Kind::Text) if (is_md || is_html) && !o.once => {
+            let (first, view_extra) = if is_md { ("Rendered", "") } else { ("Page", "") };
+            meta.tabs = vec![(first.into(), at(view_extra), !source), ("Source".into(), at("view=source"), source)];
+            match () {
+                _ if source => Preview::Text { text: text(), cut },
+                _ if is_md => Preview::Markdown { html: crate::share_page::markdown(&text()), cut },
+                _ => {
+                    meta.banner = Some(
+                        "Shown in a sandbox: its scripts run on their own, away from this site; \
+                         what it links to (styles, pictures) is not loaded."
+                            .into(),
+                    );
+                    Preview::Html { src: raw }
+                }
+            }
+        }
+        // A link for once: Markdown rendered, any other text (HTML too) as
+        // it is, in the page itself.
+        Some(Kind::Text) if is_md => Preview::Markdown { html: crate::share_page::markdown(&text()), cut },
+        Some(Kind::Text) => Preview::Text { text: text(), cut },
+        Some(Kind::Picture(mime)) if o.once => {
+            let mut all = Vec::new();
+            if size <= ONCE_PICTURE_MOST
+                && let Ok(mut file) = tokio::fs::File::open(path).await
+            {
+                let _ = file.read_to_end(&mut all).await;
+            }
+            if all.is_empty() {
+                Preview::None { why: "Too large to show on a link for once: download it.".into() }
+            } else {
+                Preview::Picture { src: format!("data:{mime};base64,{}", crate::link::b64_std(&all)) }
+            }
+        }
+        Some(Kind::Picture(_)) => Preview::Picture { src: raw },
+        Some(Kind::Pdf) if !o.once => Preview::Pdf { src: raw },
+        _ => Preview::None { why: "No preview for this kind of file. Download it to open it.".into() },
+    };
+    page(&meta, &preview)
+}
+
+/// How a file is sent: to be saved, or shown where it is opened.
+#[derive(Clone, Copy, PartialEq)]
+enum Disposition {
+    Attachment,
+    Inline,
+}
+
+/// The file itself for the page to show (`?raw=1`), by what its first bytes
+/// say it is: a picture or a PDF as it is, an `.html` page under a sandbox
+/// that is not this site (`share_page::HTML_POLICY`), other text as text;
+/// nothing else.
+async fn send_raw(stream: &mut TcpStream, path: &Path, name: &str, range: Option<&str>, head_only: bool) -> Result<()> {
+    use crate::web::preview::{Kind, kind};
+    let mut head = vec![0u8; 8 * 1024];
+    let n = match tokio::fs::File::open(path).await {
+        Ok(mut f) => f.read(&mut head).await.unwrap_or(0),
+        Err(e) => return plain(stream, 404, &format!("{ENDED}: {e}"), head_only).await,
+    };
+    head.truncate(n);
+    let size = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let (mime, policy): (&str, Option<&str>) = match kind(&head, n as u64 >= size) {
+        Some(Kind::Picture(m)) => (m, Some("sandbox; default-src 'none'")),
+        // A PDF opens in the browser's own viewer, which a sandbox stops.
+        Some(Kind::Pdf) => ("application/pdf", Some("default-src 'none'; object-src 'self'")),
+        Some(Kind::Text) if matches!(ext.as_str(), "html" | "htm") => {
+            ("text/html; charset=utf-8", Some(crate::share_page::HTML_POLICY))
+        }
+        Some(Kind::Text) => ("text/plain; charset=utf-8", Some("sandbox; default-src 'none'")),
+        None => return plain(stream, 415, "no preview for this kind of file", head_only).await,
+    };
+    send_typed(stream, path, name, range, head_only, Disposition::Inline, mime, policy).await.map(|_| ())
+}
+
+/// A file, or the range of it asked for, as a download. Some(note) when the
+/// end of the file went out.
+async fn send_file(
+    stream: &mut TcpStream,
+    path: &Path,
+    name: &str,
+    range: Option<&str>,
+    head_only: bool,
+    how: Disposition,
+) -> Result<Option<String>> {
+    send_typed(stream, path, name, range, head_only, how, "application/octet-stream", Some("sandbox")).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_typed(
+    stream: &mut TcpStream,
+    path: &Path,
+    name: &str,
+    range: Option<&str>,
+    head_only: bool,
+    how: Disposition,
+    mime: &str,
+    policy: Option<&str>,
+) -> Result<Option<String>> {
+    let mut f = match tokio::fs::File::open(path).await {
         Ok(f) => f,
         Err(e) => return plain(stream, 404, &format!("{ENDED}: {e}"), head_only).await.map(|_| None),
     };
@@ -451,21 +817,26 @@ async fn send_file(stream: &mut TcpStream, o: &Opened, range: Option<&str>, head
         Span::Whole => (200, 0, len),
         Span::Part(a, b) => (206, a, b - a + 1),
         Span::Outside => {
-            head(stream, 416, &[("Content-Range", format!("bytes */{len}")), ("Content-Length", "0".into())]).await?;
+            head(stream, 416, &[("Content-Range", format!("bytes */{len}")), ("Content-Length", "0".into())], policy)
+                .await?;
             stream.shutdown().await.ok();
             return Ok(None);
         }
     };
+    let disposition = match how {
+        Disposition::Attachment => disposition(name),
+        Disposition::Inline => disposition(name).replacen("attachment", "inline", 1),
+    };
     let mut headers = vec![
-        ("Content-Type", "application/octet-stream".to_string()),
-        ("Content-Disposition", disposition(&o.name)),
+        ("Content-Type", mime.to_string()),
+        ("Content-Disposition", disposition),
         ("Content-Length", count.to_string()),
         ("Accept-Ranges", "bytes".to_string()),
     ];
     if status == 206 {
         headers.push(("Content-Range", format!("bytes {first}-{}/{len}", first + count - 1)));
     }
-    head(stream, status, &headers).await?;
+    head(stream, status, &headers, policy).await?;
     if head_only {
         stream.shutdown().await.ok();
         return Ok(None);
@@ -487,17 +858,17 @@ async fn send_file(stream: &mut TcpStream, o: &Opened, range: Option<&str>, head
 
 /// A folder as a zip. Some(note) once all of it went: how many files, and
 /// what was left out.
-async fn send_folder(stream: &mut TcpStream, o: &Opened, head_only: bool) -> Result<Option<String>> {
-    let zip_name = format!("{}.zip", o.name);
+async fn send_folder(stream: &mut TcpStream, path: &Path, name: &str, head_only: bool) -> Result<Option<String>> {
+    let zip_name = format!("{name}.zip");
     let headers =
         [("Content-Type", "application/octet-stream".to_string()), ("Content-Disposition", disposition(&zip_name))];
-    head(stream, 200, &headers).await?;
+    head(stream, 200, &headers, Some("sandbox")).await?;
     if head_only {
         stream.shutdown().await.ok();
         return Ok(None);
     }
     let mut out = tokio::io::BufWriter::with_capacity(CHUNK, &mut *stream);
-    let (files, left_out) = write_zip(&mut out, &o.path, &o.name, false).await?;
+    let (files, left_out) = write_zip(&mut out, path, name, false).await?;
     out.flush().await?;
     drop(out);
     stream.shutdown().await.ok();

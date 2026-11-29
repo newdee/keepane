@@ -7044,7 +7044,7 @@ impl Server {
             Cmd::ShowFormat { target, json, format } => self.show_format(&format, target.as_ref(), cid, json),
             Cmd::SettingsReload => self.settings_reload(cid),
             Cmd::Settings => self.settings_popup(cid),
-            Cmd::ShareOpen { token, peer } => self.share_open(&token, &peer),
+            Cmd::ShareOpen { token, peer, mode } => self.share_open(&token, &peer, &mode),
             Cmd::ShareSent { token, peer, note } => self.share_sent(&token, &peer, &note),
             Cmd::WebUploaded { pane, path, bytes, peer } => self.web_uploaded(&pane, &path, bytes, &peer),
             Cmd::WebFit { target, size } => self.web_fit(cid, target.as_ref(), size),

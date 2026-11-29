@@ -1719,8 +1719,16 @@ key): whoever has it can download that one thing and see nothing else. A
 share lasts 24 hours unless `--for` says (`30m`, `2h`, `7d`; `0` until it
 is stopped). A file downloads as it is, and a download
 cut off carries on where it stopped; a folder downloads as a zip written
-while it is read (links in it are left out). Whatever is shared is sent as
-a download, never shown as a page. The link is on the phone page's address
+while it is read (links in it are left out). Opened in a browser, the
+link shows what it shares first, with a Download button: Markdown rendered
+(or its source), text with line numbers (the first 256 KiB), a picture, a
+PDF in the browser's own viewer, an HTML page in a frame whose sandbox is
+not the phone page's site (its scripts run there, what it links to does not
+load); a folder lists its files, each opened on its own page; anything else
+says it has no preview. A program (`curl`, `wget`) gets the download, as
+before; `?dl=1` on the link asks for it too. A link for `--once` shows
+nothing until View is pressed, and viewing it ends it as a download does.
+The status line says who views a share apart from who downloads it.The link is on the phone page's address
 and port: when that is off, `share` turns it on. The status line says each
 share, who downloads it and when it went, also when an agent in a pane
 shares something. The phone page's shares view (the 🔗 button in its header

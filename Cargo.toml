@@ -39,6 +39,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 prost = { version = "0.13", default-features = false, features = ["derive", "std"] }
+# A shared Markdown file shown as a page (share_page.rs); raw HTML in it is escaped.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 snow = "0.9"
 # Agent definition files (docs/design/agent-defs.md): written by hand, with
 # comments and multi-line hook text, which JSON has neither of. Read only.

@@ -29,6 +29,7 @@ pub mod server;
 pub mod settings;
 pub mod setup;
 pub mod share;
+pub mod share_page;
 pub mod shellhook;
 pub mod sysinfo;
 pub mod takeover;

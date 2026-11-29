@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-mod preview;
+pub mod preview;
 
 pub const DEFAULT_PORT: u16 = 7681;
 /// Request line and headers together.
@@ -387,7 +387,7 @@ pub struct Request {
     pub query: Vec<(String, String)>,
     pub key: Option<String>,
     /// The `x-keepane-*` headers (names in lower case): what another
-    /// machine's request carries (docs/design/link.md).
+    /// machine's request carries (docs/design/link.md); and `accept`.
     pub headers: Vec<(String, String)>,
     /// The browser takes a gzip body (`Accept-Encoding: gzip`).
     pub gzip: bool,
@@ -449,6 +449,9 @@ pub async fn read_request<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<R
             gzip = value.split(',').any(|e| e.split(';').next().is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip")));
         } else if name.eq_ignore_ascii_case("range") {
             range = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("accept") {
+            // A browser opening a share's link asks for a page (`share::serve`).
+            headers.push(("accept".to_string(), value.to_string()));
         } else if name.eq_ignore_ascii_case("x-keepane-key") {
             key = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("upgrade") {
@@ -587,8 +590,7 @@ async fn connection(mut stream: TcpStream, peer: IpAddr, state: &State) -> Resul
     // A file or a folder shared (`keepane share`): its own token, not the
     // key; sent as it is read.
     if req.path.starts_with("/s/") {
-        return crate::share::serve(&mut stream, &req.method, &req.path, req.range.as_deref(), peer, &state.socket)
-            .await;
+        return crate::share::serve(&mut stream, &req, peer, &state.socket).await;
     }
     let resp = handle(&req, peer, state).await;
     write_response(&mut stream, &resp).await

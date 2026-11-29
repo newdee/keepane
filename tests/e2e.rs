@@ -6585,6 +6585,137 @@ async fn files_and_folders_are_shared_by_a_link() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A browser opening a share's link sees what it shares and chooses to
+/// download it (docs/design/share-preview.md): Markdown rendered (its HTML
+/// as text) or as source; an HTML page in a frame whose sandbox is not this
+/// site; a picture, a PDF as they are; a program not shown; a folder's
+/// files each on its own page, nothing outside it; a link for once asks
+/// first and ends on its one view. The page runs nothing; `?dl=1`, or any
+/// client that does not ask for a page, still downloads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_sees_what_is_shared_and_chooses_to_download() {
+    let h = Harness::start("sharepage").await;
+    h.cli(&["new", "-d", "-s", "sp"]).await;
+    let dir = h.sessions_dir.with_extension("sharepage");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("proj/sub")).unwrap();
+    std::fs::write(dir.join("notes.md"), "# Notes\n\n**bold** <script>alert(1)</script>\n").unwrap();
+    std::fs::write(dir.join("page.html"), "<h1>Hi</h1><script>document.title='ran'</script>").unwrap();
+    std::fs::write(dir.join("pic.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    std::fs::write(dir.join("doc.pdf"), b"%PDF-1.4\n%\xe2\xe3\n1 0 obj\n").unwrap();
+    std::fs::write(dir.join("tool.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+    std::fs::write(dir.join("proj/a.txt"), "hello").unwrap();
+    std::fs::write(dir.join("proj/sub/b.txt"), "inner <b>text</b>").unwrap();
+    std::fs::write(dir.join("secret.txt"), "the once text").unwrap();
+    std::fs::write(dir.join("notes2.md"), "# away soon").unwrap();
+    let (code, _, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+    assert_eq!(code, 0, "{err}");
+    let share = async |what: &[&str]| {
+        let (code, out, err) = h.cli_at(&dir, &[&["share"][..], what].concat()).await;
+        assert_eq!(code, 0, "{err}");
+        out.lines().find_map(|l| l.trim().strip_prefix("http://").map(|u| format!("http://{u}"))).expect(&out)
+    };
+    let browser = "Accept: text/html,application/xhtml+xml,*/*;q=0.8\r\n";
+    let page = async |url: &str| {
+        let (status, head, body) = fetch(url, "GET", browser).await;
+        (status, head, String::from_utf8_lossy(&body).into_owned())
+    };
+    let policy =
+        |head: &str| head.lines().find_map(|l| l.strip_prefix("Content-Security-Policy: ")).unwrap_or("").to_string();
+
+    // Markdown: rendered, its HTML shown as text; its source; a download.
+    let md = share(&["notes.md"]).await;
+    let (status, head, body) = page(&md).await;
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("Content-Type: text/html; charset=utf-8"), "{head}");
+    let p = policy(&head);
+    assert!(p.contains("default-src 'none'") && !p.contains("script-src"), "the page runs nothing: {p}");
+    assert!(body.contains("<strong>bold</strong>") && body.contains("&lt;script&gt;"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+    assert!(body.contains("href=\"?dl=1\" download") && body.contains(">Source</a>"), "{body}");
+    let (_, _, source) = page(&format!("{md}?view=source")).await;
+    assert!(source.contains("<pre class=text>") && source.contains("**bold**"), "{source}");
+    let (status, head, file) = fetch(&format!("{md}?dl=1"), "GET", browser).await;
+    assert!(status == 200 && head.contains("attachment; filename=\"notes.md\""), "{head}");
+    assert_eq!(file, std::fs::read(dir.join("notes.md")).unwrap(), "downloaded as it is");
+
+    // HTML: in a frame; the file itself under a sandbox that is not this site.
+    let html = share(&["page.html"]).await;
+    let (_, _, body) = page(&html).await;
+    assert!(body.contains("<iframe class=html sandbox=allow-scripts src=\"?raw=1\""), "{body}");
+    assert!(body.contains("Shown in a sandbox"), "{body}");
+    let (status, head, raw) = fetch(&format!("{html}?raw=1"), "GET", "").await;
+    assert_eq!(status, 200, "{head}");
+    let p = policy(&head);
+    assert!(head.contains("Content-Type: text/html") && p.starts_with("sandbox allow-scripts"), "{head}");
+    assert!(!p.contains("allow-same-origin"), "never this site: {p}");
+    assert!(head.contains("Content-Disposition: inline;"), "{head}");
+    assert_eq!(raw, std::fs::read(dir.join("page.html")).unwrap());
+
+    // A picture and a PDF as they are; a program not shown.
+    let pic = share(&["pic.png"]).await;
+    assert!(page(&pic).await.2.contains("<img src=\"?raw=1\""));
+    let (_, head, _) = fetch(&format!("{pic}?raw=1"), "GET", "").await;
+    assert!(head.contains("Content-Type: image/png") && policy(&head).starts_with("sandbox"), "{head}");
+    let pdf = share(&["doc.pdf"]).await;
+    assert!(page(&pdf).await.2.contains("<iframe class=pdf src=\"?raw=1\""));
+    let (_, head, _) = fetch(&format!("{pdf}?raw=1"), "GET", "").await;
+    assert!(head.contains("Content-Type: application/pdf"), "{head}");
+    assert!(!policy(&head).contains("sandbox"), "the browser's PDF viewer: {head}");
+    let bin = share(&["tool.bin"]).await;
+    assert!(page(&bin).await.2.contains("No preview for this kind of file"));
+    assert_eq!(fetch(&format!("{bin}?raw=1"), "GET", "").await.0, 415);
+
+    // A folder: its files, each on its own page; nothing outside it.
+    let proj = share(&["proj"]).await;
+    let (_, _, body) = page(&proj).await;
+    assert!(body.contains("href=\"?f=sub\"") && body.contains("href=\"?f=a.txt\""), "{body}");
+    assert!(body.find("?f=sub").unwrap() < body.find("?f=a.txt").unwrap(), "folders first");
+    let (_, _, inner) = page(&format!("{proj}?f=sub/b.txt")).await;
+    assert!(
+        inner.contains("inner &lt;b&gt;text&lt;/b&gt;") && inner.contains("href=\"?f=sub/b.txt&amp;dl=1\""),
+        "{inner}"
+    );
+    let (_, _, sub) = page(&format!("{proj}?f=sub")).await;
+    assert!(sub.contains("href=\"?f=sub/b.txt\""), "{sub}");
+    for bad in ["../notes.md", "sub/../../notes.md", "/etc/passwd", "sub\\..\\a.txt", ""] {
+        let (status, _, body) = page(&format!("{proj}?f={bad}")).await;
+        assert!(status == 404 && body.contains("No such file here"), "{bad}: {status} {body}");
+        assert!(!body.contains("This link has ended"), "the link lives on: {body}");
+    }
+    let (status, head, a) = fetch(&format!("{proj}?f=a.txt&dl=1"), "GET", browser).await;
+    assert!(status == 200 && a == b"hello" && head.contains("filename=\"a.txt\""), "{head}");
+
+    // Once: asks first; its one view shows it and ends it.
+    let once = share(&["secret.txt", "--once"]).await;
+    let (_, _, gate) = page(&once).await;
+    assert!(gate.contains("works once") && gate.contains("href=\"?view=1\">View</a>"), "{gate}");
+    assert!(!gate.contains("the once text"), "nothing of it before the view: {gate}");
+    assert_eq!(page(&once).await.0, 200, "asking is not using it");
+    assert_eq!(fetch(&format!("{once}?raw=1"), "GET", "").await.0, 404, "no picture or frame of its own");
+    let (_, _, seen) = page(&format!("{once}?view=1")).await;
+    assert!(seen.contains("the once text"), "{seen}");
+    let (status, _, after) = page(&once).await;
+    assert!(status == 404 && after.contains("This link has ended"), "{status} {after}");
+
+    // An empty file says so; a file away from its place is not an ended
+    // link (it comes back with the file).
+    std::fs::write(dir.join("empty.txt"), "").unwrap();
+    let empty = share(&["empty.txt"]).await;
+    assert!(page(&empty).await.2.contains("This file is empty."));
+    let away = share(&["notes2.md"]).await;
+    std::fs::remove_file(dir.join("notes2.md")).unwrap();
+    let (status, _, body) = page(&away).await;
+    assert!(status == 404 && body.contains("Not here right now") && !body.contains("has ended"), "{status} {body}");
+
+    // Said on the status line: views apart from downloads.
+    let msgs = h.cli(&["show-messages"]).await.1;
+    assert!(msgs.contains("127.0.0.1 is viewing notes.md"), "{msgs}");
+    assert!(msgs.contains("secret.txt viewed by 127.0.0.1; it was for once: ended"), "{msgs}");
+    h.cli(&["kill-server"]).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// More than one network card: `-b` with each address serves on every
 /// one, the same key and port; an address this machine does not have is
 /// an error, not left out quietly.
