@@ -674,8 +674,9 @@ async fn link_stream(mut stream: TcpStream, peer: IpAddr, state: &State, req: &R
                         match msg.kind {
                             Some(to_server::Kind::Input(i)) => (feed.input)(i.pane, i.bytes),
                             Some(to_server::Kind::Keys(k)) => {
-                                (feed.keys)(k.pane, k.keys.iter().filter_map(crate::link_proto::Key::record).collect())
+                                (feed.keys)(k.pane, k.keys.iter().filter_map(crate::link_proto::Key::key).collect())
                             }
+                            Some(to_server::Kind::View(v)) => (feed.view)(v.session, v.cols, v.rows),
                             Some(to_server::Kind::Command(c)) => (feed.command)(c.id, c.line),
                             Some(to_server::Kind::ImageWanted(w)) => (feed.image)(w.hash),
                             _ => {}

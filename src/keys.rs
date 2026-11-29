@@ -186,6 +186,10 @@ pub const VK_MENU: u16 = 0x12;
 pub const VK_PAUSE: u16 = 0x13;
 pub const VK_CAPITAL: u16 = 0x14;
 pub const VK_ESCAPE: u16 = 0x1B;
+/// `\` (US layout), `]`, `-`: the keys of C-\, C-], C-_ on a console.
+pub const VK_OEM_5: u16 = 0xDC;
+pub const VK_OEM_6: u16 = 0xDD;
+pub const VK_OEM_MINUS: u16 = 0xBD;
 pub const VK_SPACE: u16 = 0x20;
 pub const VK_PRIOR: u16 = 0x21;
 pub const VK_NEXT: u16 = 0x22;
@@ -433,6 +437,73 @@ pub fn key_from_record(r: &KeyRecord) -> Option<Key> {
     Some(Key { code: KeyCode::Char(c), ctrl, alt, shift: false })
 }
 
+/// keepane's key as a Windows console gives it, for ConPTY's
+/// win32-input-mode, which reads keys by their key code: one record (two
+/// for a character outside the BMP, as its halves), with the key code a US
+/// keyboard types it with. What a key typed on another machine is made into
+/// on Windows (`link_proto::Keys`): a Mac's Enter, a record with no key
+/// code, reached PSReadLine as `m` (2026-11-29).
+pub fn console_records(k: &Key) -> Vec<KeyRecord> {
+    let mut ctrl = 0;
+    if k.ctrl {
+        ctrl |= LEFT_CTRL_PRESSED;
+    }
+    if k.alt {
+        ctrl |= LEFT_ALT_PRESSED;
+    }
+    if k.shift {
+        ctrl |= SHIFT_PRESSED;
+    }
+    let rec = |vk: u16, sc: u16, ch: u16, ctrl: u32| KeyRecord { down: true, repeat: 1, vk, sc, ch, ctrl };
+    let one = |vk: u16, sc: u16, ch: u16| vec![rec(vk, sc, ch, ctrl)];
+    match k.code {
+        KeyCode::Enter => one(VK_RETURN, 0x1C, 0x0D),
+        KeyCode::Tab => one(VK_TAB, 0x0F, 0x09),
+        KeyCode::BSpace => one(VK_BACK, 0x0E, 0x08),
+        KeyCode::Escape => one(VK_ESCAPE, 0x01, 0x1B),
+        KeyCode::Up => one(VK_UP, 0x48, 0),
+        KeyCode::Down => one(VK_DOWN, 0x50, 0),
+        KeyCode::Left => one(VK_LEFT, 0x4B, 0),
+        KeyCode::Right => one(VK_RIGHT, 0x4D, 0),
+        KeyCode::Home => one(VK_HOME, 0x47, 0),
+        KeyCode::End => one(VK_END, 0x4F, 0),
+        KeyCode::PPage => one(VK_PRIOR, 0x49, 0),
+        KeyCode::NPage => one(VK_NEXT, 0x51, 0),
+        KeyCode::IC => one(VK_INSERT, 0x52, 0),
+        KeyCode::DC => one(VK_DELETE, 0x53, 0),
+        KeyCode::F(n @ 1..=24) => one(VK_F1 + u16::from(n) - 1, 0, 0),
+        KeyCode::F(_) => Vec::new(),
+        KeyCode::Char(c) => {
+            let (vk, shifted) = char_vk(c).unwrap_or((0, false));
+            let ctrl = if shifted { ctrl | SHIFT_PRESSED } else { ctrl };
+            // Ctrl and a letter: the console gives the control character.
+            if k.ctrl && c.is_ascii_alphabetic() {
+                return vec![rec(vk, 0, (c.to_ascii_uppercase() as u16) & 0x1F, ctrl)];
+            }
+            let mut units = [0u16; 2];
+            let units = c.encode_utf16(&mut units);
+            let vk = if units.len() == 1 { vk } else { 0 };
+            units.iter().map(|u| rec(vk, 0, *u, ctrl)).collect()
+        }
+    }
+}
+
+/// The key code a US keyboard types `c` with, and whether with Shift
+/// (`vk_to_char` the other way); none for a character it has no key for.
+fn char_vk(c: char) -> Option<(u16, bool)> {
+    if c.is_ascii_uppercase() {
+        return Some((c as u16, true));
+    }
+    let vks = (0x30..=0x39).chain(0x41..=0x5A).chain([VK_SPACE]).chain(0xBA..=0xC0).chain(0xDB..=0xDE);
+    for vk in vks {
+        for shift in [false, true] {
+            if vk_to_char(vk, shift) == Some(c) {
+                return Some((vk, shift));
+            }
+        }
+    }
+    None
+}
 /// The key a control character stands for, read as tmux reads it: Tab for
 /// 0x09, Enter for 0x0d, Escape for 0x1b, BSpace for 0x7f, C-a..C-z for the
 /// rest of 0x01..0x1a (0x08 stays C-h and 0x0a C-j, so `bind -n C-h` and
@@ -459,6 +530,93 @@ fn control_char_key(c: char, alt: bool) -> Option<Key> {
 mod tests {
     use super::*;
 
+    /// keepane's key as console records reads back as the same key (as
+    /// `key_from_record` reads a console's): every character, named key and
+    /// modifier, but Ctrl with a capital (a console gives Ctrl+Shift+A as
+    /// C-a, so keepane never has it). Enter has Enter's key code, Ctrl+C the
+    /// C key with Ctrl, as ConPTY reads them.
+    #[test]
+    fn a_key_as_console_records_is_the_same_key() {
+        let mut codes: Vec<KeyCode> = (0x20u8..0x7f).map(|b| KeyCode::Char(b as char)).collect();
+        codes.extend("中é😀€".chars().map(KeyCode::Char));
+        codes.extend([
+            KeyCode::Enter,
+            KeyCode::Escape,
+            KeyCode::Tab,
+            KeyCode::BSpace,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PPage,
+            KeyCode::NPage,
+            KeyCode::IC,
+            KeyCode::DC,
+        ]);
+        codes.extend((1..=24).map(KeyCode::F));
+        let mut bad = Vec::new();
+        for code in codes {
+            for m in 0..8u8 {
+                let is_char = matches!(code, KeyCode::Char(_));
+                let key = Key { code, ctrl: m & 1 != 0, alt: m & 2 != 0, shift: m & 4 != 0 && !is_char };
+                if key.ctrl && matches!(code, KeyCode::Char(c) if c.is_ascii_uppercase()) {
+                    continue;
+                }
+                let recs = console_records(&key);
+                // Outside the BMP: its two halves, as a console gives them (put
+                // together where they are read, not by `key_from_record`).
+                if let KeyCode::Char(c) = code
+                    && c.len_utf16() == 2
+                {
+                    let mut units = [0u16; 2];
+                    c.encode_utf16(&mut units);
+                    assert_eq!(recs.iter().map(|r| r.ch).collect::<Vec<_>>(), units, "{key:?}");
+                    continue;
+                }
+                let back: Vec<Key> = recs.iter().filter_map(key_from_record).collect();
+                if back != [key] {
+                    bad.push(format!("{key:?} -> {recs:?} -> {back:?}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} keys differ:\n{}", bad.len(), bad.join("\n"));
+        let enter = console_records(&Key::parse("Enter").unwrap())[0];
+        assert_eq!((enter.vk, enter.ch), (VK_RETURN, 0x0D));
+        let ctrl_c = console_records(&Key::parse("C-c").unwrap())[0];
+        assert_eq!((ctrl_c.vk, ctrl_c.ch, ctrl_c.ctrl), (u16::from(b'C'), 0x03, LEFT_CTRL_PRESSED));
+        let s_enter = console_records(&Key::parse("S-Enter").unwrap())[0];
+        assert_eq!((s_enter.vk, s_enter.ctrl), (VK_RETURN, SHIFT_PRESSED), "Shift+Enter, as PSReadLine reads it");
+    }
+    /// Every key that is not a character comes back from its name alone,
+    /// as it goes between machines (`link_proto::Key::named`; modifiers and
+    /// characters go in fields of their own).
+    #[test]
+    fn every_named_key_comes_back_from_its_name() {
+        let codes = [
+            KeyCode::Enter,
+            KeyCode::Escape,
+            KeyCode::Tab,
+            KeyCode::BSpace,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PPage,
+            KeyCode::NPage,
+            KeyCode::IC,
+            KeyCode::DC,
+        ]
+        .into_iter()
+        .chain((1..=24).map(KeyCode::F));
+        for code in codes {
+            let key = Key { code, ctrl: false, alt: false, shift: false };
+            assert_eq!(Key::parse(&key.to_string()), Some(key), "{key:?}");
+        }
+    }
     /// What a Chinese input method types for a key, read as the key.
     #[test]
     fn full_width_keys_read_as_their_ascii_form() {

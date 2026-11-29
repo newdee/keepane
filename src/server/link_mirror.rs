@@ -32,6 +32,8 @@ const PING: Duration = Duration::from_secs(15);
 const SILENCE: Duration = Duration::from_secs(45);
 /// Waits between tries, doubling, and the longest.
 const RETRY_FIRST: Duration = Duration::from_secs(1);
+/// How often typing into a machine whose keepane takes no keys is told so.
+const OLD_NOTE_EVERY: Duration = Duration::from_secs(10);
 const RETRY_LONGEST: Duration = Duration::from_secs(30);
 /// The wait after a refusal (the machine does not give this one all of
 /// itself, or its `keepane web` is off): asked again once a minute, not
@@ -56,11 +58,14 @@ struct Ask {
 pub(super) enum MirrorNews {
     Connecting,
     /// Connected; whether that machine runs commands sent to it
-    /// (`link_proto::Answer::commands`), and whether it takes keys as
-    /// records (`Answer::keys`, 1.0.2 on).
+    /// (`link_proto::Answer::commands`), takes keepane's keys
+    /// (`Answer::keepane_keys`, 1.0.3 on) and the size of a terminal looking at
+    /// its sessions (`Answer::views`, 1.0.3 on); its keepane's version.
     Live {
         commands: bool,
         keys: bool,
+        views: bool,
+        version: String,
     },
     Down(String),
     Msg(Box<ToClient>, usize),
@@ -87,11 +92,26 @@ pub(super) struct Mirror {
     dropped: Arc<AtomicU64>,
     /// That machine runs the commands sent to it (keepane 0.63 on).
     commands: bool,
-    /// That machine takes keys typed into its panes as records and makes
-    /// them into bytes itself (keepane 1.0.2 on); an older one is said to
-    /// need an update when typed into (`told_old`, once a connection).
+    /// That machine takes keys typed into its panes as keepane's keys and
+    /// makes them into bytes itself (keepane 1.0.3 on); an older one is said to
+    /// need an update when typed into, at most every `OLD_NOTE_EVERY`.
     pub keys: bool,
-    pub told_old: bool,
+    told_old: Option<Instant>,
+    /// Its keepane's version, as its answer said.
+    version: String,
+    /// It takes the size of a terminal here looking at its sessions
+    /// (keepane 1.0.3 on; `remote_fit`).
+    views: bool,
+    /// The size last asked of it (session there, columns, rows), and by
+    /// which client here: asked again only when that changes, or when the
+    /// client is used while that machine has taken the size back.
+    asked: Option<(u32, u16, u16)>,
+    asked_by: Option<super::ClientId>,
+    /// That machine has taken the size asked (its shape showed it): only
+    /// then is a different size there its taking it back. Before, the
+    /// answer is on its way, and asking again would land after a key there
+    /// and pull the size back (seen under load, 2026-11-29).
+    applied: bool,
     /// Commands sent there, by number, waiting for their replies.
     asks: HashMap<u64, Ask>,
     next_ask: u64,
@@ -363,18 +383,86 @@ impl Server {
         }
     }
     /// Whether keys typed into session `sid` may go: one of this machine,
-    /// or of a machine whose keepane takes them as records (1.0.2 on). Else
-    /// the note to show, once a connection (then none).
+    /// or of a machine whose keepane takes keepane's keys (1.0.3 on). Else
+    /// the note to show, with both versions, at most every
+    /// `OLD_NOTE_EVERY` (none in between: typing on is not told each key).
     pub(super) fn mirror_takes_keys(&mut self, sid: super::SessionId) -> Result<(), Option<String>> {
         let Some(key) = self.session(sid).and_then(|s| s.remote.as_ref()).map(|r| r.key.clone()) else {
             return Ok(());
         };
         let Some(m) = self.mirrors.get_mut(&key).filter(|m| !m.keys) else { return Ok(()) };
-        if m.told_old {
+        if m.told_old.is_some_and(|at| at.elapsed() < OLD_NOTE_EVERY) {
             return Err(None);
         }
-        m.told_old = true;
-        Err(Some(format!("{} runs an older keepane: update it to type into its panes", m.addr)))
+        m.told_old = Some(Instant::now());
+        let theirs =
+            if m.version.is_empty() { "an older keepane".to_string() } else { format!("keepane {}", m.version) };
+        Err(Some(format!(
+            "{} runs {theirs}, this one {}: update it to type into its panes",
+            m.addr,
+            env!("CARGO_PKG_VERSION")
+        )))
+    }
+
+    /// `link-fit`: while client `cid` looks at a window of another machine
+    /// that is one pane (alone or zoomed), that machine's session takes this
+    /// terminal's size (`link_proto::View`), as `window-size latest` there
+    /// takes the client used last. Asked again only when what the client
+    /// looks at or its size changes, or (`used`: the client did something)
+    /// when that machine has taken the size back: a size coming back from
+    /// there never asks again by itself, so the two never pull in turn.
+    /// Looking elsewhere, a split window, or the client gone: given back.
+    pub(super) fn remote_fit(&mut self, cid: super::ClientId, used: bool) {
+        let want = self.clients.get(&cid).filter(|_| self.opts.link_fit).and_then(|c| {
+            let s = self.session(c.session?)?;
+            let r = s.remote.as_ref()?;
+            let w = s.window()?;
+            let one = w.panes.len() == 1 || w.remote.as_ref().is_some_and(|rw| rw.zoomed);
+            one.then(|| (r.key.clone(), (r.id, c.cols, c.rows), (s.cols, s.rows)))
+        });
+        for (key, m) in self.mirrors.iter_mut() {
+            match want.as_ref().filter(|w| &w.0 == key) {
+                Some((_, ask, there)) if m.views => {
+                    let changed = m.asked != Some(*ask) || m.asked_by != Some(cid);
+                    let has_it = *there == (ask.1, ask.2);
+                    if !changed && has_it {
+                        m.applied = true;
+                    }
+                    let taken_back = used && m.applied && !has_it;
+                    if changed || taken_back {
+                        m.ask_view(ask.0, ask.1, ask.2);
+                        (m.asked, m.asked_by, m.applied) = (Some(*ask), Some(cid), false);
+                    }
+                }
+                _ if m.asked_by == Some(cid) => {
+                    if let Some((session, _, _)) = m.asked.take() {
+                        m.ask_view(session, 0, 0);
+                    }
+                    (m.asked_by, m.applied) = (None, false);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `remote_fit` for every client looking at a session of machine `key`,
+    /// after its shape changed (a window split, zoomed, closed there): only
+    /// what changed asks.
+    pub(super) fn remote_fit_all(&mut self, key: &str) {
+        let looking: Vec<super::ClientId> = self
+            .clients
+            .iter()
+            .filter(|(id, c)| {
+                self.mirrors.get(key).is_some_and(|m| m.asked_by == Some(**id))
+                    || c.session
+                        .and_then(|sid| self.session(sid))
+                        .is_some_and(|s| s.remote.as_ref().is_some_and(|r| r.key == key))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for cid in looking {
+            self.remote_fit(cid, false);
+        }
     }
 
     /// What a mirror's task says.
@@ -386,10 +474,13 @@ impl Server {
                     m.state = State::Connecting;
                 }
             }
-            MirrorNews::Live { commands, keys } => {
+            MirrorNews::Live { commands, keys, views, version } => {
                 m.connects += 1;
                 m.commands = commands;
-                (m.keys, m.told_old) = (keys, false);
+                (m.keys, m.told_old, m.views, m.version) = (keys, None, views, version);
+                // A new connection: that machine has forgotten the size asked
+                // (`views_of_ended_feeds`), to be asked again.
+                (m.asked, m.asked_by, m.applied) = (None, None, false);
                 m.state = State::Live(Instant::now());
             }
             MirrorNews::Down(why) => {
@@ -653,6 +744,13 @@ impl Server {
 }
 
 impl Mirror {
+    /// Ask that machine to size session `session` there to `cols` x `rows`
+    /// (0: no longer), on the connection (let go while there is none).
+    fn ask_view(&self, session: u32, cols: u16, rows: u16) {
+        let view = crate::link_proto::View { session, cols: cols.into(), rows: rows.into() };
+        let _ = self.input.send(ToServer { kind: Some(crate::link_proto::to_server::Kind::View(view)) });
+    }
+
     fn new(
         addr: String,
         round: u64,
@@ -671,7 +769,12 @@ impl Mirror {
             dropped: Arc::default(),
             commands: false,
             keys: false,
-            told_old: false,
+            told_old: None,
+            version: String::new(),
+            views: false,
+            asked: None,
+            asked_by: None,
+            applied: false,
             asks: HashMap::new(),
             next_ask: 0,
             pictures_asked: HashMap::new(),
@@ -890,7 +993,12 @@ async fn connect_once(
     // Keys typed while there was no connection are let go: typed into a
     // copy that was not there, they are never typed later.
     typed.let_go();
-    tell(MirrorNews::Live { commands: answer.commands, keys: answer.keys });
+    tell(MirrorNews::Live {
+        commands: answer.commands,
+        keys: answer.keepane_keys,
+        views: answer.views,
+        version: answer.version,
+    });
     let (sealer, mut opener) = link_stream::split(keys);
     let (mut rd, mut wr) = s.into_split();
     let (frames_tx, mut frames) = tokio::sync::mpsc::channel::<anyhow::Result<Vec<u8>>>(64);
@@ -1650,8 +1758,8 @@ mod tests {
     }
 
     /// Keys into a session of that machine go when its keepane takes them
-    /// as records (1.0.2 on); from an older one, nothing goes and it is said
-    /// once a connection, to update it. This machine's own sessions always
+    /// as keepane's keys (1.0.3 on); from an older one, nothing goes and it is said,
+    /// with both versions, at most every `OLD_NOTE_EVERY`, to update it. This machine's own sessions always
     /// take them.
     #[test]
     fn keys_go_only_to_a_machine_that_takes_them() {
@@ -1660,21 +1768,113 @@ mod tests {
         let sid = s.mirror_session("10.0.0.2:7681", "work").unwrap();
         let note = s.mirror_takes_keys(sid).unwrap_err().expect("said the first time");
         assert!(note.contains("10.0.0.2:7681") && note.contains("update it"), "{note}");
-        assert_eq!(s.mirror_takes_keys(sid), Err(None), "said once");
+        assert_eq!(s.mirror_takes_keys(sid), Err(None), "not again at once");
+        // Typing on 10 s later: said again (once is easily missed).
+        s.mirrors.get_mut(KEY).unwrap().told_old = Some(Instant::now() - OLD_NOTE_EVERY);
+        assert!(matches!(s.mirror_takes_keys(sid), Err(Some(_))), "said again");
         let rec = crate::ipc::KeyRecord { down: true, repeat: 1, vk: 0x4C, sc: 38, ch: 'l' as u16, ctrl: 0 };
         s.press_active(7, sid, &rec);
         assert!(typed.try_recv().is_err(), "nothing goes to an older one");
         // It answers that it takes them (a reconnect after its update).
-        s.mirror_news(s.mirrors[KEY].round, KEY.into(), MirrorNews::Live { commands: true, keys: true });
+        s.mirror_news(
+            s.mirrors[KEY].round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: true, views: true, version: "1.0.3".into() },
+        );
         assert_eq!(s.mirror_takes_keys(sid), Ok(()));
         s.press_active(7, sid, &rec);
         match typed.try_recv().ok().and_then(|m| m.kind) {
-            Some(crate::link_proto::to_server::Kind::Keys(k)) => assert_eq!(k.keys[0].record(), Some(rec)),
+            Some(crate::link_proto::to_server::Kind::Keys(k)) => {
+                assert_eq!(k.keys[0].key(), crate::keys::Key::parse("l"))
+            }
             other => panic!("{other:?}"),
         }
         // One that loses it again (a downgrade) is said once more.
-        s.mirror_news(s.mirrors[KEY].round, KEY.into(), MirrorNews::Live { commands: true, keys: false });
-        assert!(matches!(s.mirror_takes_keys(sid), Err(Some(_))));
+        s.mirror_news(
+            s.mirrors[KEY].round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: false, views: false, version: "1.0.1".into() },
+        );
+        let note = s.mirror_takes_keys(sid).unwrap_err().expect("said again after the downgrade");
+        let ours = format!("this one {}", env!("CARGO_PKG_VERSION"));
+        assert!(note.contains("runs keepane 1.0.1") && note.contains(&ours), "both versions: {note}");
+    }
+
+    /// `link-fit`, step by step: a one-pane window there is asked this
+    /// terminal's size; not again while the answer is on its way (a key-up
+    /// right after would land after a key there and pull the size back);
+    /// taken back there, asked again only when the client here is used; a
+    /// split window, `link-fit off` or the client gone give it back.
+    #[test]
+    fn a_one_pane_window_there_is_asked_this_terminals_size_once() {
+        use crate::link_proto::to_server::Kind;
+        let (mut s, mut typed) = copying();
+        s.mirror_news(
+            s.mirrors[KEY].round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: true, views: true, version: "1.0.3".into() },
+        );
+        s.mirror_apply(KEY, snapshot(10, &[(1, "a", 1)])).unwrap();
+        let sid = s.mirror_session("10.0.0.2:7681", "work").unwrap();
+        let (tx, _rx) = mpsc::channel(64);
+        s.client_connected(7, tx);
+        let c = s.clients.get_mut(&7).unwrap();
+        (c.cols, c.rows, c.interactive, c.session) = (120, 40, true, Some(sid));
+        let mut views = || {
+            let mut out = Vec::new();
+            while let Ok(m) = typed.try_recv() {
+                if let Some(Kind::View(v)) = m.kind {
+                    out.push((v.session, v.cols, v.rows));
+                }
+            }
+            out
+        };
+        let there = |s: &mut Server, cols: u16, rows: u16| {
+            let session = s.session_mut(sid).unwrap();
+            (session.cols, session.rows) = (cols, rows);
+        };
+        s.remote_fit(7, true);
+        assert_eq!(views(), [(1, 120, 40)], "asked");
+        s.remote_fit(7, true);
+        assert_eq!(views(), [], "not again while the answer is on its way");
+        there(&mut s, 120, 40);
+        s.remote_fit(7, false);
+        assert_eq!(views(), [], "taken there");
+        // Taken back there: not asked again by itself, only when used here.
+        there(&mut s, 60, 20);
+        s.remote_fit(7, false);
+        assert_eq!(views(), [], "never asked again by what comes from there");
+        s.remote_fit(7, true);
+        assert_eq!(views(), [(1, 120, 40)], "used here: asked again");
+        // A split window there: given back.
+        there(&mut s, 120, 40);
+        s.remote_fit(7, false);
+        s.mirror_apply(KEY, snapshot(11, &[(1, "a", 1), (4, "b", 1)])).unwrap();
+        assert_eq!(views(), [(1, 0, 0)], "split: given back");
+        // One pane again: asked; `link-fit off`: given back; the client gone:
+        // nothing more.
+        s.mirror_apply(KEY, snapshot(12, &[(1, "a", 1)])).unwrap();
+        assert_eq!(views(), [(1, 120, 40)]);
+        s.opts.link_fit = false;
+        s.remote_fit(7, true);
+        assert_eq!(views(), [(1, 0, 0)], "off: given back");
+        s.opts.link_fit = true;
+        s.remote_fit(7, true);
+        assert_eq!(views(), [(1, 120, 40)]);
+        s.client_gone(7);
+        assert_eq!(views(), [(1, 0, 0)], "the client gone: given back");
+        // A machine that takes no sizes is never asked.
+        s.mirror_news(
+            s.mirrors[KEY].round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: true, views: false, version: "1.0.2".into() },
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        s.client_connected(8, tx);
+        let c = s.clients.get_mut(&8).unwrap();
+        (c.cols, c.rows, c.interactive, c.session) = (120, 40, true, Some(sid));
+        s.remote_fit(8, true);
+        assert_eq!(views(), [], "1.0.2 there takes no sizes");
     }
 
     /// Live, taking commands (as a keepane of 0.63 on answers).

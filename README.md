@@ -2059,8 +2059,13 @@ there). A zoom zooms the pane it is asked for, there too. The pane looked
 at here is chosen here: what that machine looks at, a zoom moved there
 included, changes it only when it is gone. A pane never moves between
 machines, and piping, recording or saving it from here is refused.
-Looking at it never resizes it there. A terminal smaller than the session
-shows part of it, panned as for any session too big for it. Each paired
+A window there that is one pane (alone or zoomed) takes the size of the
+terminal looking at it here, as `window-size latest` there would for a
+client of its own: used there again, it is that machine's size again; used
+here again, this one's (`set -g link-fit off`: never resized from here;
+both machines need keepane 1.0.3). A split window keeps its size there. A
+terminal smaller than the session shows part of it, panned as for any
+session too big for it. Each paired
 machine is followed by itself over an encrypted connection; one that has
 not given `--full` says no, and is asked again once a minute. That
 machine needs keepane 0.63 or later. Its sessions are not saved here,

@@ -2244,28 +2244,48 @@ impl Pane {
         self.actor.input(enter);
     }
 
-    /// A key typed into the pane (`typing`: a key pressed, not one let go
-    /// or a modifier alone, which makes the pane busy). Made into bytes for
-    /// the system the pane's program runs on: here by this one's encoding
-    /// (`key_bytes`); for a pane of another machine, sent as typed and made
-    /// into bytes there (a Windows encoding reached a Mac's shell as text).
-    /// Whether it is the Enter that sends the line is read from the key,
-    /// not its bytes (win32-input-mode's Enter holds no `\r`).
+    /// A key typed into the pane, as the terminal here gave it (`typing`: a
+    /// key pressed, not one let go or a modifier alone, which makes the pane
+    /// busy). For a pane here, made into bytes by this system's encoding
+    /// (`key_bytes`, the record kept whole: every modifier, key-ups, IME).
+    /// For a pane of another machine, read into keepane's keys here, once,
+    /// and those sent (`press_key`): no system's form goes between machines.
+    /// Whether it is the Enter that sends the line is read from the key.
     pub fn press(&mut self, rec: &crate::ipc::KeyRecord, typing: bool) {
+        if self.keys_to.is_some() {
+            for r in crate::keys::each_press(*rec) {
+                if let Some(key) = crate::keys::key_from_record(&r) {
+                    self.press_key(&key, typing);
+                }
+            }
+            return;
+        }
         if typing {
-            let enter_key = rec.vk == crate::keys::VK_RETURN || (rec.vk == 0 && rec.ch == 13);
-            self.typed(rec.down && enter_key && rec.ctrl & crate::keys::SHIFT_PRESSED == 0);
+            let key = crate::keys::key_from_record(rec);
+            self.typed(key.is_some_and(|k| k.code == crate::keys::KeyCode::Enter && !k.shift));
+        }
+        let bytes = self.key_bytes(rec);
+        self.write_input(&bytes);
+    }
+
+    /// A key pressed in keepane's own terms (`typing` as for `press`): for a
+    /// pane of another machine, sent as it is (`link_proto::Keys`); for one
+    /// here, made into what its program reads on this system
+    /// (`platform::keys::key_to_pane`: win32-input-mode for ConPTY, VT
+    /// elsewhere). Enter sends the line; Shift+Enter is a line break.
+    pub fn press_key(&mut self, key: &crate::keys::Key, typing: bool) {
+        if typing {
+            self.typed(key.code == crate::keys::KeyCode::Enter && !key.shift);
         }
         match &self.keys_to {
-            Some(keys) if self.exit_code.is_none() => keys.send(rec),
+            Some(keys) if self.exit_code.is_none() => keys.send(key),
             Some(_) => {}
             None => {
-                let bytes = self.key_bytes(rec);
+                let bytes = crate::platform::keys::key_to_pane(key, self.parser.screen().application_cursor());
                 self.write_input(&bytes);
             }
         }
     }
-
     /// Type a message into the pane and press Enter: as a paste when the
     /// program asked for bracketed paste, so a text of several lines
     /// arrives as one. (A shell's command of several lines comes here as
@@ -2549,45 +2569,53 @@ impl Drop for Pane {
 mod tests {
     use super::*;
 
-    /// A key typed into a pane of another machine goes as typed, a record,
-    /// for that machine to make into bytes: made into bytes here, on Windows
-    /// `l` was `ESC[76;38;108;1;0;1_`, which a Mac's shell printed as text
-    /// (2026-11-29). Key-ups go too (that machine decides); nothing once its
-    /// program ended. Whether the line was sent is read from the key: Enter
-    /// sends it, Shift+Enter and a letter do not.
+    /// A key typed into a pane of another machine goes as keepane's key, read
+    /// here once from the terminal's record: no system's form crosses (a
+    /// Mac's record of Enter, no key code in it, reached PSReadLine as `m`,
+    /// 2026-11-29). A key let go or a modifier alone is no key: nothing goes;
+    /// a key held (repeat 3) goes three times; nothing once its program ended.
+    /// Whether the line was sent is read from the key: Enter sends it, also
+    /// as a byte with no key code; Shift+Enter and a letter do not.
     #[test]
-    fn a_key_into_a_pane_of_another_machine_goes_as_typed() {
+    fn a_key_into_a_pane_of_another_machine_goes_as_keepanes_key() {
+        use crate::keys::Key as K;
         use crate::link_proto::to_server::Kind;
         let parser = vt100::Parser::new_with_callbacks(24, 80, 0, Callbacks::default());
         let (tx, _rx) = std::sync::mpsc::channel();
         let (keys_tx, mut sent) = tokio::sync::mpsc::unbounded_channel();
         let keys = super::super::mirrored::RemoteKeys { pane: 3, tx: keys_tx };
         let mut p = Pane::remote(7, RemotePane { id: 3, at: 0 }, parser, Box::new(std::io::sink()), keys, tx);
-        let key =
-            |vk: u16, sc: u16, ch: u16, down: bool| crate::ipc::KeyRecord { down, repeat: 1, vk, sc, ch, ctrl: 0 };
-        let mut next = || match sent.try_recv().ok().and_then(|m| m.kind) {
-            Some(Kind::Keys(k)) => {
-                Some((k.pane, k.keys.iter().filter_map(crate::link_proto::Key::record).collect::<Vec<_>>()))
+        let rec =
+            |vk: u16, ch: u16, down: bool, ctrl: u32| crate::ipc::KeyRecord { down, repeat: 1, vk, sc: 0, ch, ctrl };
+        let mut next = || {
+            let mut out = Vec::new();
+            while let Ok(m) = sent.try_recv() {
+                let Some(Kind::Keys(k)) = m.kind else { panic!("{m:?}") };
+                assert_eq!(k.pane, 3);
+                out.extend(k.keys.iter().filter_map(crate::link_proto::Key::key));
             }
-            other => panic!("{other:?}"),
+            out
         };
-        let l = key(0x4C, 38, 'l' as u16, true);
-        p.press(&l, true);
-        assert_eq!(next(), Some((3, vec![l])));
+        let name = |n: &str| K::parse(n).unwrap();
+        p.press(&rec(0x4C, 'l' as u16, true, 0), true);
+        assert_eq!(next(), [name("l")]);
         assert!(p.actor.typing(), "a letter: someone is at the line");
-        let l_up = key(0x4C, 38, 'l' as u16, false);
-        p.press(&l_up, false);
-        assert_eq!(next(), Some((3, vec![l_up])), "a key-up goes too");
-        let shift_enter = crate::ipc::KeyRecord { ctrl: crate::keys::SHIFT_PRESSED, ..key(0x0D, 28, 13, true) };
-        p.press(&shift_enter, true);
-        assert_eq!(next(), Some((3, vec![shift_enter])));
+        p.press(&rec(0x4C, 'l' as u16, false, 0), false);
+        p.press(&rec(0x10, 0, true, crate::keys::SHIFT_PRESSED), false);
+        assert_eq!(next(), [], "a key let go, Shift alone: no key");
+        p.press(&crate::ipc::KeyRecord { repeat: 3, ..rec(0x25, 0, true, 0) }, true);
+        assert_eq!(next(), [name("Left"), name("Left"), name("Left")], "held: each press");
+        p.press(&rec(0x0D, 13, true, crate::keys::SHIFT_PRESSED), true);
+        assert_eq!(next(), [name("S-Enter")]);
         assert!(p.actor.typing(), "Shift+Enter is a line break, not the line sent");
-        p.press(&key(0x0D, 28, 13, true), true);
-        assert!(next().is_some());
+        p.press(&rec(0, 13, true, 0), true);
+        assert_eq!(next(), [name("Enter")], "a byte 13 with no key code is Enter");
         assert!(!p.actor.typing(), "Enter sent the line");
+        p.press(&rec(0, 3, true, 0), true);
+        assert_eq!(next(), [name("C-c")], "a byte 3 is C-c");
         p.exit_code = Some(0);
-        p.press(&l, true);
-        assert!(sent.try_recv().is_err(), "its program ended: nothing goes");
+        p.press(&rec(0x4C, 'l' as u16, true, 0), true);
+        assert_eq!(next(), [], "its program ended: nothing goes");
     }
     /// The exit waits for the output: quiet for `EXIT_QUIET`, or the console
     /// ended, at most `EXIT_DRAIN_MOST`.

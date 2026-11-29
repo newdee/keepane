@@ -9,6 +9,12 @@ pub fn to_pane(rec: &KeyRecord, app_cursor: bool) -> Vec<u8> {
     crate::server::input::vt_key(rec, app_cursor)
 }
 
+/// The bytes that give keepane's key `key` to a pane (one typed on another
+/// machine): the VT sequence a terminal sends for it.
+pub fn key_to_pane(key: &crate::keys::Key, app_cursor: bool) -> Vec<u8> {
+    crate::server::input::encode_key(*key, app_cursor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

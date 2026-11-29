@@ -450,9 +450,10 @@ impl Server {
         self.link_answer(nonce, 200, body.to_string())
     }
 
-    /// `/link/keys`: keys typed into a pane by `keepane link watch` there.
-    /// Only a machine with all of this one may (typing into a shell runs any
-    /// command); each key is made into bytes here, by the pane's own modes.
+    /// `/link/keys`: keys typed into a pane by `keepane link watch` there, as
+    /// keepane's keys (`link_proto::Key`, 1.0.3 on). Only a machine with all
+    /// of this one may (typing into a shell runs any command); each key is made
+    /// into what the pane's program reads here, by this system and its modes.
     /// With `client`: into a client made here for that machine, as a
     /// terminal's keys (`link_attach`).
     fn link_keys_in(&mut self, req: &Inbound, nonce: &str, peer: &link::Peer) -> Outcome {
@@ -461,8 +462,11 @@ impl Server {
         if let Some(refused) = self.need_full(nonce, peer, what) {
             return refused;
         }
-        let Ok(keys) = serde_json::from_value::<Vec<crate::ipc::KeyRecord>>(v["keys"].clone()) else {
-            return self.link_answer(nonce, 400, "keys: a list of key records".into());
+        let keys = serde_json::from_value::<Vec<crate::link_proto::Key>>(v["keys"].clone())
+            .ok()
+            .and_then(|ks| ks.iter().map(crate::link_proto::Key::key).collect::<Option<Vec<_>>>());
+        let Some(keys) = keys else {
+            return self.link_answer(nonce, 400, "keys: a list of keepane's keys (keepane 1.0.3 on)".into());
         };
         if !v["client"].is_null() {
             return self.link_client_keys(&v, keys, nonce, peer);
@@ -477,8 +481,8 @@ impl Server {
         let Some(p) = self.find_pane_mut(pid) else {
             return self.link_answer(nonce, 404, format!("{to}: no such pane"));
         };
-        for k in keys.iter().filter(|k| k.down).flat_map(|k| crate::keys::each_press(*k)) {
-            p.press(&k, false);
+        for k in &keys {
+            p.press_key(k, false);
         }
         self.link_answer(nonce, 200, String::new())
     }

@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use super::{ClientId, OUTPUT_QUEUE, Outcome, Server, SessionId};
 use crate::command::{Cmd, Target};
-use crate::ipc::{ClientMsg, KeyRecord, ServerMsg};
+use crate::ipc::{ClientMsg, ServerMsg};
 use crate::link::Peer;
 
 /// The first id of a client made for another machine: out of the way of
@@ -235,7 +235,7 @@ impl Server {
     pub(super) fn link_client_keys(
         &mut self,
         v: &serde_json::Value,
-        keys: Vec<KeyRecord>,
+        keys: Vec<crate::keys::Key>,
         nonce: &str,
         peer: &Peer,
     ) -> Outcome {
@@ -246,8 +246,9 @@ impl Server {
         // A pane its keys make is that machine's (closing one is checked by
         // the client, `machine_acting`).
         self.acting = Some(peer.key.clone());
-        for k in keys {
-            self.handle_key(id, k);
+        // As a console of this system gives them: the client reads its keys so.
+        for rec in keys.iter().flat_map(crate::keys::console_records) {
+            self.handle_key(id, rec);
         }
         self.acting = None;
         self.link_answer(nonce, 200, String::new())

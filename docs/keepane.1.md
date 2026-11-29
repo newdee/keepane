@@ -1031,6 +1031,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `restore-on-start` | `on` | Restore every saved session when the server starts with none. |
 | `sessions-dir` | *(data directory)*`/sessions` | Where sessions are saved. |
 | `window-size` | `latest` | Whose size a session takes: `latest`, `smallest`, `largest`, `manual`. |
+| `link-fit` | `on` | A window of another machine that is one pane takes this terminal's size while looked at here. |
 | `default-terminal` | `xterm-256color` | `TERM` in panes on Linux and macOS. |
 | `pane-timestamps` | `off` | When each command ran, and how it went, at its line's end. |
 | `kitty-graphics` | `on` | Pictures programs send with kitty's protocol: shown where the terminal can, a label elsewhere. |

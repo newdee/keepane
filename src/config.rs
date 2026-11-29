@@ -161,6 +161,11 @@ pub struct Options {
     /// (the zoom moves to it); only `resize-pane -Z` (prefix z) undoes it.
     /// Off: selecting unzooms, as tmux does.
     pub keep_zoom: bool,
+    /// A window of another machine that is one pane (alone or zoomed) takes
+    /// this terminal's size while it is looked at here, as `window-size`
+    /// `latest` there would for a client of its own; used there again, it
+    /// is that machine's size again. Off: shown at its size there.
+    pub link_fit: bool,
     /// A frame flies to the pane the keys now go to: on selecting a pane,
     /// zooming, and switching windows or sessions. Drawn over content that
     /// is already in place, so nothing waits for it.
@@ -603,6 +608,7 @@ pub const SHOWABLE: &[&str] = &[
     "log-history-dir",
     "undo-kill-time",
     "keep-zoom",
+    "link-fit",
     "animation",
     "animation-time",
     "message-hop-limit",
@@ -744,6 +750,7 @@ impl Default for Options {
             log_history_dir: String::new(),
             undo_kill_time: 10,
             keep_zoom: true,
+            link_fit: true,
             animation: true,
             animation_time: 160,
             message_hop_limit: 8,
@@ -972,6 +979,7 @@ pub const KNOWN: &[&str] = &[
     "history-limit",
     "image-disk-limit",
     "keep-zoom",
+    "link-fit",
     "kitty-graphics",
     "link-agents-limit",
     "link-clone-dir",
@@ -1069,6 +1077,7 @@ const BOOLEAN: &[&str] = &[
     "event-log",
     "feishu-notify",
     "keep-zoom",
+    "link-fit",
     "kitty-graphics",
     "log-history",
     "notify",
@@ -1494,6 +1503,7 @@ impl Options {
             }
             "log-history" => self.log_history = parse_bool(value)?,
             "keep-zoom" => self.keep_zoom = parse_bool(value)?,
+            "link-fit" => self.link_fit = parse_bool(value)?,
             "animation" => self.animation = parse_bool(value)?,
             "prefix-hint" => self.prefix_hint = parse_bool(value)?,
             "prefix-hint-delay" => {
@@ -1752,6 +1762,7 @@ impl Options {
             "image-disk-limit" => size_name(self.image_disk_limit),
             "log-history" => onoff(self.log_history),
             "keep-zoom" => onoff(self.keep_zoom),
+            "link-fit" => onoff(self.link_fit),
             "animation" => onoff(self.animation),
             "animation-time" => self.animation_time.to_string(),
             "log-history-days" => self.log_history_days.to_string(),

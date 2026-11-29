@@ -132,6 +132,12 @@ pub const OPTIONS: &[OptInfo] = &[
     o("keep-zoom", 3, Bool, "A zoomed window stays zoomed when another of its panes is selected."),
     o("undo-kill-time", 3, Number(5), "Seconds a killed pane or window waits for `undo-kill`."),
     o("window-size", 3, Choice, "Whose size a session takes: `latest`, `smallest`, `largest`, `manual`."),
+    o(
+        "link-fit",
+        3,
+        Bool,
+        "A window of another machine that is one pane takes this terminal's size while looked at here.",
+    ),
     o("pane-timestamps", 3, Bool, "When each command ran, and how it went, at its line's end."),
     o(
         "kitty-graphics",

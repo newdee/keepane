@@ -85,17 +85,18 @@ impl Write for RemoteInput {
     }
 }
 
-/// Where the keys typed into a pane of another machine go, as typed
-/// (`link_proto::Keys`): that machine makes them into bytes, by its system
-/// and the pane's modes there. Sent and let go as `RemoteInput` is.
+/// Where the keys typed into a pane of another machine go, as keepane's keys
+/// (`link_proto::Keys`): that machine makes them into what its program
+/// reads, by its system and the pane's modes there. Sent and let go as
+/// `RemoteInput` is.
 pub(super) struct RemoteKeys {
     pub pane: u32,
     pub tx: UnboundedSender<ToServer>,
 }
 
 impl RemoteKeys {
-    pub fn send(&self, rec: &crate::keys::KeyRecord) {
-        let keys = proto::Keys { pane: self.pane, keys: vec![rec.into()] };
+    pub fn send(&self, key: &crate::keys::Key) {
+        let keys = proto::Keys { pane: self.pane, keys: vec![key.into()] };
         let _ = self.tx.send(ToServer { kind: Some(to_server::Kind::Keys(keys)) });
     }
 }
@@ -326,6 +327,8 @@ impl Server {
         for sid in gone {
             self.drop_mirror_session(sid, &format!("the session is gone from {addr}"));
         }
+        // A window split, zoomed or closed there: whether it is one pane now.
+        self.remote_fit_all(key);
     }
 
     /// A session that is this machine's own; another machine's copied here

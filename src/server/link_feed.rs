@@ -111,7 +111,10 @@ pub struct Feed {
     pub input: Box<dyn Fn(u32, Vec<u8>) + Send + Sync>,
     /// Keys it typed into its copy of a pane, as typed (`link_proto::Keys`):
     /// to the server, which makes them into bytes for the pane here.
-    pub keys: Box<dyn Fn(u32, Vec<crate::keys::KeyRecord>) + Send + Sync>,
+    pub keys: Box<dyn Fn(u32, Vec<crate::keys::Key>) + Send + Sync>,
+    /// The size of its terminal looking at one of this machine's sessions
+    /// (`link_proto::View`): session, columns, rows (0: no longer).
+    pub view: Box<dyn Fn(u32, u32, u32) + Send + Sync>,
     /// A command it sends about one of this machine's sessions
     /// (`link_proto::Command`): to the server, which runs it if it is one
     /// that changes a session's shape, and replies on this feed.
@@ -210,7 +213,9 @@ impl Server {
             refused: refused.clone(),
             epoch: self.journal.epoch,
             commands: true,
-            keys: true,
+            keys: false,
+            views: true,
+            keepane_keys: true,
         };
         let (msg2, keys) = match opening.answer(&answer) {
             Ok(a) => a,
@@ -268,6 +273,10 @@ impl Server {
             let _ = events.send(super::Event::StreamKeys(key.clone(), pane, recs));
         });
         let (events, key) = (self.events.clone(), peer.key.clone());
+        let view = Box::new(move |session, cols, rows| {
+            let _ = events.send(super::Event::StreamView(key.clone(), session, cols, rows));
+        });
+        let (events, key) = (self.events.clone(), peer.key.clone());
         let command = Box::new(move |id, line| {
             let _ = events.send(super::Event::StreamCommand(key.clone(), id, line));
         });
@@ -275,14 +284,16 @@ impl Server {
         let image = Box::new(move |hash| {
             let _ = events.send(super::Event::StreamImage(key.clone(), hash));
         });
-        let _ = ask
-            .reply
-            .send(StreamReply { msg2, open: Some((keys, Feed { rx, queued, input, keys: typed, command, image })) });
+        let _ = ask.reply.send(StreamReply {
+            msg2,
+            open: Some((keys, Feed { rx, queued, input, keys: typed, view, command, image })),
+        });
     }
 
     /// Send every feed what changed since it was last sent to; end those
     /// that fell behind or whose machine no longer has all of this one.
     pub(super) fn stream_push(&mut self) {
+        self.views_of_ended_feeds();
         if self.feeds.is_empty() {
             return;
         }
@@ -315,6 +326,63 @@ impl Server {
         self.feeds = feeds;
     }
 
+    /// A machine's terminal looking at session `session` here at `cols` x
+    /// `rows` (`link_proto::View`), while the window shown is one pane: the
+    /// session takes that size, as `window-size latest` takes the client
+    /// used last; a client here used next takes it back (`fit_session`).
+    /// Only with `window-size latest`, and not while a phone holds the size
+    /// (`web-fit`). No size: no longer looked at so, back to the client here
+    /// used last.
+    pub(super) fn stream_view(&mut self, key: &str, session: u32, cols: u32, rows: u32) {
+        if self.fed_addr(key).is_none() {
+            return;
+        }
+        let Some(sid) = self.sessions.iter().find(|s| s.id == session && s.remote.is_none()).map(|s| s.id) else {
+            return;
+        };
+        if cols == 0 || rows == 0 {
+            if self.viewed.get(key) == Some(&sid) {
+                self.viewed.remove(key);
+                self.refit_here(sid);
+            }
+            return;
+        }
+        let latest = !matches!(self.opts.window_size.as_str(), "smallest" | "largest" | "manual");
+        if !latest || self.web_fit_size(sid).is_some() {
+            return;
+        }
+        let size = |v: u32| u16::try_from(v).unwrap_or(u16::MAX).clamp(1, 1000);
+        if let Some(before) = self.viewed.insert(key.to_string(), sid).filter(|b| *b != sid) {
+            self.refit_here(before);
+        }
+        self.resize_session(sid, size(cols), size(rows));
+    }
+
+    /// A session no longer sized to another machine's terminal: the size of
+    /// the client here that used it last, if one is attached (else it keeps
+    /// the size until one is).
+    fn refit_here(&mut self, sid: super::SessionId) {
+        let last = self.clients.iter().filter(|(_, c)| c.session == Some(sid)).max_by_key(|(_, c)| c.last_activity);
+        if let Some(cid) = last.map(|(id, _)| *id) {
+            self.fit_session(sid, Some(cid));
+        }
+    }
+
+    /// Sessions sized to a machine no longer fed: back to their size here.
+    fn views_of_ended_feeds(&mut self) {
+        let gone: Vec<String> = self
+            .viewed
+            .keys()
+            .filter(|k| !self.feeds.iter().any(|s| &s.key == *k && !s.tx.is_closed()))
+            .cloned()
+            .collect();
+        for key in gone {
+            if let Some(sid) = self.viewed.remove(&key) {
+                self.refit_here(sid);
+            }
+        }
+    }
+
     /// The address of the machine paired by `key` while it is fed and may
     /// still be (`may_stream`, judged now: what it has here can have been
     /// taken back since its last batch); None otherwise.
@@ -340,17 +408,17 @@ impl Server {
         }
     }
 
-    /// Keys typed into a machine's copy of pane `pane`, as typed
-    /// (`link_proto::Keys`): made into bytes here, as this system and the
-    /// pane's modes have them, as if typed here; under the same terms as
-    /// `stream_input`.
-    pub(super) fn stream_keys(&mut self, key: &str, pane: u32, recs: &[crate::keys::KeyRecord]) {
+    /// Keys typed into a machine's copy of pane `pane`, as keepane's keys
+    /// (`link_proto::Keys`): made into what its program reads here, by this
+    /// system and the pane's modes, as if typed here; under the same terms
+    /// as `stream_input`.
+    pub(super) fn stream_keys(&mut self, key: &str, pane: u32, keys: &[crate::keys::Key]) {
         if self.fed_addr(key).is_none() {
             return;
         }
         let Some(p) = self.find_pane_mut(pane).filter(|p| p.remote.is_none()) else { return };
-        for rec in recs {
-            p.press(rec, super::typing(rec));
+        for k in keys {
+            p.press_key(k, true);
         }
     }
 

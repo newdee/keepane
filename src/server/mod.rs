@@ -137,7 +137,8 @@ enum Event {
     /// Keys a machine fed typed into a copy of one of this machine's panes
     /// (its key, the pane's id, the bytes): `link_feed`.
     StreamInput(String, u32, Vec<u8>),
-    StreamKeys(String, u32, Vec<KeyRecord>),
+    StreamKeys(String, u32, Vec<crate::keys::Key>),
+    StreamView(String, u32, u32, u32),
     /// A command a machine fed sends about one of this machine's sessions
     /// (its key, the command's number, the line): `link_feed`.
     StreamCommand(String, u64, String),
@@ -1441,6 +1442,9 @@ pub struct Server {
     journal: journal::Journal,
     /// The machines that copy this one's sessions now (`link_feed`).
     feeds: Vec<link_feed::Subscriber>,
+    /// Sessions sized to a machine's terminal looking at them (`link-fit`
+    /// there; `link_proto::View`), by that machine's key.
+    viewed: HashMap<String, SessionId>,
     /// Copies of other machines' sessions, by their key (`link_mirror`).
     mirrors: HashMap<String, link_mirror::Mirror>,
     next_mirror: u64,
@@ -1915,6 +1919,7 @@ impl Server {
             base_binds: default_bindings(),
             journal: journal::Journal::default(),
             feeds: Vec::new(),
+            viewed: HashMap::new(),
             mirrors: HashMap::new(),
             next_mirror: 0,
             mirrors_stopped: HashSet::new(),
@@ -3077,7 +3082,8 @@ impl Server {
             Event::Web(generation, seen) => self.web_seen(generation, seen),
             Event::LinkStream(ask) => self.link_stream_ask(ask),
             Event::StreamInput(key, pane, bytes) => self.stream_input(&key, pane, &bytes),
-            Event::StreamKeys(key, pane, recs) => self.stream_keys(&key, pane, &recs),
+            Event::StreamKeys(key, pane, keys) => self.stream_keys(&key, pane, &keys),
+            Event::StreamView(key, session, cols, rows) => self.stream_view(&key, session, cols, rows),
             Event::StreamCommand(key, id, line) => self.stream_command(&key, id, &line),
             Event::StreamImage(key, hash) => self.stream_image(&key, &hash),
             Event::Mirror(round, key, news) => self.mirror_news(round, key, news),
@@ -3223,6 +3229,8 @@ impl Server {
         if let Some(sid) = was_in {
             self.fit_session(sid, None); // smallest/largest: one client fewer
         }
+        // A size it asked of another machine (`link-fit`) is given back.
+        self.remote_fit(id, false);
         // A client that went away while waiting must not hold a
         // `wait-for` lock, or nothing could ever take it again.
         let mut freed: Vec<String> = Vec::new();
@@ -3253,6 +3261,13 @@ impl Server {
     }
 
     fn handle_msg(&mut self, cid: ClientId, msg: ClientMsg) {
+        self.handle_msg_inner(cid, msg);
+        // What it looks at now, at the size it is now: another machine's
+        // one-pane window takes that size (`link-fit`).
+        self.remote_fit(cid, true);
+    }
+
+    fn handle_msg_inner(&mut self, cid: ClientId, msg: ClientMsg) {
         match msg {
             ClientMsg::Command { version, argv, cwd, cols, rows, interactive, pane_env } => {
                 if version != PROTOCOL_VERSION {
@@ -8084,8 +8099,8 @@ impl Server {
     /// A key typed into the current window: the active pane, or every pane
     /// when `synchronize-panes` is on, each making it into bytes for its own
     /// program (`Pane::press`). Into a session of a machine whose keepane
-    /// takes no keys as records (before 1.0.2), nothing goes: said once a
-    /// connection, to update that machine.
+    /// takes no keepane keys (before 1.0.3), nothing goes: said, at most every
+    /// 10 s, to update that machine.
     fn press_active(&mut self, cid: ClientId, sid: SessionId, rec: &KeyRecord) {
         if let Err(note) = self.mirror_takes_keys(sid) {
             if let Some(note) = note {

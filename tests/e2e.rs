@@ -8243,7 +8243,8 @@ async fn full_control_is_taken_over_tailscale_only_unless_lan() {
     // refused from the LAN, said why; what is not a request for it is
     // refused as such; a pane that is not there is not.
     let pane = pane_id(&h, "w:0.0").await;
-    let a_key = format!(r#"{{"to":"%{pane}","keys":[{{"down":true,"repeat":1,"vk":0,"sc":0,"ch":97,"ctrl":0}}]}}"#);
+    // A key as keepane's key (`link_proto::Key`, 1.0.3 on).
+    let a_key = format!(r#"{{"to":"%{pane}","keys":[{{"char":97}}]}}"#);
     let (status, body) = ask("192.168.1.5", "POST", "/link/keys", &a_key).await;
     assert!(status == 403 && body.contains("only over Tailscale"), "{status} {body}");
     let (status, body) = ask("192.168.1.5", "POST", "/link/view", &format!(r#"{{"to":"%{pane}"}}"#)).await;
@@ -8252,6 +8253,8 @@ async fn full_control_is_taken_over_tailscale_only_unless_lan() {
         ("/link/view", "{}", 400),
         ("/link/keys", "{}", 400),
         ("/link/keys", &format!(r#"{{"to":"%{pane}","keys":"a"}}"#), 400),
+        // A console record (what 1.0.2 sent) is not a key any more.
+        ("/link/keys", &format!(r#"{{"to":"%{pane}","keys":[{{"down":true,"vk":13,"ch":13}}]}}"#), 400),
         ("/link/view", r#"{"to":"%9999"}"#, 404),
         ("/link/keys", r#"{"to":"%9999","keys":[]}"#, 404),
     ] {
@@ -8338,6 +8341,42 @@ async fn a_pane_of_another_machine_is_watched_live_and_typed_into_only_with_full
     let (code, _, err) = a.cli(&["link-keys", &target, &typed("echo via-keys")]).await;
     assert_eq!(code, 0, "{err}");
     b.wait_capture("wb:0", "typed from a", |t| t.matches("via-keys").count() >= 2).await;
+    // Typed as a terminal that sends bytes gives it (a Mac's console): the
+    // Enter a character 13 with no key code. ConPTY took it for `m`
+    // (2026-11-29) until it was given its key code there.
+    let as_bytes = |s: &str| {
+        let keys: Vec<serde_json::Value> = s.chars().chain(['\r']).map(key).collect();
+        serde_json::Value::from(keys).to_string()
+    };
+    // In the shell people use (pwsh's PSReadLine reads the key code; a
+    // shell that reads characters took it as Enter all along).
+    assert_eq!(b.cli(&[&["new-window", "-d", "-t", "wb", "-n", "ps"][..], HOOKED_SHELL].concat()).await.0, 0);
+    b.wait_capture("wb:ps", "its prompt", |t| t.contains('>') || t.contains('$')).await;
+    let ps = format!("{addr_b}/%{}", pane_id(&b, "wb:ps.0").await);
+    let (code, _, err) = a.cli(&["link-keys", &ps, &as_bytes("echo via-bytes")]).await;
+    assert_eq!(code, 0, "{err}");
+    b.wait_capture("wb:ps", "an Enter with no key code ran the line", |t| {
+        t.lines().any(|l| l.trim_end() == "via-bytes")
+    })
+    .await; // Shift+Enter reaches PSReadLine as Shift+Enter (a line break, nothing
+    // run yet), which VT cannot say: the key goes as keepane's key and is
+    // made into the console's record on Windows.
+    if cfg!(windows) {
+        let shift_enter = serde_json::json!({"down": true, "repeat": 1, "vk": 13, "sc": 28, "ch": 13, "ctrl": 0x10});
+        let mut keys: Vec<serde_json::Value> = "echo one-line".chars().map(key).collect();
+        keys.push(shift_enter);
+        let (code, _, err) = a.cli(&["link-keys", &ps, &serde_json::Value::from(keys).to_string()]).await;
+        assert_eq!(code, 0, "{err}");
+        b.wait_capture("wb:ps", "the line break", |t| t.contains(">>")).await;
+        let shown = b.cli(&["capture-pane", "-p", "-t", "wb:ps"]).await.1;
+        assert!(!shown.lines().any(|l| l.trim_end() == "one-line"), "Shift+Enter ran it: {shown}");
+        let (code, _, err) = a.cli(&["link-keys", &ps, &as_bytes("echo two-line")]).await;
+        assert_eq!(code, 0, "{err}");
+        b.wait_capture("wb:ps", "both lines ran, on Enter", |t| {
+            t.lines().any(|l| l.trim_end() == "one-line") && t.lines().any(|l| l.trim_end() == "two-line")
+        })
+        .await;
+    }
     // The watch notices it may type within its next asking; then keys go over.
     tokio::time::sleep(Duration::from_millis(800)).await;
     a.cli(&["send-keys", "-t", "wa:watch", "echo via-watch", "Enter"]).await;
@@ -9053,7 +9092,7 @@ async fn a_session_of_another_machine_is_attached_with_full_and_its_keys_are_its
             assert!(status == 200 && seen.contains("\"cols\":2"), "a size that is not one changes nothing: {seen}");
             let bad = format!(r#"{{"client":{id},"keys":"x"}}"#);
             let (status, said) = call("/link/keys", "bad", &bad).await;
-            assert!(status == 400 && said.contains("key records"), "{status} {said}");
+            assert!(status == 400 && said.contains("keepane's keys"), "{status} {said}");
         }
     }
     assert_eq!(sizes, [(2, 2), (500, 200), (80, 24)]);
@@ -17085,6 +17124,102 @@ async fn forgetting_a_session_forgets_its_earlier_save() {
     let (code, _, err) = h.cli(&["resume", "--prev", "two"]).await;
     assert!(code != 0 && err.contains("no earlier save of two"), "{err}");
     h.cli(&["kill-server"]).await;
+}
+
+/// `link-fit`: a window of another machine that is one pane takes the
+/// size of the terminal looking at it here, as `window-size latest` there
+/// would for a client of its own; a client there used next takes it back,
+/// and it stays back (the two never pull in turn) until the client here is
+/// used again. A split window keeps its size there; looking away gives the
+/// size back; `link-fit off` leaves it as it is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_pane_window_of_another_machine_takes_this_terminals_size() {
+    let _dir = link_test_dir();
+    let a = Harness::start("fita").await;
+    let b = Harness::start("fitb").await;
+    b.cli(&["new", "-d", "-s", "wb"]).await;
+    b.cli(&["new", "-d", "-s", "split"]).await;
+    b.cli(&["split-window", "-d", "-t", "split"]).await;
+    // A client there on wb, 60x20.
+    let mut there_client = b.connect().await;
+    there_client.attach(&["attach", "-t", "wb"]).await;
+    there_client.wait_for("prompt there", |s| s.contents().contains("keepane>")).await;
+    there_client.send(ClientMsg::Resize { cols: 60, rows: 20 }).await;
+    there_client.screen = vt100::Parser::new(20, 60, 0);
+    let size_there = async |name: &str| {
+        let (_, out, _) = b.cli(&["ls"]).await;
+        out.lines()
+            .find(|l| l.starts_with(&format!("{name}:")))
+            .and_then(|l| l.split('[').nth(1))
+            .and_then(|r| r.split(']').next())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let wait_size = async |name: &str, want: &str, why: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let now = size_there(name).await;
+            if now == want {
+                return;
+            }
+            if Instant::now() >= deadline {
+                let mirror = a.cli(&["show-mirror"]).await.1;
+                panic!("{why}: {name} is {now}, not {want}; here: {mirror}");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    wait_size("wb", "60x20", "the client there").await;
+    let split_before = size_there("split").await;
+    // Paired, and copied here.
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    let there = |name: &str| format!("{addr_b}/{name}");
+    a.wait_for_cli("its sessions here", &["has-session", "-t", &there("split")], |code, _| code == 0).await;
+    // A client here, 100x30, looking at wb there: wb takes 100x30.
+    let mut c = a.connect().await;
+    c.attach(&["new", "-s", "wa"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    c.send(ClientMsg::Resize { cols: 100, rows: 30 }).await;
+    c.screen = vt100::Parser::new(30, 100, 0);
+    let switch = async |c: &mut Conn, to: &str| {
+        c.prefix(':').await;
+        c.wait_for("the command prompt", |s| s.contents().contains(':')).await;
+        c.type_str(&format!("switch-client -t {to}")).await;
+        c.enter().await;
+    };
+    switch(&mut c, &there("wb")).await;
+    wait_size("wb", "100x30", "looked at here, one pane").await;
+    // Used there: back to 60x20, and it stays so while nothing is done here.
+    there_client.type_str("x").await;
+    wait_size("wb", "60x20", "the client there used").await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(size_there("wb").await, "60x20", "not pulled back by itself");
+    // Used here: 100x30 again.
+    c.type_str("y").await;
+    wait_size("wb", "100x30", "the client here used").await;
+    // A split window there: not resized; wb given back.
+    switch(&mut c, &there("split")).await;
+    wait_size("wb", "60x20", "looked away: given back").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(size_there("split").await, split_before, "a split window keeps its size there");
+    // link-fit off: shown at its size there.
+    a.cli(&["set", "-g", "link-fit", "off"]).await;
+    switch(&mut c, &there("wb")).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(size_there("wb").await, "60x20", "link-fit off");
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
 }
 
 /// A save an older keepane wrote here of another machine's session (named

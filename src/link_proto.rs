@@ -47,16 +47,24 @@ pub struct Answer {
     pub commands: bool,
     // Tag 5 was `system` (keepane 1.0.1 only), for keys made into bytes by
     // the machine typing; not used again.
-    /// It takes keys as records (`ToServer::Keys`, keepane 1.0.2 on) and
-    /// makes them into bytes itself. One that leaves it unset cannot be
-    /// typed into from here: it is said so, to update it.
+    /// Keys as Windows console records (keepane 1.0.2 only). Left unset from
+    /// 1.0.3, so a 1.0.2 keepane says to update rather than send them.
     #[prost(bool, tag = "6")]
     pub keys: bool,
+    /// It takes the size of a terminal looking at one of its sessions
+    /// (`ToServer::View`, keepane 1.0.3 on).
+    #[prost(bool, tag = "7")]
+    pub views: bool,
+    /// It takes keys as keepane's keys (`ToServer::Keys`, 1.0.3 on). One
+    /// that leaves it unset cannot be typed into from here: it is said so,
+    /// to update it.
+    #[prost(bool, tag = "8")]
+    pub keepane_keys: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]
 pub struct ToServer {
-    #[prost(oneof = "to_server::Kind", tags = "1, 2, 3, 4, 5")]
+    #[prost(oneof = "to_server::Kind", tags = "1, 2, 3, 4, 5, 6")]
     pub kind: Option<to_server::Kind>,
 }
 
@@ -73,14 +81,34 @@ pub mod to_server {
         ImageWanted(super::ImageWanted),
         #[prost(message, tag = "5")]
         Keys(super::Keys),
+        #[prost(message, tag = "6")]
+        View(super::View),
     }
 }
 
-/// Keys typed into a machine's copy of a pane, as typed (keepane 1.0.2 on):
-/// the machine the pane runs on makes them into bytes, by its own system
-/// and the pane's modes (win32-input-mode for ConPTY, VT elsewhere). Made
-/// into bytes by the machine typing instead, a Windows encoding reached a
-/// Mac's shell as text (2026-11-29).
+/// The size of the terminal a person looks at one of the machine's sessions
+/// in, while the window shown there is one pane (alone or zoomed): the
+/// session takes it, as `window-size latest` takes the last client used,
+/// until someone uses it there again (`link-fit`, keepane 1.0.3 on).
+/// No size (`cols` 0): no longer looked at so.
+#[derive(Clone, PartialEq, Message)]
+pub struct View {
+    /// The session, by its id there.
+    #[prost(uint32, tag = "1")]
+    pub session: u32,
+    #[prost(uint32, tag = "2")]
+    pub cols: u32,
+    #[prost(uint32, tag = "3")]
+    pub rows: u32,
+}
+
+/// Keys typed into a machine's copy of a pane, as keepane's own keys (1.0.3
+/// on): the machine typing reads its terminal (a Windows console's records,
+/// a Unix terminal's bytes) into keys once; the machine the pane runs on
+/// makes them into what the program reads there (win32-input-mode for
+/// ConPTY, VT elsewhere). No system's form goes between machines: 1.0.2
+/// sent Windows console records, and a Mac's records, with no key code for
+/// a byte such as Enter, reached PSReadLine as `m` (2026-11-29).
 #[derive(Clone, PartialEq, Message)]
 pub struct Keys {
     #[prost(uint32, tag = "1")]
@@ -89,45 +117,60 @@ pub struct Keys {
     pub keys: Vec<Key>,
 }
 
-/// One key event, as a console reads it (`keys::KeyRecord`).
-#[derive(Clone, PartialEq, Message)]
+/// One key pressed (`keys::Key`): a character, or a key by keepane's name,
+/// and the modifiers held. Tags 1 to 6 were a console record (1.0.2 only),
+/// not used again.
+#[derive(Clone, PartialEq, Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Key {
-    #[prost(bool, tag = "1")]
-    pub down: bool,
-    #[prost(uint32, tag = "2")]
-    pub repeat: u32,
-    #[prost(uint32, tag = "3")]
-    pub vk: u32,
-    #[prost(uint32, tag = "4")]
-    pub sc: u32,
-    #[prost(uint32, tag = "5")]
-    pub ch: u32,
-    #[prost(uint32, tag = "6")]
-    pub ctrl: u32,
+    /// A character key: its code point (`a`, `A`, `中`); `named` is empty.
+    #[prost(uint32, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub char: Option<u32>,
+    /// Any other key, by keepane's name for it (`Enter`, `Up`, `F5`, `BSpace`).
+    #[prost(string, tag = "8")]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub named: String,
+    #[prost(bool, tag = "9")]
+    pub ctrl: bool,
+    #[prost(bool, tag = "10")]
+    pub alt: bool,
+    /// Shift on a key that is not a character (`S-Up`, `S-Enter`); a
+    /// character carries it in itself (`A`).
+    #[prost(bool, tag = "11")]
+    pub shift: bool,
 }
 
-impl From<&crate::keys::KeyRecord> for Key {
-    fn from(r: &crate::keys::KeyRecord) -> Key {
-        Key { down: r.down, repeat: r.repeat.into(), vk: r.vk.into(), sc: r.sc.into(), ch: r.ch.into(), ctrl: r.ctrl }
+impl From<&crate::keys::Key> for Key {
+    fn from(k: &crate::keys::Key) -> Key {
+        let (char, named) = match k.code {
+            crate::keys::KeyCode::Char(c) => (Some(u32::from(c)), String::new()),
+            code => (None, crate::keys::Key { code, ctrl: false, alt: false, shift: false }.to_string()),
+        };
+        Key { char, named, ctrl: k.ctrl, alt: k.alt, shift: k.shift }
     }
 }
 
 impl Key {
-    /// The record it stands for; none when a field is out of a record's
-    /// range (no console sends that).
-    pub fn record(&self) -> Option<crate::keys::KeyRecord> {
-        let small = |v: u32| u16::try_from(v).ok();
-        Some(crate::keys::KeyRecord {
-            down: self.down,
-            repeat: small(self.repeat)?,
-            vk: small(self.vk)?,
-            sc: small(self.sc)?,
-            ch: small(self.ch)?,
-            ctrl: self.ctrl,
-        })
+    /// The key it stands for; none for a character that is not one, a name
+    /// keepane does not know, or both or neither given.
+    pub fn key(&self) -> Option<crate::keys::Key> {
+        use crate::keys::{Key as K, KeyCode};
+        let code = match (self.char, self.named.as_str()) {
+            (Some(c), "") => KeyCode::Char(char::from_u32(c)?),
+            (None, name) if !name.is_empty() => {
+                let k = K::parse(name).filter(|k| !k.ctrl && !k.alt && !k.shift)?;
+                if matches!(k.code, KeyCode::Char(_)) {
+                    return None;
+                }
+                k.code
+            }
+            _ => return None,
+        };
+        let shift = self.shift && !matches!(code, KeyCode::Char(_));
+        Some(K { code, ctrl: self.ctrl, alt: self.alt, shift })
     }
 }
-
 #[derive(Clone, PartialEq, Message)]
 pub struct ToClient {
     #[prost(oneof = "to_client::Kind", tags = "1, 2, 3, 4, 5")]
@@ -606,12 +649,12 @@ pub fn framed(msg: &impl Message) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// The handshake's `keys` (1.0.2): a keepane before it reads the answer
-    /// as before; one that sends none (1.0.1 sent `system` at tag 5) is read
-    /// as not taking keys.
+    /// The handshake's `keepane_keys` (1.0.3): a keepane before it reads the
+    /// answer as before and, its `keys` unset, sends no console records; one
+    /// that sends none (1.0.2 said only `keys`) is read as taking no keys.
     #[test]
     fn the_keys_flag_in_the_answer_reads_both_ways() {
-        /// `Answer` as keepane 1.0.1 has it.
+        /// `Answer` as keepane 1.0.2 has it.
         #[derive(Clone, PartialEq, Message)]
         struct Before {
             #[prost(string, tag = "1")]
@@ -622,29 +665,59 @@ mod tests {
             epoch: u64,
             #[prost(bool, tag = "4")]
             commands: bool,
-            #[prost(string, optional, tag = "5")]
-            system: Option<String>,
+            #[prost(bool, tag = "6")]
+            keys: bool,
         }
-        let now = Answer { version: "1.0.2".into(), refused: None, epoch: 5, commands: true, keys: true };
+        let now = Answer {
+            version: "1.0.3".into(),
+            refused: None,
+            epoch: 5,
+            commands: true,
+            keys: false,
+            views: true,
+            keepane_keys: true,
+        };
         let old = Before::decode(&now.encode_to_vec()[..]).unwrap();
-        assert_eq!((old.version.as_str(), old.epoch, old.commands), ("1.0.2", 5, true));
-        let from_old =
-            Before { version: "1.0.1".into(), refused: None, epoch: 3, commands: true, system: Some("macos".into()) };
+        assert_eq!((old.version.as_str(), old.epoch, old.commands, old.keys), ("1.0.3", 5, true, false));
+        let from_old = Before { version: "1.0.2".into(), refused: None, epoch: 3, commands: true, keys: true };
         let read = Answer::decode(&from_old.encode_to_vec()[..]).unwrap();
-        assert_eq!((read.keys, read.epoch, read.commands), (false, 3, true));
+        assert_eq!((read.keepane_keys, read.epoch, read.commands), (false, 3, true));
     }
 
-    /// A key goes across as typed and comes back the same record; one out
-    /// of a record's range is none.
+    /// A key goes across as keepane's key and comes back the same: a
+    /// character (a capital, a Chinese one), a named key with Shift, Ctrl and
+    /// Alt; one that is not a key (both or neither given, an unknown name, a
+    /// name with modifiers in it) is none.
     #[test]
-    fn a_key_goes_across_as_typed() {
-        let rec = crate::keys::KeyRecord { down: true, repeat: 2, vk: 0x0D, sc: 28, ch: 13, ctrl: 0x10 };
-        let wire = ToServer { kind: Some(to_server::Kind::Keys(Keys { pane: 4, keys: vec![(&rec).into()] })) };
+    fn a_key_goes_across_as_keepanes_key() {
+        use crate::keys::Key as K;
+        let keys: Vec<K> = ["a", "A", "中", "😀", "C-c", "M-x", "S-Enter", "Enter", "C-S-Up", "F12", "BSpace", "Space"]
+            .iter()
+            .map(|n| K::parse(n).unwrap_or_else(|| panic!("{n}")))
+            .collect();
+        let wire = ToServer {
+            kind: Some(to_server::Kind::Keys(Keys { pane: 4, keys: keys.iter().map(Key::from).collect() })),
+        };
         let back = ToServer::decode(&wire.encode_to_vec()[..]).unwrap();
         let Some(to_server::Kind::Keys(k)) = back.kind else { panic!("{back:?}") };
-        assert_eq!((k.pane, k.keys.len()), (4, 1));
-        assert_eq!(k.keys[0].record(), Some(rec));
-        assert_eq!(Key { vk: 70_000, ..(&rec).into() }.record(), None);
+        assert_eq!(k.pane, 4);
+        assert_eq!(k.keys.iter().filter_map(Key::key).collect::<Vec<_>>(), keys);
+        assert_eq!(Key::from(&K::parse("Enter").unwrap()).named, "Enter", "by keepane's name");
+        let none = [
+            Key { char: Some(97), named: "Enter".into(), ..Default::default() },
+            Key::default(),
+            Key { named: "Frobnicate".into(), ..Default::default() },
+            Key { named: "C-Enter".into(), ..Default::default() },
+            Key { named: "a".into(), ..Default::default() },
+            Key { char: Some(0xD800), ..Default::default() },
+        ];
+        for k in none {
+            assert_eq!(k.key(), None, "{k:?}");
+        }
+        // The same over `/link/keys` (JSON).
+        let json = serde_json::to_string(&Key::from(&K::parse("S-Enter").unwrap())).unwrap();
+        assert_eq!(json, r#"{"named":"Enter","ctrl":false,"alt":false,"shift":true}"#);
+        assert_eq!(serde_json::from_str::<Key>(r#"{"char":65}"#).unwrap().key(), K::parse("A"));
     }
     #[test]
     fn a_picture_note_goes_and_comes_back_the_same() {

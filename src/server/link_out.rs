@@ -199,7 +199,16 @@ impl Server {
                 })
             }
             Cmd::LinkKeys { target, keys, client } => {
-                let keys: serde_json::Value = serde_json::from_str(&keys).expect("the parser checked");
+                // The terminal's records read into keepane's keys here, once:
+                // what goes to the other machine (`link_proto::Key`), each press
+                // of a key held, nothing for a key let go or a modifier alone.
+                let records: Vec<crate::keys::KeyRecord> = serde_json::from_str(&keys).expect("the parser checked");
+                let keys: Vec<crate::link_proto::Key> = records
+                    .into_iter()
+                    .flat_map(crate::keys::each_press)
+                    .filter_map(|r| crate::keys::key_from_record(&r))
+                    .map(|k| crate::link_proto::Key::from(&k))
+                    .collect();
                 let (addr, body) = match client {
                     Some(c) => (target, serde_json::json!({ "client": c, "keys": keys })),
                     None => {
