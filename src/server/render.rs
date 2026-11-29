@@ -1329,8 +1329,7 @@ fn legible(fg: Color, bg: Color, choices: [Color; 2]) -> Color {
 }
 
 /// One `hints` pick: the thing found at `row`, `col` of the pane at `rect`
-/// (`width` cells), shown in the highlight's colour (`mode-style`, yellow)
-/// and underlined, with what is left of its label over its first cells as a
+/// (`width` cells), shown in the theme's accent (`Ui::accent`) and underlined, with what is left of its label over its first cells as a
 /// block of it (black on yellow).
 pub fn draw_hint(g: &mut Grid, rect: Rect, row: u16, col: u16, width: u16, label: &str) {
     if row >= rect.h || col >= rect.w {
@@ -1340,7 +1339,7 @@ pub fn draw_hint(g: &mut Grid, rect: Rect, row: u16, col: u16, width: u16, label
     for x in rect.x + col..rect.x + col.saturating_add(width).min(rect.w) {
         if x < g.cols && y < g.rows {
             let mut cell = g.get(x, y).clone();
-            cell.style.fg = g.ui.mode.fg;
+            cell.style.fg = g.ui.accent;
             cell.style.underline = true;
             cell.style.inverse = false;
             g.set(x, y, cell);
@@ -1361,9 +1360,9 @@ pub fn draw_notice(
     message: Option<&str>,
 ) -> Option<(u16, u16)> {
     // In `message-style` (bright on the quiet bar): a prompt's label bold,
-    // in the highlight's colour.
+    // in the theme's accent.
     let style = g.ui.message;
-    let label_style = Style { bold: true, ..Style::colors(g.ui.mode.fg, style.bg) };
+    let label_style = Style { bold: true, ..Style::colors(g.ui.accent, style.bg) };
     let cols = g.cols;
     if let Some((label, input, ci)) = prompt {
         g.fill(Rect { x: 0, y, w: cols, h: 1 }, style);
@@ -2213,19 +2212,21 @@ pub fn draw_chart(g: &mut Grid, area: Rect, nodes: &[ChartNode], sel: usize, all
     }
     let mid = |i: usize| xs[i] + chart_join_at(&nodes[i], ws[i], level) as i32;
     // A block's box in its kind's colour, its name in the text's (bold on the
-    // selected branch), its info faint; the selected block all in the
-    // highlight's colour (`mode-style`, yellow).
-    let hi = g.ui.mode.fg;
+    // selected branch), its info faint; the selected block solid: filled with
+    // the highlight (`mode-style`: its text on its tint, bold), its edge in
+    // the theme's accent. Drawn in the highlight's text colour alone, as
+    // before, it was the theme's plain text colour and the least seen block.
+    let (mode, accent) = (g.ui.mode, g.ui.accent);
     let edge_of = |i: usize| {
         if i == sel {
-            Style { bold: true, ..Style::colors(hi, Color::Default) }
+            Style { bold: true, ..Style::colors(accent, mode.bg) }
         } else {
             Style::colors(kind_colour(nodes[i].kind), Color::Default)
         }
     };
     let text_of = |i: usize, name: bool| {
         if i == sel {
-            edge_of(i)
+            Style { bold: true, ..mode }
         } else if name {
             Style { bold: path.contains(&i), ..Style::colors(Color::Default, Color::Default) }
         } else {
@@ -2356,11 +2357,21 @@ pub struct Ui {
     pub mode: Style,
     pub message: Style,
     pub border: Option<Style>,
+    /// The theme's colour that stands out (`pane-border-active-style`'s):
+    /// what a highlight's edge or a picked word is drawn in. Not
+    /// `mode-style`'s foreground, which a theme makes its text colour (on
+    /// a quiet tint, `@pick`), so drawn alone it did not stand out.
+    pub accent: Color,
 }
 
 impl Default for Ui {
     fn default() -> Ui {
-        Ui { mode: SELECTED, message: Style::colors(Color::Idx(15), Color::Idx(0)), border: None }
+        Ui {
+            mode: SELECTED,
+            message: Style::colors(Color::Idx(15), Color::Idx(0)),
+            border: None,
+            accent: Color::Idx(3),
+        }
     }
 }
 
@@ -2913,7 +2924,8 @@ mod tests {
         let mode = Style { bold: true, ..Style::colors(Color::Rgb(1, 1, 1), Color::Rgb(9, 9, 9)) };
         let message = Style::colors(Color::Rgb(2, 2, 2), Color::Rgb(8, 8, 8));
         let frame = Style::colors(Color::Rgb(5, 5, 5), Color::Default);
-        let ui = Ui { mode, message, border: Some(frame) };
+        let accent = Color::Rgb(7, 7, 7);
+        let ui = Ui { mode, message, border: Some(frame), accent };
         let area = Rect { x: 0, y: 0, w: 40, h: 10 };
         let lines: Vec<String> = (0..4).map(|i| format!("item{i}")).collect();
         // A picked line in the highlight.
@@ -2932,11 +2944,11 @@ mod tests {
         let marker =
             (0..10).flat_map(|y| (0..40).map(move |x| (x, y))).find(|&(x, y)| g.get(x, y).text() == "▌").unwrap();
         assert_eq!(g.get(marker.0, marker.1).style, mode);
-        // A prompt: the line in message-style, its label bold in the highlight's colour.
+        // A prompt: the line in message-style, its label bold in the theme's accent.
         let mut g = Grid::new(40, 2);
         g.ui = ui;
         draw_notice(&mut g, 1, Some(&("(go) ".into(), "x".into(), 1)), None);
-        assert_eq!(g.get(0, 1).style, Style { bold: true, ..Style::colors(mode.fg, message.bg) });
+        assert_eq!(g.get(0, 1).style, Style { bold: true, ..Style::colors(accent, message.bg) });
         assert_eq!((g.get(5, 1).style, g.get(39, 1).style), (message, message));
         // The selected block of the tree: the highlight's colours swapped.
         let rows = vec![("".to_string(), "s".to_string(), 0), ("".to_string(), "w".to_string(), 1)];
@@ -2947,6 +2959,32 @@ mod tests {
         assert!(swapped.is_some_and(|x| g.get(x, 1).style.fg == mode.bg), "the selected block swapped");
     }
 
+    /// In every built-in theme the selected block of `C-b w` stands out and
+    /// reads: its text on its tint (`mode-style`) 4.5:1 or more, its edge in
+    /// the accent on the tint 3:1 or more (WCAG's text and graphics floors).
+    /// A theme of the first 16 colours only (`terminal`) is the terminal's
+    /// to colour and is not measured.
+    #[test]
+    fn every_theme_makes_the_selected_block_stand_out() {
+        let mut measured = 0;
+        let mut weak = Vec::new();
+        for (name, _) in crate::config::THEMES {
+            let mut o = crate::config::Options::default();
+            o.set("theme", name).unwrap();
+            let ui = o.ui();
+            let (Some(ink), Some(tint), Some(accent)) = (rgb_of(ui.mode.fg), rgb_of(ui.mode.bg), rgb_of(ui.accent))
+            else {
+                continue;
+            };
+            measured += 1;
+            let (text, edge) = (contrast(ink, tint), contrast(accent, tint));
+            if text < 4.5 || edge < 3.0 {
+                weak.push(format!("{name}: text {text:.1}, edge {edge:.1}"));
+            }
+        }
+        assert!(measured >= 8, "themes measured: {measured}");
+        assert!(weak.is_empty(), "{}", weak.join("\n"));
+    }
     /// The other places keepane's own colours reach: a popup's frame, the
     /// chart's selected block, a hint's label, the machines box's picked
     /// row, copy mode's position indicator.
@@ -2954,7 +2992,8 @@ mod tests {
     fn keepanes_own_colours_reach_the_popup_chart_hints_machines_and_copy_mode() {
         let mode = Style { bold: true, ..Style::colors(Color::Rgb(1, 1, 1), Color::Rgb(9, 9, 9)) };
         let frame = Style::colors(Color::Rgb(5, 5, 5), Color::Default);
-        let ui = Ui { mode, message: Style::default(), border: Some(frame) };
+        let accent = Color::Rgb(7, 7, 7);
+        let ui = Ui { mode, message: Style::default(), border: Some(frame), accent };
         let cells = |g: &Grid| {
             let (w, h) = (g.cols, g.rows);
             (0..h).flat_map(move |y| (0..w).map(move |x| (x, y))).collect::<Vec<_>>()
@@ -2968,12 +3007,19 @@ mod tests {
         let mut g = Grid::new(80, 24);
         g.ui = ui;
         draw_chart(&mut g, Rect { x: 0, y: 0, w: 80, h: 24 }, &nodes, 4, false, "", "");
-        assert!(cells(&g).iter().any(|&(x, y)| g.get(x, y).style.fg == mode.fg), "the chart's selected block");
+        // The selected block solid: its text in the highlight, its edge in the
+        // accent on the highlight's tint; no other block on the tint.
+        let on_tint: Vec<(u16, u16)> =
+            cells(&g).into_iter().filter(|&(x, y)| g.get(x, y).style.bg == mode.bg).collect();
+        assert!(on_tint.iter().any(|&(x, y)| g.get(x, y).style == Style { bold: true, ..mode }), "its text");
+        assert!(on_tint.iter().any(|&(x, y)| g.get(x, y).style.fg == accent), "its edge in the accent");
+        let rows_on_tint: std::collections::BTreeSet<u16> = on_tint.iter().map(|&(_, y)| y).collect();
+        assert!(rows_on_tint.len() <= 4, "one block's rows: {rows_on_tint:?}");
         let mut g = Grid::new(20, 2);
         g.ui = ui;
         draw_hint(&mut g, Rect { x: 0, y: 0, w: 20, h: 2 }, 0, 2, 6, "ab");
         assert_eq!(g.get(2, 0).style, Style { bold: true, ..ui.block() }, "the hint's label");
-        assert_eq!(g.get(5, 0).style.fg, mode.fg, "what the hint found");
+        assert_eq!(g.get(5, 0).style.fg, accent, "what the hint found, in the accent");
         let rows_ = [ssh_row(0, "web-1", "deploy@web-1", "now", 15, ""), ssh_row(1, "db", "pg@db", "1d ago", 6, "")];
         let shown: Vec<&super::super::sshhosts::Row> = rows_.iter().collect();
         let mut g = Grid::new(80, 9);
@@ -4055,12 +4101,19 @@ mod tests {
         assert!(t[bar].contains('┌') && t[bar].contains('┐') && t[bar].contains('┴'), "{all}");
         let col = |y: usize, c: char| t[y].chars().position(|x| x == c).unwrap();
         assert_eq!(t[s - 1].chars().nth(col(bar, '┌')), Some('┴'), "{all}");
-        // Colours: nothing filled; the selected pane yellow and bold; the
-        // others' names in the text's colour, the branch's bold.
+        // Colours: the selected pane solid (the highlight, bold), nothing
+        // else filled; the others' names in the text's colour, the branch's
+        // bold.
         let cell = |y: usize, s: &str| g.get(t[y][..t[y].find(s).unwrap()].width() as u16, y as u16).clone();
-        assert!((0..24).all(|y| (0..80).all(|x| g.get(x, y).style.bg == Color::Default || y == 23)), "nothing filled");
+        let hi = g.ui.mode;
+        let filled: Vec<u16> =
+            (0..23u16).filter(|&y| (0..80).any(|x| g.get(x, y).style.bg != Color::Default)).collect();
+        assert!(filled.iter().all(|&y| (0..80).all(|x| [Color::Default, hi.bg].contains(&g.get(x, y).style.bg))));
+        let one_block =
+            filled.len() <= 4 && filled.windows(2).all(|w| w[1] == w[0] + 1) && filled.contains(&(p as u16));
+        assert!(one_block, "only the selected block's rows: {filled:?}");
         let sel = cell(p, "4  1:pwsh*");
-        assert!(sel.style.fg == Color::Idx(3) && sel.style.bold, "{:?}", sel.style);
+        assert_eq!(sel.style, Style { bold: true, ..hi }, "the selected block's text");
         let dev = cell(s, "1  dev");
         assert!(dev.style.fg == Color::Default && dev.style.bold, "on the branch: bold");
         let ops = cell(s, "7  ops");

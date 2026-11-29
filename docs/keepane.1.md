@@ -997,7 +997,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `pane-border-lines` | `heavy` | `heavy`, `single`, `double` or `simple` (ASCII). |
 | `pane-frames` | `off` | Each pane in a rounded frame of its own. |
 | `pane-dim` | `on` | The panes the keys are not in on a background a shade off the theme's. |
-| `mode-style` | `fg=#cecabe,bg=#3f2624,bold` | keepane's highlight: a picked line (keepane's lists, the dashboard, the settings board), the selected block (its colours swapped). |
+| `mode-style` | `fg=#cecabe,bg=#3f2624,bold` | keepane's highlight: a picked line (keepane's lists, the dashboard, the settings board), the selected block (its colours swapped), the selected box of the `C-b w` chart (filled, its edge in `pane-border-active-style`'s colour). |
 | `message-style` | `fg=brightwhite,bg=black` | A prompt or a message on the status line. |
 | `popup-border-style` | *(empty)* | The frame of a popup, a menu or a panel (empty: each its own colour). |
 | `display-panes-colour` | `blue` | `display-panes`: the other panes' numbers. |

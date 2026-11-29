@@ -1215,6 +1215,7 @@ impl Options {
             mode: style(&self.mode_style),
             message: style(&self.message_style),
             border: (!self.popup_border_style.is_empty()).then(|| style(&self.popup_border_style)),
+            accent: self.pane_border_active_fg,
         }
     }
 

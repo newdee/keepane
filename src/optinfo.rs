@@ -84,7 +84,7 @@ pub const OPTIONS: &[OptInfo] = &[
         "mode-style",
         0,
         Style,
-        "keepane's highlight: a picked line (keepane's lists, the dashboard, the settings board), the selected block (its colours swapped).",
+        "keepane's highlight: a picked line (keepane's lists, the dashboard, the settings board), the selected block (its colours swapped), the selected box of the `C-b w` chart (filled, its edge in `pane-border-active-style`'s colour).",
     ),
     o("message-style", 0, Style, "A prompt or a message on the status line."),
     o("popup-border-style", 0, Style, "The frame of a popup, a menu or a panel (empty: each its own colour)."),
