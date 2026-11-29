@@ -2628,21 +2628,27 @@ mod tests {
         let t = Instant::now();
         d.settle();
         assert!(t.elapsed() < EXIT_QUIET, "quiet already: {:?}", t.elapsed());
-        // Still reading for 150 ms: waits that out, then the quiet time.
+        // Still reading (15 reads, 10 ms apart): waits that out, then the
+        // quiet time, never past the most. Measured against when the reads
+        // really ended: a busy runner stretches each sleep, and the reads
+        // ran past the most there (macOS CI, 2026-11-29: 519 ms).
         let d = Drain::new();
         let reader = d.clone();
+        let t = Instant::now();
         let feed = std::thread::spawn(move || {
             for _ in 0..15 {
                 reader.read();
                 std::thread::sleep(Duration::from_millis(10));
             }
+            Instant::now()
         });
         std::thread::sleep(Duration::from_millis(5));
-        let t = Instant::now();
         d.settle();
         let took = t.elapsed();
-        feed.join().unwrap();
-        assert!(took >= Duration::from_millis(140) && took < EXIT_DRAIN_MOST, "{took:?}");
+        let reads_ended = feed.join().unwrap() - t;
+        let slack = Duration::from_millis(150);
+        assert!(took >= reads_ended.min(EXIT_DRAIN_MOST), "returned while still read: {took:?} < {reads_ended:?}");
+        assert!(took <= EXIT_DRAIN_MOST + slack, "past the most: {took:?}");
         // The console ended: at once, even with output still coming in
         // (without the end, that waits the most). Measured against the most,
         // not a few milliseconds: a busy runner can hold the thread 30 ms
