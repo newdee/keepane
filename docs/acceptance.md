@@ -7409,3 +7409,22 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 3 | 范围内测试 | fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过；C 盘 169.0 GB。 | 干净（1/3） |
 | 4 | 逻辑正确与不变量 + 范围内测试 | 机器之间传键的地方只剩两处，都只装 keepane 的键：stream 的 `RemoteKeys::send`（`mirrored.rs:99`）和 `/link/keys` 的发送（`link_out` 由记录翻译）；把记录直接放进 `link_proto::Key` 的路已不存在（`rg` 0 处）。键变成 pane 字节只在 `pane.rs` 两处：本机记录 `key_bytes`（`:2325`）与 keepane 键 `key_to_pane`（`:2284`）；attach 客户端经 `console_records` 进 `handle_key`。fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过。 | 干净（2/3） |
 | 5 | 可复现性 + 范围内测试 | 10 个 link 相关 e2e（镜像打字、`link watch`/pwsh、Shift+Enter、attach、`link-fit`、Tailscale 限制）连跑 5 次：5/5 通过，29.3–31.6 s。fmt、`clippy exit 0`；Windows lib 862、console 16、e2e 203；Linux lib 846、e2e 198；全过。 | 干净（3/3），验收通过 |
+
+## 256. `C-b w` 选中的方块实心、边框用主题强调色；hints 和提示符标签用强调色
+
+用户 2026-11-29："c-b w的时候，不同的主题下，选中的window或者pane非常不明显，我建议选中的边框颜色区分度最好明显一点，前景和背景也要有所变化，看起来像是实心的会不会更明显"；"改吧"。
+
+- 根源：结构图（chart，`C-b w` 默认）把选中方块画成 `mode-style` **前景色**的空心框。这是在假设"mode-style 的前景是醒目的强调色"（tmux 的黄色）。0.99.1 起 9 个主题都把 `mode-style` 设成 `fg=#{@ink},bg=#{@pick}`：前景是正文色，`@pick` 是一层淡底色（量得 paper-dark `#3f2624`）。只取前景，选中块就成了正文色，比按类型着色的其它块还不显眼。列表、树视图用完整的 `mode-style`（实心），所以没事。
+- 共性：只用 `mode-style` 前景的 3 处同一假设：chart 选中块、`hints` 找到的词、提示符标签。修：`Ui::accent` = 主题的活动边框色（每个主题真正醒目的颜色）；chart 选中块用完整 `mode-style` 填实（正文色字、淡底、加粗），边框用强调色；hints 词和提示符标签用强调色。
+- 我先前对用户说"强调色在背景 `@pick` 里"，量了才知道 `@pick` 是淡底色，已更正（用 `@pick` 给字上色会暗字配暗底）。
+- 新 bug 评估：列表、树、菜单、ssh 选择框仍用完整 `mode-style`，不变；未选中的块不变（`the_chart_draws_its_rows` 断言只有选中块那几行有底色）。
+- 测试：`every_theme_makes_the_selected_block_stand_out`（8 个以 RGB 定色的主题：文字对淡底 ≥ 4.5、强调色边框对淡底 ≥ 3；`terminal` 用前 16 色，终端决定，不量）；chart、hints、提示符的颜色测试改为新期望。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 范围内测试 | fmt、`clippy exit 0`；Windows lib 863 / 2 ignored（+1 主题对比度）、console 16 / 1 ignored、e2e 203；Linux lib 847 / 2 ignored、e2e 198；全过；C 盘 165.4 GB。 | 干净（1/3） |
+| 2 | 机制通路存活（变异）+ 范围内测试 | 3 个变异：选中块边框退回 `mode-style` 前景空心、文字退回空心、hints 退回 `mode-style` 前景——分别被 `keepanes_own_colours_reach…`、`the_chart_draws_its_rows` 抓到，3/3。fmt、`clippy exit 0`；Windows lib 863、console 16、e2e 203；Linux lib 847、e2e 198；全过。 | 干净（2/3） |
+| 3 | 静态一致性（文档对代码）| **发现**：README（英、中）写"选中的框黄"，man 的 `mode-style` 行没提 chart——与新行为不符。改为"选中的是实心的：用 `mode-style` 填满，边框用主题强调色（`pane-border-active-style`）"；`optinfo` 文案同步（`each_option_says_what_the_man_page_says` 先失败后通过）。 | 有发现，重新计数 |
+| 4 | 机制通路存活（真实渲染）+ 范围内测试 | 临时测试用 `draw_chart` 在 9 个内置主题下各画一次（选中 pane 4），导出 HTML，ego lite 截图（scratchpad `ego-chart-themes/all.png`）：8 个主题选中块实心、边框强调色；`terminal` 强调色与淡底同为绿，边框融进实心块，仍最醒目。临时测试未提交。fmt、`clippy exit 0`；Windows lib 863、console 16、e2e 203；Linux lib 847、e2e 198；全过。 | 干净（1/3） |
+| 5 | 边界与退化输入（临时探测）| 5 种尺寸（80×24/40×24/24×12 的全展开，18×8、80×6）× 10 个选中节点 = 51 次绘制：凡画出选中块的，填色的行连续、不超过 4 行，0 个异常。11 次选中块 0 格填色：探测原样输出表明那时**选中的节点根本没画出来**（80×6 只放得下两层，结构图不上下滚动到选中的那层）——**原有的布局限制**，本条没碰布局代码，单独报告用户，不重新计数。临时测试未提交。 | 干净（2/3），另记原有问题 |
+| 6 | 代码正确性 + 范围内测试 | `Ui::accent` 只有两处构造（`Options::ui` 取 `pane_border_active_fg`、`Default` 取 `Idx(3)`），没有别处还在读 `mode.fg` 当强调色（`rg mode\.fg` 只剩测试里的断言）。fmt、`clippy exit 0`；Windows lib 863、console 16、e2e 203；Linux lib 847、e2e 198；全过。 | 干净（3/3），验收通过 |
