@@ -6,7 +6,7 @@
 
 /// What goes with the page: its own styles, pictures from this link or
 /// inline, frames from this link; no script, no form, no base.
-pub const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; \
+pub const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; \
                           frame-src 'self'; base-uri 'none'; form-action 'none'";
 
 /// A shared HTML file, sent to its frame: its scripts run, in a sandbox
@@ -27,6 +27,10 @@ pub enum Preview {
     Picture { src: String },
     /// A PDF, in the browser's own viewer.
     Pdf { src: String },
+    /// A sound, in the browser's own player.
+    Audio { src: String },
+    /// A video, in the browser's own player.
+    Video { src: String },
     /// An HTML page, in a sandboxed frame.
     Html { src: String },
     /// A folder: its entries, each a link to its own page.
@@ -45,6 +49,23 @@ pub struct Entry {
     pub dir: bool,
     pub size: u64,
     pub href: String,
+}
+
+/// A sound's or a video's kind as a person reads it, by its media type.
+pub fn media_label(mime: &str) -> &'static str {
+    match mime {
+        "audio/wav" => "WAV sound",
+        "audio/mpeg" => "MP3 sound",
+        "audio/aac" => "AAC sound",
+        "audio/ogg" => "Ogg sound",
+        "audio/flac" => "FLAC sound",
+        "audio/mp4" => "M4A sound",
+        "video/mp4" => "MP4 video",
+        "video/quicktime" => "QuickTime video",
+        "video/webm" => "WebM video",
+        m if m.starts_with("video/") => "Video",
+        _ => "Sound",
+    }
 }
 
 /// The page's top: what is shared and what can be done with it.
@@ -194,6 +215,10 @@ fn preview_html(p: &Preview) -> String {
         }
         Preview::Picture { src } => format!("<div class=picture><img src=\"{}\" alt=\"\"></div>", esc(src)),
         Preview::Pdf { src } => format!("<iframe class=pdf src=\"{}\" title=PDF></iframe>", esc(src)),
+        Preview::Audio { src } => format!("<audio class=audio controls preload=metadata src=\"{}\"></audio>", esc(src)),
+        Preview::Video { src } => {
+            format!("<video class=video controls preload=metadata playsinline src=\"{}\"></video>", esc(src))
+        }
         Preview::Html { src } => {
             format!("<iframe class=html sandbox=allow-scripts src=\"{}\" title=\"The shared page\"></iframe>", esc(src))
         }
@@ -268,6 +293,8 @@ pre.text span::before{counter-increment:ln;content:counter(ln);display:inline-bl
 .picture img{max-width:100%;height:auto}\
 iframe{display:block;width:100%;height:75vh;border:1px solid var(--line);border-radius:10px}\
 iframe.html{background:#fff}\
+audio.audio{display:block;width:100%}\
+video.video{display:block;width:100%;max-height:75vh;border-radius:10px;background:#000}\
 .folder{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}\
 .folder li+li{border-top:1px solid var(--line)}\
 .folder a{display:flex;justify-content:space-between;gap:12px;padding:9px 14px;color:var(--ink);text-decoration:none}\
@@ -313,6 +340,8 @@ mod tests {
                 }],
             },
             Preview::Picture { src: "\"onload=x".into() },
+            Preview::Audio { src: "\"onload=x".into() },
+            Preview::Video { src: "\"onload=x".into() },
         ];
         for p in &shown {
             let html = page(&meta(), p);
@@ -323,6 +352,19 @@ mod tests {
             assert!(html.contains("href=\"?dl=1\" download"), "the download button");
         }
         assert!(page(&meta(), &shown[1]).contains("<strong>bold</strong>"), "rendered");
+        // A sound and a video: the browser's player, its source this link's.
+        let sound = page(&meta(), &Preview::Audio { src: "?raw=1".into() });
+        assert!(sound.contains("<audio class=audio controls preload=metadata src=\"?raw=1\"></audio>"), "{sound}");
+        let video = page(&meta(), &Preview::Video { src: "?raw=1&f=a%20b.mp4".into() });
+        assert!(
+            video.contains("<video class=video controls preload=metadata playsinline src=\"?raw=1&amp;f=a%20b.mp4\""),
+            "{video}"
+        );
+        assert!(POLICY.contains("media-src 'self'") && !POLICY.contains("script-src"), "played from here, nothing run");
+        assert_eq!(
+            (media_label("audio/mpeg"), media_label("video/webm"), media_label("audio/x-new")),
+            ("MP3 sound", "WebM video", "Sound")
+        );
         assert!(page(&meta(), &shown[1]).contains("The first 262.1 KB of 9.0 MB shown"), "said cut");
         assert!(page(&meta(), &shown[0]).contains("aria-current=page>Rendered</a>"), "the tab shown");
     }

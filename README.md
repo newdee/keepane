@@ -230,7 +230,8 @@ A file sent with `--file` (as many as 10, each at most `chat-file-max-size`,
 25M by default) is copied into the channel's folder (`chat dir review` prints
 it): the line names it with its size, and a read and the message to one named
 say where the copy is, so an agent can open it. The board shows it in the
-bubble; on the web page, tap it to see it (a picture, a PDF or text: what
+bubble; on the web page, tap it to see it (a picture, a sound or a video in
+the browser's player, a PDF or text: what
 its bytes are, not its name; an SVG or a web page is shown as text, never
 drawn) and save it from there; the 📎 button over a channel lists its group
 files, to see, save or delete. Files sent are the channel's
@@ -1734,7 +1735,8 @@ cut off carries on where it stopped; a folder downloads as a zip written
 while it is read (links in it are left out). Opened in a browser, the
 link shows what it shares first, with a Download button: Markdown rendered
 (or its source), text with line numbers (the first 256 KiB), a picture, a
-PDF in the browser's own viewer, an HTML page in a frame whose sandbox is
+PDF in the browser's own viewer, a sound (MP3, WAV, AAC, Ogg, FLAC, M4A) or a
+video (MP4, WebM, QuickTime) in the browser's own player, seekable, an HTML page in a frame whose sandbox is
 not the phone page's site (its scripts run there, what it links to does not
 load); a folder lists its files, each opened on its own page; anything else
 says it has no preview. A program (`curl`, `wget`) gets the download, as

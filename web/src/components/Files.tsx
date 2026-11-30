@@ -17,7 +17,7 @@ export const sizeText = (b: number) =>
 /** What a preview shows, once asked. */
 type Shown =
   | { kind: "loading" }
-  | { kind: "picture" | "pdf"; url: string }
+  | { kind: "picture" | "pdf" | "audio" | "video"; url: string }
   | { kind: "text"; text: string; cut: number | null }
   | { kind: "none"; why: string };
 
@@ -40,13 +40,22 @@ function useShown(path: string | null): Shown {
           if (!stop) setShown({ kind: "text", text, cut: cut ? Number(cut) : null });
           return;
         }
-        const picture = type.startsWith("image/");
-        if (!picture && type !== "application/pdf") throw new Error(t("No preview for this file.", "这个文件不能预览。"));
+        // A sound or a video plays in the browser's own player, from a blob.
+        const kind = type.startsWith("image/")
+          ? "picture"
+          : type.startsWith("audio/")
+            ? "audio"
+            : type.startsWith("video/")
+              ? "video"
+              : type === "application/pdf"
+                ? "pdf"
+                : null;
+        if (!kind) throw new Error(t("No preview for this file.", "这个文件不能预览。"));
         const blob = await r.blob();
         // Closed meanwhile: nothing to keep.
         if (stop) return;
         url = URL.createObjectURL(blob);
-        setShown({ kind: picture ? "picture" : "pdf", url });
+        setShown({ kind, url });
       } catch (e) {
         const why = (e as Error).message;
         // The server's 415: said in the page's language.
@@ -94,6 +103,10 @@ export function Preview({
               {shown.kind === "none" ? <p className="rounded-xl bg-surface p-3 text-sm text-muted">{shown.why}</p> : null}
               {shown.kind === "picture" ? <img src={shown.url} alt={name} className="mx-auto max-h-[70dvh] max-w-full object-contain" /> : null}
               {shown.kind === "pdf" ? <iframe src={shown.url} title={name} className="h-[70dvh] w-full rounded-xl border border-separator" /> : null}
+              {shown.kind === "audio" ? <audio src={shown.url} controls aria-label={t(`Play ${name}`, `播放 ${name}`)} className="w-full" /> : null}
+              {shown.kind === "video" ? (
+                <video src={shown.url} controls playsInline aria-label={t(`Play ${name}`, `播放 ${name}`)} className="mx-auto max-h-[70dvh] w-full rounded-xl bg-black" />
+              ) : null}
               {shown.kind === "text" ? (
                 <>
                   {shown.cut !== null ? (

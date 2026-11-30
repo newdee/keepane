@@ -34,6 +34,8 @@ const NOTES = "# notes\n\nsecond line, ünïcode\n";
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" onload="document.title=\'ran\'"><circle r="4"/></svg>\n';
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
 const BLOB = Buffer.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0]);
+// A sound by its bytes (an ID3 tag): played in the browser's own player.
+const MP3 = Buffer.concat([Buffer.from("ID3\x04\0\0\0\0\0\0", "latin1"), Buffer.alloc(2000, 7)]);
 
 beforeEach(() => {
   tok = token();
@@ -50,6 +52,7 @@ beforeEach(() => {
     [`pic-${tok}.svg`, SVG],
     [`dot-${tok}.png`, PNG],
     [`blob-${tok}.bin`, BLOB],
+    [`voice-${tok}.mp3`, MP3],
   ];
   for (const [name, body] of files) {
     writeFileSync(path.join(dir, name), body);
@@ -69,7 +72,7 @@ afterEach(() => {
 test("a channel's group files are listed newest first, shown by what they are, and deleted after a yes", async ({ app, screen, browser }) => {
   // The server's list: the order and names the page must show.
   const listed = groupFiles();
-  expect(listed.map((f) => f.name)).toEqual([`blob-${tok}.bin`, `dot-${tok}.png`, `pic-${tok}.svg`, `notes-${tok}.md`]);
+  expect(listed.map((f) => f.name)).toEqual([`voice-${tok}.mp3`, `blob-${tok}.bin`, `dot-${tok}.png`, `pic-${tok}.svg`, `notes-${tok}.md`]);
 
   await app.open(page(portOf(app.baseUrl)));
   await screen.getByRole("button", "群聊").click();
@@ -107,6 +110,15 @@ test("a channel's group files are listed newest first, shown by what they are, a
   await expect
     .poll(() => browser.evaluate((a) => (document.querySelector(`[role="dialog"] img[alt="${a}"]`) as HTMLImageElement | null)?.naturalWidth ?? 0, alt), { message: "drawn" })
     .toBe(1);
+  await shown.getByRole("button", "关闭").click();
+
+  // A sound: the browser's player, its bytes from a blob.
+  await panel.getByRole("button", `查看 voice-${tok}.mp3`).click();
+  shown = dialog(screen, `voice-${tok}.mp3 的预览`);
+  await expect(shown.getByLabel(`播放 voice-${tok}.mp3`)).toBeVisible();
+  const voice = `voice-${tok}.mp3`;
+  const src = await browser.evaluate((n) => (document.querySelector(`[role="dialog"] audio[aria-label="播放 ${n}"]`) as HTMLAudioElement | null)?.src ?? "", voice);
+  expect(src.startsWith("blob:")).toBe(true);
   await shown.getByRole("button", "关闭").click();
 
   // A program: nothing shown, said so.

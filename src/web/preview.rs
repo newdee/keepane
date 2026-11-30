@@ -1,6 +1,7 @@
 //! A file shown on the page (a group file, a file shared): what it is is
-//! judged by its first bytes, never by its name, and only pictures, PDF and
-//! UTF-8 text are given; the page shows a picture from a blob, text as text
+//! judged by its first bytes, never by its name, and only pictures, sounds,
+//! videos, PDF and UTF-8 text are given; the page shows a picture, a sound
+//! or a video from a blob (the browser's own player), text as text
 //! (docs/design/chat.md §13). Nothing given here is run: `nosniff` and a
 //! sandboxing policy go with each.
 
@@ -24,6 +25,10 @@ pub const CUT_HEADER: &str = "X-Keepane-Cut";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Picture(&'static str),
+    /// A sound the browser's player takes, by its media type.
+    Audio(&'static str),
+    /// A video the browser's player takes, by its media type.
+    Video(&'static str),
     Pdf,
     Text,
 }
@@ -47,6 +52,9 @@ pub fn kind(head: &[u8], whole: bool) -> Option<Kind> {
     if starts(b"%PDF-") {
         return Some(Kind::Pdf);
     }
+    if let Some(media) = media(head) {
+        return Some(media);
+    }
     if head[..head.len().min(SNIFF)].contains(&0) {
         return None;
     }
@@ -56,6 +64,47 @@ pub fn kind(head: &[u8], whole: bool) -> Option<Kind> {
         Err(e) if e.error_len().is_none() && !whole => Some(Kind::Text),
         Err(_) => None,
     }
+}
+
+/// A sound or a video, by its first bytes: WAV, MP3 (tagged, or a bare
+/// frame of layer III), Ogg, FLAC, AAC (ADTS), and the ISO media files (M4A
+/// a sound, MP4 and QuickTime a video), WebM (Matroska). Each magic that is
+/// plain letters is held to one more byte a real file has (a version, a
+/// NUL), so a text that starts with the same letters stays text.
+fn media(head: &[u8]) -> Option<Kind> {
+    let starts = |magic: &[u8]| head.starts_with(magic);
+    if starts(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+        return Some(Kind::Audio("audio/wav"));
+    }
+    if starts(b"ID3") && matches!(head.get(3), Some(2..=4)) {
+        return Some(Kind::Audio("audio/mpeg"));
+    }
+    if let [0xFF, b1, b2, ..] = head {
+        // A frame's sync: MPEG layer III (an MP3), or AAC's ADTS (layer 0).
+        if b1 & 0xE0 == 0xE0 && (b1 >> 1) & 3 == 1 && b2 >> 4 != 0xF && (b2 >> 2) & 3 != 3 {
+            return Some(Kind::Audio("audio/mpeg"));
+        }
+        if b1 & 0xF6 == 0xF0 {
+            return Some(Kind::Audio("audio/aac"));
+        }
+    }
+    if starts(b"OggS") && head.get(4) == Some(&0) {
+        return Some(Kind::Audio("audio/ogg"));
+    }
+    if starts(b"fLaC") && head.get(4).is_some_and(|b| b & 0x7F == 0) {
+        return Some(Kind::Audio("audio/flac"));
+    }
+    if head.first() == Some(&0) && head.get(4..8) == Some(b"ftyp") {
+        return Some(match head.get(8..12) {
+            Some(b"M4A " | b"M4B " | b"M4P ") => Kind::Audio("audio/mp4"),
+            Some(b"qt  ") => Kind::Video("video/quicktime"),
+            _ => Kind::Video("video/mp4"),
+        });
+    }
+    if starts(b"\x1a\x45\xdf\xa3") {
+        return Some(Kind::Video("video/webm"));
+    }
+    None
 }
 
 /// The file at `path`, to be shown: a picture or a PDF whole, text up to
@@ -91,12 +140,12 @@ pub async fn file(path: &Path) -> Response {
                 return Response::text(500, &format!("{}: {e}", path.display()));
             }
             let mime = match k {
-                Kind::Picture(m) => m,
+                Kind::Picture(m) | Kind::Audio(m) | Kind::Video(m) => m,
                 _ => "application/pdf",
             };
             Response::new(200, mime, head)
         }
-        None => return Response::text(415, "no preview: not a picture, a PDF or UTF-8 text"),
+        None => return Response::text(415, "no preview: not a picture, a sound, a video, a PDF or UTF-8 text"),
     };
     r.headers.push(("Content-Security-Policy", POLICY.into()));
     r
@@ -112,7 +161,24 @@ mod tests {
         assert_eq!(kind(b"\xff\xd8\xff\xe0\0", true), Some(Kind::Picture("image/jpeg")));
         assert_eq!(kind(b"GIF89a\0", true), Some(Kind::Picture("image/gif")));
         assert_eq!(kind(b"RIFF\x10\0\0\0WEBPVP8 ", true), Some(Kind::Picture("image/webp")));
-        assert_eq!(kind(b"RIFF\x10\0\0\0WAVEfmt ", true), None, "a sound is no picture");
+        // Sounds and videos, by their own bytes.
+        assert_eq!(kind(b"RIFF\x10\0\0\0WAVEfmt ", true), Some(Kind::Audio("audio/wav")), "a sound is no picture");
+        assert_eq!(kind(b"ID3\x04\0\0\0\0\0\0", true), Some(Kind::Audio("audio/mpeg")));
+        assert_eq!(kind(b"\xff\xfb\x90\x64\0\0", true), Some(Kind::Audio("audio/mpeg")), "a bare MP3 frame");
+        assert_eq!(kind(b"\xff\xf1\x50\x80\0\0", true), Some(Kind::Audio("audio/aac")), "ADTS");
+        assert_eq!(kind(b"OggS\0\x02\0\0", true), Some(Kind::Audio("audio/ogg")));
+        assert_eq!(kind(b"fLaC\0\0\0\x22", true), Some(Kind::Audio("audio/flac")));
+        assert_eq!(kind(b"\0\0\0\x20ftypM4A \0\0\0\0", true), Some(Kind::Audio("audio/mp4")));
+        assert_eq!(kind(b"\0\0\0\x20ftypisom\0\0\x02\0", true), Some(Kind::Video("video/mp4")));
+        assert_eq!(kind(b"\0\0\0\x14ftypqt  \0\0\0\0", true), Some(Kind::Video("video/quicktime")));
+        assert_eq!(kind(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81", true), Some(Kind::Video("video/webm")));
+        assert_eq!(kind(b"\xff\xd8\xff\xe0\0", true), Some(Kind::Picture("image/jpeg")), "a JPEG is no MP3 frame");
+        assert_eq!(kind(b"\xff\xfb\xf0\x64\0\0", true), None, "a frame with no bit rate is nothing");
+        assert_eq!(kind(b"\xff\xfb\x9c\x64\0\0", true), None, "a reserved sample rate is nothing");
+        // Text that starts as a sound's or a video's magic: still text.
+        for text in ["ID3 tags, explained\n", "abcdftyp is a box\n", "OggS pages\n", "fLaC blocks\n"] {
+            assert_eq!(kind(text.as_bytes(), true), Some(Kind::Text), "{text}");
+        }
         assert_eq!(kind(b"%PDF-1.7\n", true), Some(Kind::Pdf));
         assert_eq!(kind("报告\n第二行".as_bytes(), true), Some(Kind::Text));
         assert_eq!(kind(b"", true), Some(Kind::Text), "empty: text, no lines");
@@ -152,6 +218,13 @@ mod tests {
         std::fs::write(dir.join("a.md"), "# a\n").unwrap();
         let r = file(&dir.join("a.md")).await;
         assert_eq!((r.status, r.body.as_slice(), header(&r, CUT_HEADER)), (200, &b"# a\n"[..], None));
+        // A sound and a video: whole, by their own types (played from a blob).
+        let sound: Vec<u8> = b"ID3\x04\0\0\0\0\0\0".iter().copied().chain(std::iter::repeat_n(3, 5000)).collect();
+        std::fs::write(dir.join("voice.bin"), &sound).unwrap();
+        let r = file(&dir.join("voice.bin")).await;
+        assert_eq!((r.status, r.content_type, r.body.len()), (200, "audio/mpeg", sound.len()));
+        std::fs::write(dir.join("clip"), b"\x1a\x45\xdf\xa3\x9f\x42").unwrap();
+        assert_eq!(file(&dir.join("clip")).await.content_type, "video/webm");
         // A program: no preview; none there: 404.
         std::fs::write(dir.join("x.png"), b"MZ\x90\0").unwrap();
         assert_eq!(file(&dir.join("x.png")).await.status, 415);

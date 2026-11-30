@@ -688,6 +688,7 @@ async fn page_for(
         Some(Kind::Text) => "Text".into(),
         Some(Kind::Picture(mime)) => format!("{} picture", mime.trim_start_matches("image/").to_uppercase()),
         Some(Kind::Pdf) => "PDF".into(),
+        Some(Kind::Audio(mime) | Kind::Video(mime)) => crate::share_page::media_label(mime).into(),
         None => "File".into(),
     };
     let text = || {
@@ -745,6 +746,13 @@ async fn page_for(
         }
         Some(Kind::Picture(_)) => Preview::Picture { src: raw },
         Some(Kind::Pdf) if !o.once => Preview::Pdf { src: raw },
+        // Played by the browser's own player, which asks for parts of it as
+        // it goes (a range each): not on a link for once, which one asking ends.
+        Some(Kind::Audio(_)) if !o.once => Preview::Audio { src: raw },
+        Some(Kind::Video(_)) if !o.once => Preview::Video { src: raw },
+        Some(Kind::Audio(_) | Kind::Video(_)) => {
+            Preview::None { why: "Played only on a link that is not for once: download it to play it.".into() }
+        }
         _ => Preview::None { why: "No preview for this kind of file. Download it to open it.".into() },
     };
     page(&meta, &preview)
@@ -758,7 +766,8 @@ enum Disposition {
 }
 
 /// The file itself for the page to show (`?raw=1`), by what its first bytes
-/// say it is: a picture or a PDF as it is, an `.html` page under a sandbox
+/// say it is: a picture, a sound, a video or a PDF as it is (a range of it
+/// when asked, as a player seeks), an `.html` page under a sandbox
 /// that is not this site (`share_page::HTML_POLICY`), other text as text;
 /// nothing else.
 async fn send_raw(stream: &mut TcpStream, path: &Path, name: &str, range: Option<&str>, head_only: bool) -> Result<()> {
@@ -772,7 +781,7 @@ async fn send_raw(stream: &mut TcpStream, path: &Path, name: &str, range: Option
     let size = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
     let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (mime, policy): (&str, Option<&str>) = match kind(&head, n as u64 >= size) {
-        Some(Kind::Picture(m)) => (m, Some("sandbox; default-src 'none'")),
+        Some(Kind::Picture(m) | Kind::Audio(m) | Kind::Video(m)) => (m, Some("sandbox; default-src 'none'")),
         // A PDF opens in the browser's own viewer, which a sandbox stops.
         Some(Kind::Pdf) => ("application/pdf", Some("default-src 'none'; object-src 'self'")),
         Some(Kind::Text) if matches!(ext.as_str(), "html" | "htm") => {

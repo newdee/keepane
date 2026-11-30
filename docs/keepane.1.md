@@ -454,9 +454,11 @@ live share's link (its preview page), and one for once or ended is seen
 here (`GET /api/share/file?id=N`, only one `share -l` lists), a share stopped or given more time (`POST
 /api/share/stop?id=N`, `/api/share/extend?id=N&for=TIME`). What a file
 is comes from its first bytes (`view=1` on `/api/chat/file`): PNG, JPEG,
-GIF, WebP and PDF whole (up to 50 MiB; a bigger one is saved, not shown), UTF-8 text its first 256 KiB (`X-Keepane-Cut`
+GIF, WebP, PDF, sounds (WAV, MP3, AAC, Ogg, FLAC, M4A) and videos (MP4,
+QuickTime, WebM) whole (up to 50 MiB; a bigger one is saved, not shown), UTF-8 text its first 256 KiB (`X-Keepane-Cut`
 gives the whole size), anything else 415; each with `nosniff` and a
-`sandbox` policy, and the page shows a picture from a blob and text as text,
+`sandbox` policy, and the page shows a picture from a blob (a sound or a video
+in the browser's own player) and text as text,
 so an SVG or a web page is read, never drawn or run. A `--read-only` page
 deletes, stops and extends nothing (403).
 
@@ -479,13 +481,16 @@ shown by its first bytes, and a Download button (`?dl=1`); a program gets
 the download as before. The page has no script and loads nothing from
 elsewhere; Markdown is rendered with its HTML shown as text (`?view=source`
 its source), text shown up to 256 KiB, a picture or a PDF sent inline by
-`?raw=1` (a PDF without the sandbox, which stops the browser's viewer), an
+`?raw=1` (a PDF without the sandbox, which stops the browser's viewer), a
+sound or a video in the browser's own player (`media-src 'self'`), `?raw=1`
+sending the parts it asks for (a range each), an
 `.html` page framed and sent under `sandbox allow-scripts` without
 `allow-same-origin` (its scripts run apart from the page's site; nothing it
 links to loads). A folder's page lists its entries (links left out), each
 `?f=PATH` under it, `..`, empty, absolute and `\` parts refused. A link for
 `--once` shows nothing until `?view=1`, whose page is all of the view
-(a picture inline, at most 10 MiB; a PDF, HTML or folder not shown) and
+(a picture inline, at most 10 MiB; a PDF, a sound, a video, HTML or a
+folder not shown) and
 ends it. A link that ended, was stopped or never was answers 404 (a page
 to a browser); a download under way goes on. With the
 page off, `share` serves it, as it was last served (else as `keepane web`

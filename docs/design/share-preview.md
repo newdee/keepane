@@ -29,3 +29,10 @@ User, 2026-11-29: "keepane share的文件，远程是否可以通过浏览器预
 - Viewing counts as using it (user's choice 1): the page first shows only what it is and a View button (`?view=1`); viewing or downloading ends it.
 - The view must be one response, as nothing may be fetched after it ends: Markdown and text in the page; a picture inline as a `data:` URI up to 10 MiB. A PDF, an HTML page or a folder is not shown on a link for once: its page says to download it.
 - `?raw=1` on a link for once is refused (404).
+
+## 音频和视频（2026-11-30，用户说"现在分享的文件，如果是音频的话，网页版支持预览吗？支持播放吗？"、"音频视频一起做，改吧"）
+
+- 按文件开头的字节识别（`web::preview::media`）：WAV、MP3（ID3 标签或裸的 layer III 帧头）、AAC（ADTS）、Ogg、FLAC、ISO 媒体文件（M4A 是音频，MP4、QuickTime 是视频）、WebM。JPEG 的开头 `FF D8` 不会被当成 MP3 帧头。文件头标记是普通字母的（`ID3`、`ftyp`、`OggS`、`fLaC`）再多核对一个真实文件必有的字节（版本号、NUL），以这些字母开头的文本仍按文本显示。
+- 分享页用浏览器自带的播放器（`<audio controls>`、`<video controls>`，`preload=metadata`），源是这个链接的 `?raw=1`；`send_raw` 已支持 Range，播放器拖动进度时只取需要的那一段。页面策略加 `media-src 'self'`，仍然没有脚本。
+- 一次性链接不播放：播放器会多次请求文件，第一次请求就会把链接用掉；页面说明要下载。
+- 手机网页的群文件预览（`/api/chat/file?view=1`，50 MiB 以内）和分享列表的本页预览：取成 blob 后放进 `<audio>`/`<video>`。

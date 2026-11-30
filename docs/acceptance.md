@@ -7618,3 +7618,24 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 3 | 可复现性（两个系统） | 3 个拖选 e2e：Windows 3 次 9/9（1.51–2.25 s），Linux 3 次 9/9（1.33–1.63 s）；fmt、clippy 0。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 879 + console 16 + e2e 210 = 1105（`docs/index.html`）。
+
+## 265. 分享的音频和视频在网页里播放（1.6.0）
+
+用户 2026-11-30："现在分享的文件，如果是音频的话，网页版支持预览吗？支持播放吗？"；"音频视频一起做，改吧"。
+
+- **原因**：预览只认图片、PDF、文本（`web::preview::kind`），音频和视频是"不能预览"，只能下载。
+- **改动**：`Kind::Audio`/`Kind::Video`，按文件开头的字节识别（`media`）：WAV、MP3（ID3 或裸 layer III 帧头）、AAC（ADTS）、Ogg、FLAC、M4A、MP4、QuickTime、WebM。分享页放浏览器自带的 `<audio controls>`/`<video controls>`（`preload=metadata`），源是本链接的 `?raw=1`；`send_raw` 原本就支持 Range，拖动进度只取需要的那一段；页面策略加 `media-src 'self'`，仍然没有脚本。一次性链接不播放（播放器会多次请求，第一次就用掉链接），说明要下载。手机网页的群文件预览和分享列表的本页预览：取成 blob 后放进 `<audio>`/`<video>`。
+- 新 bug 评估：媒体检查排在文本检查之前，原来按文本显示的文件可能被改判（第 3 轮发现，见下）；图片、PDF 的判断在前，不受影响；`send_raw` 只多了两个类型，策略同图片。
+- 测试：e2e `a_shared_sound_or_video_plays_in_its_page`（播放器标签、策略、206 部分请求逐字节、文件夹里的视频、一次性链接不播放）；`preview` 单元测试（各格式、JPEG 不是 MP3、坏帧头、群文件预览类型）；`share_page` 单元测试（播放器、转义、策略、标签）；网页 e2e `files.e2e.ts` 加一个 MP3（预览里出现播放器，源是 blob）。
+- 测试范围：按测试内容 grep（`"share"`、`chat-group`、`/api/chat/file`、`raw=1`、`preview`）加名字（share/group_file/preview/sound/video），10 个，`target/term-probe/scope-265.txt`；Windows lib 全部、console、网页 `files.e2e.ts`；Linux lib 过滤 `preview share man`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性 + 测试 | 所有 `Kind` 的 match 都补了两个新类型（编译器强制）；分享页、群文件预览、`send_raw` 三处类型一致。fmt、`clippy exit 0`；Windows lib 879、e2e 10、console 16、网页 3；Linux lib 112、e2e 10；全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异） | 5 个：`media` 不生效、分享页不放音频、策略去掉 `media-src`、一次性链接也放音频、网页预览不认 `audio/`，5/5 被杀。 | 干净（2/3） |
+| 3 | 边界与退化输入（复查） | 发现：`ID3`、`ftyp`、`OggS`、`fLaC` 是普通字母，媒体检查又排在文本前，以它们开头的文本（如 "ID3 tags, explained"）会被当成音频/视频。修：各多核对一个真实文件必有的字节（ID3 版本 2–4、ftyp 盒长首字节 0、Ogg 版本 0、FLAC 首块 STREAMINFO），MP3 帧头再排除保留采样率；加 4 条文本仍是文本、1 条坏采样率的断言。 | 有问题，修掉，重新计数 |
+| 4 | 静态一致性（文档对代码）+ 测试 | 三份文档的格式清单与 `media` 一致；415 文本仍以 `no preview` 开头，网页映射不变。fmt、`clippy exit 0`；Windows lib 879、e2e 10、console 16、网页 3；Linux lib 112、e2e 10；全过。 | 干净（1/3） |
+| 5 | 机制通路存活（变异新守卫） | 去掉 ID3 版本、ftyp 盒长、Ogg 版本、FLAC 首块、MP3 保留采样率 5 个检查，5/5 被杀；源码哈希复原一致。 | 干净（2/3） |
+| 6 | 可复现性（两个系统） | 媒体与分享预览 2 个 e2e + `preview`/`share_page` 单元测试：Windows 3 次 2/2、6/6（e2e 0.23–0.29 s），Linux 3 次 2/2、11/11（0.08–0.09 s）。第一次 Windows 单元测试命令写错（`cargo test --lib` 只收一个过滤词，输出为空），是检查命令的错，改后只重跑这一项。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 879 + console 16 + e2e 211 = 1106（`docs/index.html`）。

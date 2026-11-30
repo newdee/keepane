@@ -994,6 +994,68 @@ async fn a_selection_kept_is_copied_by_hand_and_made_longer() {
         .await;
     h.cli(&["kill-server"]).await;
 }
+/// A sound or a video shared plays in its page, in the browser's own player
+/// (`<audio>`, `<video>`), its source this link's raw file, sent in the
+/// parts a player asks for (a range each) with its media type; a folder's
+/// too; a link for once plays nothing (one asking ends it) and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_sound_or_video_plays_in_its_page() {
+    let h = Harness::start("sharemedia").await;
+    h.cli(&["new", "-d", "-s", "sm"]).await;
+    let dir = h.sessions_dir.with_extension("sharemedia");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("clips")).unwrap();
+    let mut mp3 = b"ID3\x04\0\0\0\0\0\0".to_vec();
+    mp3.extend((0..4000u32).map(|i| (i % 251) as u8));
+    std::fs::write(dir.join("song.mp3"), &mp3).unwrap();
+    std::fs::write(dir.join("clips/a b.webm"), b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01").unwrap();
+    std::fs::write(dir.join("once.mp3"), &mp3).unwrap();
+    let (code, _, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+    assert_eq!(code, 0, "{err}");
+    let share = async |what: &[&str]| {
+        let (code, out, err) = h.cli_at(&dir, &[&["share"][..], what].concat()).await;
+        assert_eq!(code, 0, "{err}");
+        out.lines().find_map(|l| l.trim().strip_prefix("http://").map(|u| format!("http://{u}"))).expect(&out)
+    };
+    let browser = "Accept: text/html,application/xhtml+xml,*/*;q=0.8\r\n";
+    let page = async |url: &str| {
+        let (status, head, body) = fetch(url, "GET", browser).await;
+        (status, head, String::from_utf8_lossy(&body).into_owned())
+    };
+    // A sound: its player, said what it is; the page lets it play from here.
+    let song = share(&["song.mp3"]).await;
+    let (status, head, body) = page(&song).await;
+    assert_eq!(status, 200, "{head}");
+    assert!(body.contains("<audio class=audio controls preload=metadata src=\"?raw=1\"></audio>"), "{body}");
+    assert!(body.contains("MP3 sound") && !body.contains("<script"), "{body}");
+    let policy = head.lines().find_map(|l| l.strip_prefix("Content-Security-Policy: ")).unwrap_or("");
+    assert!(policy.contains("media-src 'self'"), "{policy}");
+    // Its bytes as a player asks: a part, then all, as audio/mpeg.
+    let (status, head, part) = fetch(&format!("{song}?raw=1"), "GET", "Range: bytes=100-199\r\n").await;
+    assert_eq!(status, 206, "{head}");
+    assert!(head.contains("Content-Type: audio/mpeg") && head.contains("Content-Range: bytes 100-199/4010"), "{head}");
+    assert_eq!(part, mp3[100..200], "the part asked for");
+    let (status, _, all) = fetch(&format!("{song}?raw=1"), "GET", "").await;
+    assert!(status == 200 && all == mp3, "{status}");
+    // A video in a shared folder: its own page plays it.
+    let clips = share(&["clips"]).await;
+    let (_, _, body) = page(&format!("{clips}?f=a%20b.webm")).await;
+    assert!(
+        body.contains("<video class=video controls preload=metadata playsinline src=\"?f=a%20b.webm&amp;raw=1\""),
+        "{body}"
+    );
+    assert!(body.contains("WebM video"), "{body}");
+    let (status, head, _) = fetch(&format!("{clips}?raw=1&f=a%20b.webm"), "GET", "").await;
+    assert!(status == 200 && head.contains("Content-Type: video/webm"), "{head}");
+    // For once: no player (it would end the link as it plays); said so.
+    let once = share(&["once.mp3", "--once"]).await;
+    let (_, _, gate) = page(&once).await;
+    assert!(!gate.contains("<audio") && !gate.contains("?view=1\">View</a>"), "nothing to view: {gate}");
+    let (_, _, viewed) = page(&format!("{once}?view=1")).await;
+    assert!(!viewed.contains("<audio"), "{viewed}");
+    h.cli(&["kill-server"]).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
 /// A drag over a shell's text selects it and copies it on release (the
 /// paste buffer gets it); a plain click selects nothing.
 #[tokio::test(flavor = "multi_thread")]
