@@ -1296,7 +1296,7 @@ async fn plugins_hooks_status_formats_and_run_shell() {
 
 /// A bare `keepane` (`new -A` with no name) goes into what is there rather
 /// than adding one more session each time: a new one only when there is
-/// nothing; the session used last when some run; the saved ones back (into
+/// nothing; where a person was last when some run; the saved ones back (into
 /// the one saved last) when none run. prefix C-s saves every session, each
 /// into its own file. Starting again and again does not pile sessions up.
 #[tokio::test(flavor = "multi_thread")]
@@ -1321,11 +1321,13 @@ async fn a_bare_keepane_goes_into_what_is_there() {
     let mut c = h.connect().await;
     assert_eq!(c.attach(&["new-session", "-A"]).await, "0");
     c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
-    // Sessions running: into the one used last, none added.
+    // Sessions running: back where a person was last (the first client is in
+    // 0), not into one a script made since (up to 1.1.0: the one made last),
+    // none added.
     h.cli(&["new", "-d", "-s", "work"]).await;
     h.cli(&["new", "-d", "-s", "notes"]).await;
     let mut c2 = h.connect().await;
-    assert_eq!(c2.attach(&["new-session", "-A"]).await, "notes", "used last (made last), as `attach` picks");
+    assert_eq!(c2.attach(&["new-session", "-A"]).await, "0", "where a person was last, as `attach` picks");
     assert_eq!(names(&h).await, ["0", "notes", "work"]);
     // prefix C-s: every session, each into its own file, said in one line.
     c.key(b'B' as u16, '\x02', LEFT_CTRL_PRESSED).await;

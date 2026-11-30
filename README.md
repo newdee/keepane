@@ -710,7 +710,7 @@ into a pane of another machine go as that machine's programs read them:
 win32-input-mode to Windows, xterm keys to macOS and Linux.
 
 ```bash
-keepane                      # the session used last; else resume; else new
+keepane                      # back where you were last; else resume; else new
 keepane new                  # always a new session
 keepane new -s work          # named session
 keepane new -d -s bg htop    # detached session running htop

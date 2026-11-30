@@ -7508,5 +7508,12 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 5 | 错误路径 + 测试 | 没有链接、坏 URL、缺 `created`、没有任何 session、剪贴板失败都有去处。fmt、`clippy exit 0`；Windows lib 875、e2e 50、console 16、web 3/3；Linux lib 205、e2e 48；全过。 | 干净（1/3） |
 | 6 | 可复现性（两个系统） | 4 个相关 e2e：Windows 3 次 12/12（6.8–8.1 s），Linux 3 次 12/12（6.38–6.47 s）；看板单元测试 3 次 90/90。 | 干净（2/3） |
 | 7 | 静态一致性（文档对代码）+ 测试 | 手册 attach 一句、看板帮助与底栏、dashboard.md、网页分享文档、link.md 第 24 条逐条对过。fmt、`clippy exit 0`；Windows lib 875、e2e 50、console 16、web 3/3；Linux lib 205、e2e 48；全过。 | 干净（3/3），验收通过 |
+| CI | （验收通过后，1.2.0 的提交）| 三个系统都失败：`a_bare_keepane_goes_into_what_is_there` 断言"用最后建的那个"（`notes`，脚本 `new -d` 建的），新含义回到人上次所在（`0`）。**我的范围漏了它**：名字里没有 attach；该按"grep 改动所及的旧断言"找（记忆里有这条，没做）。改断言为新含义（你要的"保留之前的状态"）；grep 所有不带目标的 attach、所有等断开的测试，没有别的。范围加上 bare/save/resume/restore（57 个）。 | 有发现，重新计数 |
+| 8 | 范围补漏（静态）+ 测试 | fmt、`clippy exit 0`；Windows lib 875、e2e 57、console 16、web 3/3；Linux lib 205、e2e 53；全过。 | 干净（1/3） |
+| 9 | 可复现性 | bare、attach 回去、存取 session 3 个 e2e：Windows 3 次 9/9（5.8–6.9 s），Linux 3 次 9/9（5.63–5.64 s）。 | 干净（2/3） |
+| 10 | 静态一致性（"used last"的残留）| **发现**：`keepane --help`、README 两处命令注释、`bare_start` 注释还写"最近用的 session"。改为"回到上次所在"。测试全过。 | 有发现，重新计数 |
+| 11 | 机制通路存活（变异）+ 测试 | 最终代码上重跑 6 个变异：6/6 被杀。fmt、`clippy exit 0`；Windows lib 875、e2e 57、console 16、web 3/3；Linux lib 205、e2e 53；全过。 | 干净（1/3） |
+| 12 | 代码正确性（读 diff）+ 测试 | 弹框和配置错误不会同时待显示（`last_place` 只在 attach 之后才有，那次 attach 已取走配置错误）。测试同上全过。 | 干净（2/3） |
+| 13 | 可复现性（两个系统） | 3 个 attach 相关 e2e：Windows 3 次 9/9（5.78–5.83 s），Linux 3 次 9/9（5.63–5.68 s）；看板单元测试 3 次 90/90；fmt、clippy 0。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 875 + console 16 + e2e 206 = 1097（`docs/index.html`）。

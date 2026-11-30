@@ -6108,8 +6108,8 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
     parse(&words).map(Some)
 }
 
-/// What a bare `keepane` runs: `new -A` with no name, which goes into the
-/// session used last, else brings the saved ones back, else makes one.
+/// What a bare `keepane` runs: `new -A` with no name, which goes back where
+/// a person was last, else brings the saved ones back, else makes one.
 pub fn bare_start() -> Vec<String> {
     vec!["new-session".into(), "-A".into()]
 }

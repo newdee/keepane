@@ -5,7 +5,7 @@ use keepane::{client, logger, server};
 
 const USAGE: &str = "\
 usage: keepane [-L socket-name] [command [flags]]
-  (no command: into the session used last, else the saved ones back, else a new one)
+  (no command: back where you were last, else the saved ones back, else a new one)
 
 Sessions:
   new-session   (new)     [-A] [-s name] [-n window] [-c dir] [-d [-x cols] [-y rows]] [command...]
@@ -211,7 +211,7 @@ fn main() {
             }
         }
     }
-    // Bare: into the session used last, else the saved ones back, else a
+    // Bare: back where a person was last, else the saved ones back, else a
     // new one (`new -A` with no name); `keepane new` always makes one.
     if args.is_empty() {
         args = keepane::command::bare_start();
