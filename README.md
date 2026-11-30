@@ -302,8 +302,9 @@ keepane chat read DFINE/#review
 ```
 
 Its server asks that machine over link. A machine given `--full` may
-look at and join any channel; another, only those shared with it
-(`keepane link share <host:port> #review`; `link unshare` takes it back).
+look at, join and speak in any channel; another may look at and join only
+those shared with it (`keepane link share <host:port> #review`; `link
+unshare` takes it back), and says nothing there.
 The pane is stamped as its own machine stamps it, with the machine
 added; named with `@`, it is told in its inbox there; it shows online
 while its machine says, every 30 seconds, that the pane is still there.
@@ -366,7 +367,7 @@ message (`u` brings it back), `K`/`J` move it, `t` puts it first, Enter
 moves into it to scroll. Closing a pane, deleting a message and switching
 a pane to `shell` (where what it gets is run) ask first. `L` lists the
 paired machines on the bottom line, each with what it has here (`has
-full`, `has 2 shared`, `has nothing`): `j`/`k` pick one, then `c`
+full`, `has all to see`, `has 2 shared`, `has nothing`): `j`/`k` pick one, then `c`
 connects it, `x` disconnects it, `R` takes back what it has here and `D`
 forgets its pairing (`keepane link`, below; `R` and `D` ask first).
 
@@ -766,7 +767,7 @@ In a session, press the prefix `Ctrl+b`, then a key from this table:
 | `d` | detach |
 | `?` | list key bindings. This and other output of more lines than the window (`:show-messages`, `:show-prompt-history`) opens at its end, as tmux's view mode does, and scrolls: ↑ ↓ or `j` `k`, PgUp PgDn, `g` `G`, the wheel; `/` `?` search it (the hit in inverse), `n` `N` go on; any other key closes it |
 | (wait) | after the prefix, a key not pressed within half a second brings up a panel of what the keys do, by group (panes, windows, sessions, tools, and keys you bound yourself); the key then works as ever (`prefix-hint`, `prefix-hint-delay`) |
-| `s` / `w` | pick a session / a window, `w` down to every pane. By default a chart: `keepane` centred on top, the sessions on the row under it, then the windows of the session you are on, then that window's panes, each row spread across (a row wider than the screen scrolls, `‹` `›` at its ends), each an open box in its kind's colour (a session blue, a window purple, a pane green; its name in the text's colour, the rest faint), the selected one solid: filled with the highlight (`mode-style`), its edge in the theme's accent (`pane-border-active-style`) with what it is in its top border (`host`, `session`, `window`, `pane`); `h` `l` or ← → move along a row and the rows under it follow, `k` or ↑ goes to the parent, `j` or ↓ to the current window or the active pane. `a` opens every node at once, each parent over its own; when that does not fit the boxes get narrower, then become one line each, then just their numbers, and what is still too wide scrolls to the selection (`a` again: only the branch). Paired with other machines (`keepane link`, below), a row of machines comes under `keepane`, this one first, each other machine's block its name (once it said it) over its address. A session is under the machine it is of and nowhere else: this machine's block has this machine's sessions only. Under a machine that gave this one `--full` are its sessions, windows and panes, and Enter on one goes into it; under one that only shares (`link share`, below) is what it shares (asked of it every 5 seconds while the chart is open; `offline` when it does not answer), and Enter on one of its panes opens a window watching it live (`keepane link watch`, below). On a machine's block, the key line says what it has here (`has full`, `has 2 shared`, `has nothing`); `c` connects it, `x` disconnects it (this machine stops asking it; it reads `disconnected`), `R` takes back what it has here and `D` forgets the pairing (both asked first). `x` and `D` on a session, window or pane of another machine ask first and say which machine it is killed on. `s` shares a session, window or pane of this machine with the paired machine (a menu asks which when there are several), or takes it back; shared ones read `shared`. `v` turns it into a tree of blocks, one a line (↑ ↓ the parent and the first child, ← → along the same level, `-` / `+` fold and unfold a session or a window), then the plain list (`j` `k` or arrows move, `-`/`+` or Left/Right fold), then the chart again. In the tree and the list `j` `k` go line by line; in all three `g` `G` top/bottom, digits jump (every line you can pick is numbered; past 9 type both digits, `1` `2` is line 12), `Enter` goes there, `q` cancels; `f` filters by a substring as you type, `Enter` keeps it and `Esc` puts the old one back; `t` tags the line, `T` clears the tags, `x` kills the tagged lines, or the current one; `D` (or Delete) kills them and also forgets a session's save, so that `resume` does not bring it back. On a session both ask first (y/n). `set -g choose-tree-style tree` (or `list`) opens it that way |
+| `s` / `w` | pick a session / a window, `w` down to every pane. By default a chart: `keepane` centred on top, the sessions on the row under it, then the windows of the session you are on, then that window's panes, each row spread across (a row wider than the screen scrolls, `‹` `›` at its ends), each an open box in its kind's colour (a session blue, a window purple, a pane green; its name in the text's colour, the rest faint), the selected one solid: filled with the highlight (`mode-style`), its edge in the theme's accent (`pane-border-active-style`) with what it is in its top border (`host`, `session`, `window`, `pane`); `h` `l` or ← → move along a row and the rows under it follow, `k` or ↑ goes to the parent, `j` or ↓ to the current window or the active pane. `a` opens every node at once, each parent over its own; when that does not fit the boxes get narrower, then become one line each, then just their numbers, and what is still too wide scrolls to the selection (`a` again: only the branch). Paired with other machines (`keepane link`, below), a row of machines comes under `keepane`, this one first, each other machine's block its name (once it said it) over its address. A session is under the machine it is of and nowhere else: this machine's block has this machine's sessions only. Under a machine that gave this one `--full` are its sessions, windows and panes, and Enter on one goes into it; under one that only shares (`link share`, below) is what it shares (asked of it every 5 seconds while the chart is open; `offline` when it does not answer), and Enter on one of its panes opens a window watching it live (`keepane link watch`, below). On a machine's block, the key line says what it has here (`has full`, `has all to see`, `has 2 shared`, `has nothing`); `c` connects it, `x` disconnects it (this machine stops asking it; it reads `disconnected`), `R` takes back what it has here and `D` forgets the pairing (both asked first). `x` and `D` on a session, window or pane of another machine ask first and say which machine it is killed on. `s` shares a session, window or pane of this machine with the paired machine (a menu asks which when there are several), or takes it back; shared ones read `shared`. `v` turns it into a tree of blocks, one a line (↑ ↓ the parent and the first child, ← → along the same level, `-` / `+` fold and unfold a session or a window), then the plain list (`j` `k` or arrows move, `-`/`+` or Left/Right fold), then the chart again. In the tree and the list `j` `k` go line by line; in all three `g` `G` top/bottom, digits jump (every line you can pick is numbered; past 9 type both digits, `1` `2` is line 12), `Enter` goes there, `q` cancels; `f` filters by a substring as you type, `Enter` keeps it and `Esc` puts the old one back; `t` tags the line, `T` clears the tags, `x` kills the tagged lines, or the current one; `D` (or Delete) kills them and also forgets a session's save, so that `resume` does not bring it back. On a session both ask first (y/n). `set -g choose-tree-style tree` (or `list`) opens it that way |
 | `(` / `)` | switch the client to the previous / next session |
 | `D` | pick a client from a list and detach it |
 | `>` / `<` | pane menu / window menu (the letter in brackets runs the entry, `Enter` runs the highlighted one) |
@@ -1980,7 +1981,7 @@ being reached decides, so run these on the machine whose panes are to be
 seen. There are two levels:
 
 ```powershell
-keepane link share 100.64.0.3:7681 work          # a session: it sees it and may message its panes
+keepane link share 100.64.0.3:7681 work          # a session: it sees it, to see only
 keepane link share 100.64.0.3:7681 work:logs     # a window
 keepane link share 100.64.0.3:7681 %worker       # a pane
 keepane link unshare 100.64.0.3:7681 work        # no longer; --all for everything
@@ -1989,12 +1990,14 @@ keepane link allow 100.64.0.3:7681 --none        # nothing, what was shared too
 ```
 
 What is shared, the other machine sees (its chart in `C-b w`, `link panes`,
-`link capture`, `link watch`) and may send messages to; the rest of this
-machine does not exist for it. A session or window shared covers what
-comes to be in it later. A message goes by the pane's work mode, but a
-pane in `shell` mode takes none from a machine that only shares it: there
-a message runs as a command, which is control of this machine and takes
-`--full`. `link share` names such panes when it shares them. In the
+`link capture`, `link watch`); the rest of this machine does not exist for
+it. `link share 100.64.0.3:7681 --all` shares everything. A session or
+window shared covers what comes to be in it later. It only sees: it sends
+no keys, no commands, no messages (answers included) and says nothing in
+a channel here, since a message is input to the program in the pane, and
+an agent does what it reads. That takes `--full`. (Up to 1.0.5 a pane
+shared took its messages unless it was in `shell` mode.) Sharing with a
+machine that has `--full` marks nothing and says so. In the
 tree (`C-b w`), `s` shares what is under the cursor with the paired machine
 (a menu asks which when there are several), and `s` again takes it back;
 shared things read `shared` there. The marks are on the sessions, windows
@@ -2003,8 +2006,10 @@ they go into the saves and come back with `resume`.
 
 `--full` is all of it: every pane, typed into too (`keepane link watch`),
 every session, worked in from there (under this machine's name in its
-`C-b w`), its messages run in `shell` panes, and it may start panes and
-send commits and projects here.
+`C-b w`), its messages and channel lines taken (run in `shell` panes), and
+it may start and close panes and send commits and projects here. Two
+machines whose panes message each other give each other `--full`: an
+answer is a message too.
 Plain HTTP can be read
 by anyone on the network, so `--full` is taken only over Tailscale (or from
 this machine); from a LAN address the machine has only what is shared, and
@@ -2012,8 +2017,7 @@ is told why. `--full --lan` takes it from any network.
 
 Sharing and `--full` are given from a terminal outside keepane or at the
 `C-b :` prompt, never from inside a pane, where an agent could let another
-machine in. An answer to a message a pane here sent comes back to that pane
-whether it is shared or not. In 0.56 and 0.57 a shared `shell` pane ran
+machine in. In 0.56 and 0.57 a shared `shell` pane ran
 the messages of every machine it was shared with. Up to 0.55 there were five
 permissions (`--shell`, `--screen`, `--panes`, `--push`, `--agents`).
 Up to 0.76 a table of then was read (all five as `--full`); from 0.77 its
@@ -2098,7 +2102,7 @@ So to stop looking at a machine, disconnect it; to keep it out, take back
 what it has, or unpair. (Up to 0.79 a disconnect also refused what the
 other machine asked, so both had to connect again.) In the chart of
 `C-b w`, on a machine's block, the key line says what it has here (`has
-full`, `has 2 shared`, `has nothing`); `c` connects, `x` disconnects, `R`
+full`, `has all to see`, `has 2 shared`, `has nothing`); `c` connects, `x` disconnects, `R`
 takes back what it has here and `D` forgets the pairing (`R` and `D` ask
 first); in `C-b v`, `L` lists the machines for the same.
 
@@ -2144,20 +2148,13 @@ session named after this machine (`-s` names another), with its work mode
 from its program as for a pane an agent makes (`-m` gives one). Agents do the
 same through MCP: `create_remote_pane`, and `kill_pane` with the address.
 
-A pane is closed only by the machine it runs on and by the machine that
-made it. That machine records which machine made each pane: one started
-with `link start`, and one made with a command or a key in one of its
-sessions (a copy of the session, `C-b c` while attached). The record is
-saved with the session, so it comes back with `resume`. A command from
-another machine that would close a pane it did not make (`kill-pane`,
-`kill-window`, `kill-session`, `kill-server`, `C-b x` while attached)
-is refused, and says which machine made the pane. This guards against
-mistakes, not attacks: a machine with `--full` can type
-`keepane kill-pane` into a shell there, which runs as that machine's own.
+A machine with `--full` closes any pane there, and its `pipe-pane`,
+`record`, `set-work-mode`, `set-cwd` and `save-session` of a pane or
+session there run on that machine. Up to 1.0.5 it closed only the panes it
+made and those commands were refused; that held nothing back, since it can
+type any command into a pane there (docs/design/permissions.md).
 
-A message for a pane not shared with the sender is answered as one for a
-pane that is not there, and the sender told how it could be shared, so a
-name says nothing of what is not shared. `keepane web --read-only` takes
+`keepane web --read-only` takes
 nothing from other machines either. When the other machine cannot be
 reached, the message fails at once (nothing is queued to be sent later);
 with `-w`, the other machine waits for it to be delivered, and one still

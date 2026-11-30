@@ -498,12 +498,18 @@ pub struct Peer {
     /// One way: it is still answered by what it was given, the pairing and
     /// that kept (decision 21; `link allow --none` keeps it out).
     pub off: bool,
+    /// Everything of this machine shared with it, to see only (`link share`
+    /// `ADDR --all`; keepane 1.1.0 on): a share like those of single panes,
+    /// kept beside `full` as they are (what a machine has where `full` is
+    /// held: from a LAN address without `lan`; docs/design/permissions.md).
+    pub all: bool,
 }
 
 const TABLE_HEAD: &str = "# keepane link: the machines paired with this server (docs/design/link.md).\n\
                           # One a line: public key, address, then `full` when it has all of this\n\
                           # machine, and `lan` when it has that from any network, not only Tailscale.\n\
-                          # Without `full` it sees what is shared with it (`keepane link share`).\n\
+                          # Without `full` it only sees, what is shared with it (`keepane link share`),\n\
+                          # `all`: everything of it (`keepane link share ADDR --all`).\n\
                           # `off`: this machine does not ask it (`keepane link disconnect`); it is\n\
                           # still paired and answered by what it is given.\n";
 
@@ -525,7 +531,14 @@ pub fn parse_table(text: &str) -> Vec<Peer> {
         let rest: Vec<&str> = f.collect();
         let has = |w: &str| rest.contains(&w);
         let full = has("full");
-        out.push(Peer { key: key.to_string(), addr: addr.to_string(), full, lan: full && has("lan"), off: has("off") });
+        out.push(Peer {
+            key: key.to_string(),
+            addr: addr.to_string(),
+            full,
+            lan: full && has("lan"),
+            off: has("off"),
+            all: has("all"),
+        });
     }
     out
 }
@@ -536,7 +549,8 @@ pub fn format_table(peers: &[Peer]) -> String {
         let full = if p.full { " full" } else { "" };
         let lan = if p.full && p.lan { " lan" } else { "" };
         let off = if p.off { " off" } else { "" };
-        s.push_str(&format!("{} {}{full}{lan}{off}\n", p.key, p.addr));
+        let all = if p.all { " all" } else { "" };
+        s.push_str(&format!("{} {}{full}{lan}{all}{off}\n", p.key, p.addr));
     }
     s
 }
@@ -941,25 +955,33 @@ mod tests {
         let k1 = Identity::make(&dir.join("1")).unwrap().public();
         let k2 = Identity::make(&dir.join("2")).unwrap().public();
         let k3 = Identity::make(&dir.join("3")).unwrap().public();
+        let k4 = Identity::make(&dir.join("4")).unwrap().public();
         let peers = vec![
-            Peer { key: k1.clone(), addr: "100.64.0.3:7681".into(), full: true, lan: false, off: false },
+            // Everything shared before it was given `full`: kept beside it.
+            Peer { key: k1.clone(), addr: "100.64.0.3:7681".into(), full: true, lan: false, off: false, all: true },
             // Disconnected here (`link disconnect`): kept in the table, with
             // what it has, with `full` or without.
-            Peer { key: k2.clone(), addr: "[fd7a::1]:7681".into(), full: false, lan: false, off: true },
-            Peer { key: k3.clone(), addr: "10.0.0.3:7681".into(), full: true, lan: true, off: true },
+            Peer { key: k2.clone(), addr: "[fd7a::1]:7681".into(), full: false, lan: false, off: true, all: false },
+            Peer { key: k3.clone(), addr: "10.0.0.3:7681".into(), full: true, lan: true, off: true, all: false },
+            // Everything shared with it, to see only (`link share ADDR --all`).
+            Peer { key: k4.clone(), addr: "10.0.0.4:7681".into(), full: false, lan: false, off: false, all: true },
         ];
         save_table(&dir, &peers).unwrap();
         assert_eq!(load_table(&dir), peers);
         let text = format_table(&peers);
         assert!(text.contains(&format!("{k2} [fd7a::1]:7681 off\n")), "{text}");
         assert!(text.contains(&format!("{k3} 10.0.0.3:7681 full lan off\n")), "{text}");
+        assert!(text.contains(&format!("{k4} 10.0.0.4:7681 all\n")), "{text}");
+        assert!(text.contains(&format!("{k1} 100.64.0.3:7681 full all\n")), "{text}");
+        // `all` is kept beside `full` (what it sees where `full` is held).
+        assert!(parse_table(&format!("{k1} 1.2.3.4:5 full all\n"))[0].all);
         let hand =
             format!("# mine\n\n{k1} 1.2.3.4:5 full\nnot a line\n{k2} nothost\n{k1} 9.9.9.9:9\n{k2} 5.6.7.8:9 lan\n");
         assert_eq!(
             parse_table(&hand),
             vec![
-                Peer { key: k1.clone(), addr: "1.2.3.4:5".into(), full: true, lan: false, off: false },
-                Peer { key: k2.clone(), addr: "5.6.7.8:9".into(), full: false, lan: false, off: false },
+                Peer { key: k1.clone(), addr: "1.2.3.4:5".into(), full: true, lan: false, off: false, all: false },
+                Peer { key: k2.clone(), addr: "5.6.7.8:9".into(), full: false, lan: false, off: false, all: false },
             ],
             "lan is nothing without full"
         );

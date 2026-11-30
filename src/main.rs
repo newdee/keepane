@@ -73,7 +73,7 @@ Panes that talk (a name, a work mode, an inbox; docs/design/mailbox.md):
 Panes on other machines (both run `keepane web`; docs/design/link.md):
   link add <its keepane web address>   (pair, like SSH keys, once, both ways)   link list   link panes host:port
   send-message --to host:port/%name text   trace-message id (asks there too)   link info host:port
-  link share host:port session|session:window|%pane...   link unshare host:port ...|--all   (it sees those and may message them; prefix w then s)
+  link share host:port session|session:window|%pane...|--all   link unshare host:port ...|--all   (it sees those, to see only; prefix w then s)
   link allow host:port --full [--lan]   (all of this machine, over Tailscale; --lan any network)   link allow host:port --none   link capture [-S lines] host:port/%name
   link watch host:port/%name   (that pane live here; typed into with --full there, else read-only; prefix w then Enter on it)
   link attach host:port [session]   (a session there, as if attached there: every key goes to it, F12 back here; takes --full there)

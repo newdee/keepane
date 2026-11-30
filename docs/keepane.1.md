@@ -252,8 +252,9 @@ machine names it `MACHINE/CHAN` (`MACHINE` its `host:port`, or its name as
 `link list` shows it) in `chat-join`, `chat-leave`, `chat-say`, `chat-read`
 and `chat-who`, and `chat-list MACHINE` lists the channels it may look at
 there; its server asks that machine over link. A machine given `--full`
-may look at and join any channel; another, those shared with it (`link
-share <host:port> #CHAN`). Its pane is stamped as its machine stamps it,
+may look at, join and say things in any channel; another may look at and
+join those shared with it (`link share <host:port> #CHAN`), and says
+nothing there. Its pane is stamped as its machine stamps it,
 with the machine as this one knows it; it is told in its inbox there when
 named; it is online while its machine says, every 30 seconds, that the
 pane is there. Its person looks and says things as `you@thatmachine`;
@@ -548,13 +549,15 @@ puts the eye here on the new pane and leaves that machine's terminals
 where they were (0.69 or later there); a zoom zooms the pane asked for.
 The pane looked at here is chosen here: what that machine looks at (a
 zoom moved there included) changes it only when it is gone. A
-pane never moves between machines, and pipe-pane, record and
-save-session of one are refused. Looking at it never resizes it there.
+pane never moves between machines; pipe-pane, record, set-work-mode,
+set-cwd and save-session of one run on that machine (refused up to
+1.0.5), and so does closing any of its panes (up to 1.0.5 only one this
+machine made). Looking at it never resizes it there.
 They are not saved here, and a third machine does not see them through
 this one. `show-mirror` (`[host:port] [-t pane] [-J]`) lists the machines
 followed, one's sessions, or a pane's screen as kept here. In the chart
 of `C-b w`, on a machine's block, the key line says what it has here
-(`has full`, `has 2 shared`, `has nothing`); `c` connects it, `x`
+(`has full`, `has all to see`, `has 2 shared`, `has nothing`); `c` connects it, `x`
 disconnects it, `R` takes back what it has here (`link allow --none`) and
 `D` forgets its pairing (`R` and `D` asked first); the dashboard's `L`
 lists the machines for the same.
@@ -571,21 +574,24 @@ pane) asks it again. It is this machine's side only: the other machine
 still connects here and has what it was given (`link allow --none` takes
 that back, `link remove` unpairs). `link list` says which machines are
 disconnected; `link list -J` gives the paired machines as JSON at once,
-none of them asked, each with `connected`, `full` and `shared` (how many
-things are shared with it).
+none of them asked, each with `connected`, `full`, `shared` (how many
+things are shared with it), `all` (everything shared with it, to see
+only) and `has` (all that in a word or two, as the chart says it).
 
 A paired machine has one of two levels here, and nothing until one is
-given. `keepane link share <host:port> <target>...` (`link-share`) shares
+given (docs/design/permissions.md): it sees only, or it has all of this
+machine. `keepane link share <host:port> <target>...` (`link-share`) shares
 sessions (`work`), windows (`work:logs`), panes (`%worker`) and group chat
-channels (`#review`: it may look at and join them) with it: it
-sees them (its chart, `link panes`, `link capture`, `link watch`) and may
-send them messages, and nothing else of this machine exists for it; a
-session or a
-window shared covers what comes to be in it later too. A message goes by the
-pane's work mode, as anyone's, but a `shell` pane, where a message runs as
-a command, takes none from a machine without `--full` (the answer to `link
-share` names such panes; in 0.56 and 0.57 sharing was enough). `keepane
-link unshare <host:port>
+channels (`#review`: it may look at and join them) with it, to see only;
+`link share <host:port> --all` shares everything. It sees what is shared
+(its chart, `link panes`, `link capture`, `link watch`), and nothing else
+of this machine exists for it; a session or a window shared covers what
+comes to be in it later too. It puts nothing in: no keys, no commands, no
+messages (an answer to one a pane there sent included), no line in a
+channel; each is refused, naming `--full`. (Up to 1.0.5 a machine a pane
+was shared with could message it unless it was in `shell` mode; a message
+is input to the program there all the same.) Sharing with a machine that
+has `--full` marks nothing and says so. `keepane link unshare <host:port>
 <target>...` (`link-unshare`; `--all` for everything) takes it back. In the
 tree (`C-b w`), `s` shares what is under the cursor (or tagged) with the
 machine paired, or takes it back; with several machines paired, a menu asks
@@ -596,8 +602,9 @@ session's save and come back with `resume`. `keepane link allow <host:port>
 --full` (`link-allow`) gives it all of this machine, as if it sat here:
 every pane, typed into too (`link watch`), every session, attached to
 (`link attach`) and worked in from there (`link mirror`), its messages
-run in `shell` panes, it may start panes and send commits and projects
-here. Over plain
+and its lines in channels taken, run in `shell` panes, it may start and
+close panes and send commits and projects here. Nothing within it is held
+back, since a machine that types into a pane can run any command there. Over plain
 HTTP anyone on the network could read what goes between the two, so
 `--full` is taken only over Tailscale
 (100.64.0.0/10, fd7a:115c:a1e0::/48) or from this machine; from any other
@@ -606,8 +613,7 @@ address the machine has only what is shared, and is told why. `--full
 takes everything back, what was shared too. Sharing and `--full` are given
 from a terminal outside keepane or the `C-b :` prompt, never from inside a
 pane (`link-trust --full` too); taking back (`link unshare`) is anyone's.
-An answer to a message a pane here sent goes back to that pane, shared or
-not. The five permissions of keepane 0.55 and before (`--shell`,
+The five permissions of keepane 0.55 and before (`--shell`,
 `--screen`, `--panes`, `--push`, `--agents`, `--all`) are gone, and from
 0.77 a table with them is not read in their words: give such a machine
 `--full` or share with it again.
@@ -617,18 +623,8 @@ on a machine that gave this one `--full`: one of its `agent-commands` (with
 any arguments), within
 its `agent-pane-limit` counted for this machine alone, in a session named
 after this machine unless `-s` names one; its address there comes back.
-`keepane link kill <host:port/pane>` (`link-kill`) closes a pane this
-machine made there, and no other. A pane is closed only by the machine it
-runs on and the one that made it: each machine records which paired
-machine made a pane (`link start`, or a command or key of that machine's
-in a session here: a session's copy, a client attached with `link
-attach`), saved with the session; another machine's `kill-pane`,
-`kill-window`, `kill-session` or `kill-server` that takes a pane it did
-not make is refused, naming the machine that made it. (It guards against
-mistakes: a machine with `--full` can still type `keepane kill-pane` into
-a shell here, which runs as this machine's.) A message for a pane that is not shared with the sender
-is answered as one for a pane that is not there, and the sender told how
-it could be shared. A message from another machine reads
+`keepane link kill <host:port/pane>` (`link-kill`) closes a pane there,
+any pane (up to 1.0.5 only one this machine made). A message from another machine reads
 `from=host:port/…` in its
 envelope. A machine is known by its key, not its address: when it turns up
 from a new address (another network, Tailscale), its entry follows. The two

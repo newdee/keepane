@@ -1364,8 +1364,14 @@ mod tests {
         let local = s.mirror_pane_mut(KEY, 1).unwrap().id;
         // A machine with all of this one reaches none of its panes, sees
         // none listed, attaches to none of its sessions.
-        let peer =
-            crate::link::Peer { key: "c".into(), addr: "10.0.0.3:7681".into(), full: true, lan: true, off: false };
+        let peer = crate::link::Peer {
+            key: "c".into(),
+            addr: "10.0.0.3:7681".into(),
+            full: true,
+            lan: true,
+            off: false,
+            all: false,
+        };
         assert!(!s.may_reach(&peer, local));
         assert!(s.reachable_panes(&peer).is_empty());
         assert_eq!(s.session_to_attach(None), Err("no sessions".into()), "the one used last is not this machine's");
@@ -1467,8 +1473,14 @@ mod tests {
         // sessions (none), then that machine with its session under it.
         let dir = std::env::temp_dir().join(format!("keepane-under-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let peer =
-            crate::link::Peer { key: KEY.into(), addr: "10.0.0.2:7681".into(), full: false, lan: false, off: false };
+        let peer = crate::link::Peer {
+            key: KEY.into(),
+            addr: "10.0.0.2:7681".into(),
+            full: false,
+            lan: false,
+            off: false,
+            all: false,
+        };
         s.link = Some(crate::server::link_state::LinkHost {
             dir: dir.clone(),
             id: crate::link::Identity::make(&dir.join("key")).unwrap(),
@@ -1800,6 +1812,28 @@ mod tests {
         assert!(note.contains("runs keepane 1.0.1") && note.contains(&ours), "both versions: {note}");
     }
 
+    /// A machine with all of another does to its panes what it would do
+    /// here: a work mode, a directory, a pipe, a recording, a save go there
+    /// by its ids and run there (docs/design/permissions.md); what mixes the
+    /// two machines (`kill-session -a`, `web-fit`) stays refused.
+    #[test]
+    fn a_pane_there_is_set_piped_recorded_and_saved_there() {
+        let (mut s, mut typed) = copying();
+        s.mirror_apply(KEY, snapshot(10, &[(1, "a", 1)])).unwrap();
+        live(&mut s);
+        for (line, there) in [
+            ("set-work-mode -t 10.0.0.2:7681/%1 ai", "set-work-mode -t $1:@2.%1 ai"),
+            ("pipe-pane -t 10.0.0.2:7681/%1 cat", "pipe-pane -t $1:@2.%1 cat"),
+            ("save-session -t 10.0.0.2:7681/work", "save-session -t $1"),
+        ] {
+            let out = run(&mut s, line, None);
+            assert!(!matches!(&out, Outcome::Error(_)), "{line}: {}", said(&out));
+            assert_eq!(sent(&mut typed).1, there, "{line}");
+        }
+        let out = run(&mut s, "kill-session -a -t 10.0.0.2:7681/work", None);
+        assert!(matches!(&out, Outcome::Error(e) if e.contains("only that machine can be the one session kept")));
+    }
+
     /// `link-fit`, step by step: a one-pane window there is asked this
     /// terminal's size; not again while the answer is on its way (a key-up
     /// right after would land after a key there and pull the size back);
@@ -2007,11 +2041,16 @@ mod tests {
             ),
         );
         s.mirror_apply(KEY, snapshot(40, &[(1, "one", 3), (4, "four", 4)])).unwrap();
-        // What would do something of this machine's to it stays refused;
-        // a pane never moves between machines.
+        // What mixes the two machines stays refused (fitting it to a phone
+        // here); a pane never moves between machines. A pipe, a work mode
+        // goes there, as any command about its panes (docs/design/permissions.md).
         live(&mut s);
-        let out = run(&mut s, "pipe-pane -t 10.0.0.2:7681/%1 cat", None);
-        assert!(matches!(&out, Outcome::Error(e) if e.contains("only that machine can pipe")), "{}", said(&out));
+        let out = run(&mut s, "web-fit -t 10.0.0.2:7681/%1 -x 40 -y 20", None);
+        assert!(
+            matches!(&out, Outcome::Error(e) if e.contains("only that machine can size it to a phone")),
+            "{}",
+            said(&out)
+        );
         let (input, _rx2) = mpsc::unbounded_channel();
         let mut other = Mirror::new("10.0.0.3:7681".into(), 2, None, Default::default(), Default::default(), input);
         (other.state, other.commands) = (State::Live(Instant::now()), true);
@@ -2220,8 +2259,14 @@ mod tests {
         }
         // This machine's own session now (as a pane of its own would be).
         s.session_mut(sid).unwrap().remote = None;
-        let peer =
-            crate::link::Peer { key: "c".into(), addr: "10.0.0.3:7681".into(), full: true, lan: true, off: false };
+        let peer = crate::link::Peer {
+            key: "c".into(),
+            addr: "10.0.0.3:7681".into(),
+            full: true,
+            lan: true,
+            off: false,
+            all: false,
+        };
         s.link = Some(crate::server::link_state::LinkHost {
             dir: dir.clone(),
             id: crate::link::Identity::make(&dir.join("key")).unwrap(),

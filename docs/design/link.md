@@ -44,6 +44,7 @@
     2. 别的机器的 `kill-pane`、`kill-window`、`kill-session`、`kill-server`：要关的每个 pane 都是它开的才执行，否则整条拒绝，原因写出 pane 和开它的机器（本机写主机名加 `itself`，因为这句话显示在对方那边）。判谁在操作用 `machine_acting`：attach 进来的客户端按它的公钥，否则看 `acting`。本机的人和 agent 不受限（用户确认：本机开的 pane，有 `--full` 的远程主机也不能再用 `C-b x` 关）。`link kill` 改为同样按 `made_by` 判，所以也能关它在 session 里开的 pane，server 重启后也能关。
     3. `agent-pane-limit` 的计数仍用 `link.made`（只算 `link start` 开的），行为不变：如果按 `made_by` 算，远程用户在 session 里手动分屏也会占用这个名额。
     4. 这条防误操作，不是安全边界：`--full` 的机器能在 shell 里输入 `keepane kill-pane`，那是本机的命令。`respawn-pane -k` 不算关 pane，不受这条限制。
+23. （2026-11-29，用户说"都按推荐来，改吧"，并定了：只读如果能发消息，就等于给了改动的入口）**两档：只看与全部。** 设计见 [permissions.md](permissions.md)。取代第 14–16 条里"共享的机器能给 pane 发消息"和第 22 条：只看的机器不能发消息、回信、在频道发言；`--full` 不再细分，能关任何 pane，`set-work-mode`、`pipe-pane`、`record`、`set-cwd`、`save-session` 转到 pane 所在的机器执行。新增 `link share <机器> --all`（配对表里的 `all`）。
 9. 密钥和授权表按服务端（`-L` socket）分开：一个服务端就是网络上的一个端点（它有自己的 web 端口），同一台电脑上的两个服务端也能互相配对。
 
 ## 1. 目标与非目标

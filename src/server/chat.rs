@@ -2199,7 +2199,7 @@ fn reader_of(me: &Caller) -> Reader {
 /// of this one (`full`, as its request's network leaves it), or the channel
 /// is shared with it.
 pub(super) fn chat_may_look(c: &Channel, peer: &crate::link::Peer) -> bool {
-    peer.full || c.shared.contains(&peer.key)
+    peer.full || peer.all || c.shared.contains(&peer.key)
 }
 
 /// Where `reader` read to: one not in it (or with no position) has read all.
@@ -2442,8 +2442,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("keepane-chat-replies-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut a = server(&dir);
-        let peer =
-            crate::link::Peer { key: "k1".into(), addr: "10.0.0.2:7681".into(), full: true, lan: false, off: false };
+        let peer = crate::link::Peer {
+            key: "k1".into(),
+            addr: "10.0.0.2:7681".into(),
+            full: true,
+            lan: false,
+            off: false,
+            all: false,
+        };
         let member = |pane: u32, name: &str| Caller::There {
             key: peer.key.clone(),
             ident: Ident {
@@ -2514,8 +2520,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("keepane-chat-there-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut a = server(&dir);
-        let peer =
-            crate::link::Peer { key: "k1".into(), addr: "10.0.0.2:7681".into(), full: true, lan: false, off: false };
+        let peer = crate::link::Peer {
+            key: "k1".into(),
+            addr: "10.0.0.2:7681".into(),
+            full: true,
+            lan: false,
+            off: false,
+            all: false,
+        };
         let ident = Ident {
             machine: "mac".into(),
             addr: peer.addr.clone(),
@@ -2578,8 +2590,14 @@ mod tests {
             due: None,
             due_chain: None,
         });
-        let peer =
-            crate::link::Peer { key: "k1".into(), addr: "10.0.0.2:7681".into(), full: true, lan: false, off: false };
+        let peer = crate::link::Peer {
+            key: "k1".into(),
+            addr: "10.0.0.2:7681".into(),
+            full: true,
+            lan: false,
+            off: false,
+            all: false,
+        };
         let there = |pane: PaneId| Caller::There {
             key: "k1".into(),
             ident: Ident { machine: "mac".into(), addr: peer.addr.clone(), pane, ..Ident::default() },

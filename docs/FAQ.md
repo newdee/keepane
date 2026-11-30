@@ -12,7 +12,7 @@ Each answer says what you see, why, and what to do.
 - [Another machine says "no pane by that name is shared"](#another-machine-says-no-pane-by-that-name-is-shared)
 - [`keepane link allow --shell` says the permissions are two levels now](#keepane-link-allow---shell-says-the-permissions-are-two-levels-now)
 - [`keepane link share` says it is "not run from inside a pane"](#keepane-link-share-says-it-is-not-run-from-inside-a-pane)
-- [A message from another machine is refused by a shell pane](#a-message-from-another-machine-is-refused-by-a-shell-pane)
+- [A message from another machine is refused: "may not send messages to panes here"](#a-message-from-another-machine-is-refused-may-not-send-messages-to-panes-here)
 - [I can watch another machine's pane, but what I type does nothing](#i-can-watch-another-machines-pane-but-what-i-type-does-nothing)
 - [In a window attached to another machine, the prefix does nothing here](#in-a-window-attached-to-another-machine-the-prefix-does-nothing-here)
 - [The phone can't open the page](#the-phone-cant-open-the-page)
@@ -130,9 +130,9 @@ rather than sent to the wrong place.
 
 ## Another machine says "no pane by that name is shared"
 
-**Why.** Pairing gives nothing. A paired machine sees and messages only
-what the machine it reaches shares with it, and a pane not shared is
-answered as one that is not there. The machine being reached decides.
+**Why.** Pairing gives nothing. A paired machine sees only what the
+machine it reaches shares with it, and a pane not shared is answered as
+one that is not there. The machine being reached decides.
 
 **What to do.** On the machine whose pane is to be reached, in a terminal
 outside keepane (not in a pane, so an agent cannot grant it to itself):
@@ -142,10 +142,10 @@ keepane link share 192.168.1.20:7681 %worker   # or a session (work), a window (
 keepane link allow 192.168.1.20:7681 --full    # or all of this machine
 ```
 
-Or press `s` on it in `C-b w`. A shared `shell` pane is seen, but takes no
-messages (see the next answers). `--full` also lets that machine run
-commands in `shell` panes, type into panes here, attach to sessions, start
-panes and send commits and projects; it is taken only over Tailscale,
+Or press `s` on it in `C-b w`. A shared pane is seen only: no messages, no
+keys (see the next answers). `--full` also lets that machine send
+messages, type into panes here, attach to sessions, start and close panes
+and send commits and projects; it is taken only over Tailscale,
 unless `--full --lan`.
 `keepane link list` shows, both ways, what each machine has of the other.
 
@@ -183,27 +183,26 @@ link-share 192.168.1.20:7681 %worker
 
 Or press `s` in `C-b w`: a key you press is not a pane's program.
 
-## A message from another machine is refused by a shell pane
+## A message from another machine is refused: "may not send messages to panes here"
 
 **What you see.** `send-message --to host:port/%build ...` says `... may
-not send to a pane in shell mode (it runs messages as commands) here: that
-takes all of this machine`, though `%build` is shared with this machine,
-and `link watch` shows it.
+not send messages to panes here: that takes all of this machine`, though
+`%build` is shared with this machine, and `link watch` shows it.
 
-**Why.** A pane in `shell` mode runs each message as a command. Running
-commands on a machine is control of it, and control of one pane is as much
-as control of all of them, so it takes `--full`, as typing does. Sharing
-gives seeing and messages to panes that do not run them (`ai`, `normal`).
-In 0.56 and 0.57 a shared `shell` pane ran the messages; before 0.56 it
-took `--shell`.
+**Why.** Sharing is to see only (since 1.1.0). A message is input to the
+program in the pane: a shell runs it, an agent does what it says. So a
+message takes `--full`, as typing does; so does an answer to a message,
+and a line in a channel there. Up to 1.0.5 a shared pane took messages
+unless it was in `shell` mode; in 0.56 and 0.57 a shared `shell` pane ran
+them; before 0.56 it took `--shell`.
 
-**What to do.** On the machine whose pane it is, outside keepane, one of:
+**What to do.** On the machine whose pane it is, outside keepane:
 
 ```sh
 keepane link allow 192.168.1.20:7681 --full    # all of that machine; over Tailscale
-keepane set-work-mode -t %build normal         # it keeps messages for read-message, runs none
 ```
 
+Two machines whose panes talk to each other give each other `--full`.
 ## I can watch another machine's pane, but what I type does nothing
 
 **Why.** Enter on a pane of another machine in `C-b w` opens a window that

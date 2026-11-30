@@ -78,8 +78,8 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "list_links",
-            "The machines paired with this one: host:port, key, whether their messages may run as commands here \
-             and whether they may read the panes here.",
+            "The machines paired with this one: host:port, key, and what each has here (all of this machine, \
+             or only seeing what is shared with it) and this one there. Only one with all may send messages.",
             json!({}),
             &[],
         ),
@@ -103,7 +103,8 @@ fn tools() -> Vec<Value> {
              with task, it carries that task on. Who sends it, its id and its hop are keepane's to fill in. \
              With in (90s, 30m, 2h, 1d) or at (14:30, or 2026-11-23 09:00, this machine's time), it is sent then \
              instead, to the pane its address names then (kept over a restart); list_messages shows it, \
-             drop_message cancels it.",
+             drop_message cancels it. \
+             A pane on another machine takes it only if that machine gave this one all of it (link allow --full there).",
             json!({
                 "to": pane.clone(),
                 "text": s("The message"),
@@ -226,7 +227,7 @@ fn tools() -> Vec<Value> {
         tool(
             "kill_pane",
             "Close a pane (kept 10 s for the user to undo). One on another machine (host:port/...) only if \
-             this machine started it there (create_remote_pane).",
+             that machine gave this one all of it (link allow --full there).",
             json!({ "pane": pane }),
             &["pane"],
         ),

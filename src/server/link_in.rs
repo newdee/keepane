@@ -312,6 +312,7 @@ impl Server {
                 full: false,
                 lan: false,
                 off: false,
+                all: false,
             }),
         }
         l.seen.insert(from.to_string(), chrono::Local::now());
@@ -570,9 +571,7 @@ impl Server {
             message: None,
             argv,
         };
-        self.acting = Some(peer.key.clone());
         let made = self.create_pane(None, c);
-        self.acting = None;
         let made_text = match made {
             Outcome::Text(t) => t,
             Outcome::Error(e) => return self.link_answer(nonce, 400, e),
@@ -598,8 +597,9 @@ impl Server {
         self.link_answer(nonce, 200, first)
     }
 
-    /// `POST /link/kill`: a pane that machine started here, closed; no
-    /// other pane.
+    /// `POST /link/kill`: a pane here closed by a machine with all of this
+    /// one, whoever made it (it may type `kill-pane` into any pane anyway;
+    /// docs/design/permissions.md).
     fn link_kill_in(&mut self, req: &Inbound, nonce: &str, peer: &link::Peer) -> Outcome {
         if let Some(no) = self.need_full(nonce, peer, "close panes") {
             return no;
@@ -616,12 +616,6 @@ impl Server {
             Ok((_, _, p)) => p,
             Err(e) => return self.link_answer(nonce, 404, e),
         };
-        // Its own: one it started (`link start`) or made in a session here.
-        let theirs = self.pane_ref(pid).is_some_and(|p| p.made_by.as_deref() == Some(peer.key.as_str()));
-        if !theirs {
-            let why = format!("%{pid} was not made by {}: it may close only the panes it made here", peer.addr);
-            return self.link_answer(nonce, 403, why);
-        }
         let address = self.address_of(pid);
         let cmd = match crate::command::parse(&["kill-pane".to_string(), "-t".into(), format!("%{pid}")]) {
             Ok(c) => c,
@@ -680,12 +674,17 @@ impl Server {
         if let Err(why) = sender_fields_ok(&body) {
             return self.link_answer(nonce, 400, why);
         }
+        // A message is input to a program here: an agent acts on it, a shell
+        // runs it. A machine that may only see (`link allow` without
+        // `--full`) gives none, an answer or a group chat's line included
+        // (docs/design/permissions.md).
+        if let Some(refused) = self.need_full(nonce, peer, "send messages to panes") {
+            return refused;
+        }
         // An answer to a message a pane here sent that machine goes back to
         // that pane, shared or not: it asked. Not to a pane in `shell` mode,
         // where the answer would run as a command. Anything else goes to a
-        // pane it may reach, by the pane's work mode; one in `shell` mode
-        // runs it as a command, which is control of this machine: only a
-        // machine with all of it (`full`) may, as for typing.
+        // pane it may reach, by the pane's work mode.
         let asker = body.re.and_then(|re| {
             let ours = self.link.as_ref()?.sent.get(&re).is_some_and(|(k, _)| *k == peer.key);
             match &self.observe.get(re)?.msg.from {
@@ -717,12 +716,6 @@ impl Server {
             },
         };
         let via = self.pane_ref(to).map_or(WorkMode::Normal, |p| p.actor.mode);
-        if via == WorkMode::Shell
-            && let Some(refused) =
-                self.need_full(nonce, peer, "send to a pane in shell mode (it runs messages as commands)")
-        {
-            return refused;
-        }
         self.next_msg += 1;
         let id = self.next_msg;
         let known = |n: Option<u64>| n.filter(|n| self.observe.get(*n).is_some());

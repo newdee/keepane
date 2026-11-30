@@ -629,6 +629,7 @@ impl Server {
                 full: false,
                 lan: false,
                 off: false,
+                all: false,
             }),
         }
         if let Err(e) = self.save_peers() {

@@ -712,8 +712,14 @@ mod tests {
         let mut s = Server::new(pane_tx, "t".into(), events);
         let dir = std::env::temp_dir().join(format!("keepane-settings-feed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let peer =
-            crate::link::Peer { key: "c".into(), addr: "10.0.0.3:7681".into(), full: true, lan: true, off: false };
+        let peer = crate::link::Peer {
+            key: "c".into(),
+            addr: "10.0.0.3:7681".into(),
+            full: true,
+            lan: true,
+            off: false,
+            all: false,
+        };
         s.link = Some(super::super::link_state::LinkHost {
             dir: dir.clone(),
             id: crate::link::Identity::make(&dir.join("key")).unwrap(),

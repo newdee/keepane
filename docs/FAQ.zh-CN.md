@@ -12,7 +12,7 @@
 - [别的机器提示 "no pane by that name is shared"](#别的机器提示-no-pane-by-that-name-is-shared)
 - [`keepane link allow --shell` 提示权限改成了两档](#keepane-link-allow---shell-提示权限改成了两档)
 - [`keepane link share` 提示 "not run from inside a pane"](#keepane-link-share-提示-not-run-from-inside-a-pane)
-- [别的机器发来的消息被 shell 模式的 pane 拒收](#别的机器发来的消息被-shell-模式的-pane-拒收)
+- [别的机器发来的消息被拒收："may not send messages to panes here"](#别的机器发来的消息被拒收may-not-send-messages-to-panes-here)
 - [能看另一台机器的 pane，但打字没反应](#能看另一台机器的-pane但打字没反应)
 - [进入另一台机器的窗口里，前缀键在本机不起作用](#进入另一台机器的窗口里前缀键在本机不起作用)
 - [手机打不开页面](#手机打不开页面)
@@ -85,7 +85,7 @@ pane 的编号（`%7`）和名字（`%builder`）跟着 pane 走，不管它被�
 
 ## 别的机器提示 "no pane by that name is shared"
 
-**为什么。** 配对本身不给任何东西。配过对的机器只能看到、只能发消息给对方共享给它的部分；没共享的 pane，回答和“没有这个 pane”一样。由被访问的那台机器决定。
+**为什么。** 配对本身不给任何东西。配过对的机器只能看到对方共享给它的部分；没共享的 pane，回答和“没有这个 pane”一样。由被访问的那台机器决定。
 
 **怎么办。** 在 pane 所在的那台电脑上，在 keepane 外面的终端里运行（不能在 pane 里做，否则 agent 就能自己把别的机器放进来）：
 
@@ -94,7 +94,7 @@ keepane link share 192.168.1.20:7681 %worker   # 也可以是 session（work）�
 keepane link allow 192.168.1.20:7681 --full    # 或者整台电脑都给它
 ```
 
-也可以在 `C-b w` 里选中它按 `s`。共享的 `shell` 模式 pane 能看到，但不收消息（见下面几条）。`--full` 还允许那台机器在这边的 `shell` pane 里执行命令、在 pane 里打字、进入 session、开 pane、送提交和项目；它只对 Tailscale 地址生效，除非加 `--full --lan`。`keepane link list` 会双向列出每台机器各有对方的什么。
+也可以在 `C-b w` 里选中它按 `s`。共享的 pane 只能看：不收消息，不能打字（见下面几条）。`--full` 还允许那台机器发消息、在 pane 里打字、进入 session、开关 pane、送提交和项目；它只对 Tailscale 地址生效，除非加 `--full --lan`。`keepane link list` 会双向列出每台机器各有对方的什么。
 
 ## `keepane link allow --shell` 提示权限改成了两档
 
@@ -117,19 +117,19 @@ link-share 192.168.1.20:7681 %worker
 
 也可以在 `C-b w` 里按 `s`：你按的键不是 pane 里的程序。
 
-## 别的机器发来的消息被 shell 模式的 pane 拒收
+## 别的机器发来的消息被拒收："may not send messages to panes here"
 
-**看到了什么。** `send-message --to 主机:端口/%build ...` 提示 `... may not send to a pane in shell mode (it runs messages as commands) here: that takes all of this machine`，可是 `%build` 已经共享给这台机器，`link watch` 也能看到它。
+**看到了什么。** `send-message --to 主机:端口/%build ...` 提示 `... may not send messages to panes here: that takes all of this machine`，可是 `%build` 已经共享给这台机器，`link watch` 也能看到它。
 
-**为什么。** `shell` 模式的 pane 会把每条消息当命令执行。在一台电脑上执行命令就是控制它，而控制一个 pane 和控制全部没有区别，所以和打字一样，要 `--full`。共享只给"能看"，以及给不执行消息的 pane（`ai`、`normal`）发消息。0.56 和 0.57 里，共享的 `shell` pane 会执行消息；0.56 之前要 `--shell` 授权。
+**为什么。** 从 1.1.0 起，共享只给"能看"。消息是 pane 里程序的输入：shell 会执行它，agent 会照着做。所以发消息和打字一样，要 `--full`；回信、在那边的频道里发言也一样。1.0.5 及以前，共享的 pane 收消息，只有 `shell` 模式的不收；0.56 和 0.57 里，共享的 `shell` pane 会执行消息；0.56 之前要 `--shell` 授权。
 
-**怎么办。** 在 pane 所在的那台电脑上，在 keepane 外面，二选一：
+**怎么办。** 在 pane 所在的那台电脑上，在 keepane 外面运行：
 
 ```sh
 keepane link allow 192.168.1.20:7681 --full    # 整台电脑给它；走 Tailscale
-keepane set-work-mode -t %build normal         # 消息留着给 read-message 读，不执行
 ```
 
+两台机器的 pane 要互相对话，就互相给 `--full`。
 ## 能看另一台机器的 pane，但打字没反应
 
 **为什么。** 在 `C-b w` 里对着另一台机器的 pane 按 Enter，会开一个窗口实时看它（`keepane link watch`）。往 pane 里打字就能在那边执行任意命令，所以需要那台机器的全部权限：只是共享的 pane 只能看，你打字时最下面一行会说明。

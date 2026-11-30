@@ -386,7 +386,7 @@ impl Server {
             Ok(None) => return Err("an empty command".into()),
             Err(e) => return Err(e),
         };
-        let first = first_target(&cmd).cloned();
+        let first = first_target(&cmd);
         let Some(targets) = there_targets(&mut cmd) else {
             return Err(format!("not a command another machine runs here: {line}"));
         };
@@ -432,7 +432,7 @@ impl Server {
             }
             return None;
         }
-        // (Most commands are none of these: not copied to find out.)
+        // (Most commands are none of these: none to route.)
         if targets_of(cmd).is_empty() {
             return None;
         }
@@ -506,7 +506,7 @@ impl Server {
                 },
             });
         }
-        let sid = self.resolve_session(first_target(cmd), cid).ok();
+        let sid = self.resolve_session(first_target(cmd).as_ref(), cid).ok();
         Some(self.mirror_send(&key, there.to_string(), cid, sid.filter(|_| follow)))
     }
 }
@@ -524,9 +524,11 @@ enum Level {
     Optional,
 }
 
-/// The commands that change a session's shape, run on the machine whose
-/// session it is (`mirror_route` here, `stream_command` there), with their
-/// targets. A command not named here changes no session's shape.
+/// The commands run on the machine whose session it is (`mirror_route`
+/// here, `stream_command` there), with their targets: what changes a
+/// session's shape, and what a machine with all of that one does to its
+/// panes there as it would here (a work mode, a directory, a pipe, a
+/// recording, a save: run there, its files there; docs/design/permissions.md).
 fn there_targets(cmd: &mut Cmd) -> Option<Vec<(&mut Option<Target>, Level)>> {
     use Level::*;
     Some(match cmd {
@@ -547,7 +549,13 @@ fn there_targets(cmd: &mut Cmd) -> Option<Vec<(&mut Option<Target>, Level)>> {
         | Cmd::RespawnPane { target, .. }
         | Cmd::RenamePane { target, .. } => vec![(target, Pane)],
         Cmd::SwapPane { target, source, .. } => vec![(target, Pane), (source, Optional)],
-        Cmd::JoinPane { src, dst, .. } => vec![(src, Source), (dst, Pane)],
+        // The pane's new place first: the session the command is about.
+        Cmd::JoinPane { src, dst, .. } => vec![(dst, Pane), (src, Source)],
+        Cmd::SetWorkMode { target, .. }
+        | Cmd::SetCwd { target, .. }
+        | Cmd::PipePane { target, .. }
+        | Cmd::Record { target, .. } => vec![(target, Pane)],
+        Cmd::SaveSession { target, all: false } => vec![(target, Session)],
         _ => return None,
     })
 }
@@ -618,47 +626,23 @@ impl Server {
 
 /// The target a command is about first: its session is the one a split or
 /// a new window puts the eye in.
-fn first_target(cmd: &Cmd) -> Option<&Target> {
+fn first_target(cmd: &Cmd) -> Option<Target> {
     targets_of(cmd).into_iter().next().flatten()
 }
 
-/// The targets of a command, as `there_targets` lists them (read only).
-fn targets_of(cmd: &Cmd) -> Vec<Option<&Target>> {
-    match cmd {
-        Cmd::KillSession { target, .. }
-        | Cmd::RenameSession { target, .. }
-        | Cmd::NewWindow { target, .. }
-        | Cmd::ResizeWindow { target, .. }
-        | Cmd::KillWindow { target, .. }
-        | Cmd::RenameWindow { target, .. }
-        | Cmd::SelectLayout { target, .. }
-        | Cmd::RotateWindow { target, .. }
-        | Cmd::SplitWindow { target, .. }
-        | Cmd::KillPane { target, .. }
-        | Cmd::PaneTitle { target, .. }
-        | Cmd::ResizePane { target, .. }
-        | Cmd::BreakPane { target }
-        | Cmd::RespawnPane { target, .. }
-        | Cmd::RenamePane { target, .. } => vec![target.as_ref()],
-        Cmd::SwapWindow { src, dst, .. } => vec![src.as_ref(), dst.as_ref()],
-        Cmd::SwapPane { target, source, .. } => vec![target.as_ref(), source.as_ref()],
-        Cmd::JoinPane { src, dst, .. } => vec![dst.as_ref(), src.as_ref()],
-        _ => vec![],
-    }
+/// The targets of a command, as `there_targets` lists them: one table, so a
+/// command it routes is never one this does not see (a work mode set on a
+/// pane there went unrouted while the two were kept apart, 2026-11-30).
+fn targets_of(cmd: &Cmd) -> Vec<Option<Target>> {
+    let mut copy = cmd.clone();
+    there_targets(&mut copy).map(|ts| ts.into_iter().map(|(t, _)| t.clone()).collect()).unwrap_or_default()
 }
-
-/// The commands that would do something of this machine's to a session of
-/// another (pipe its output to a program here, record it here, save it
-/// here, fit it to a phone here, or kill this machine's other sessions):
-/// refused for it, with what they would have done.
+/// The commands whose meaning mixes two machines, refused for a session of
+/// another with what they would have done: killing every other session (of
+/// which machine?), fitting it to a phone of this one's page.
 fn refused_on_copy(cmd: &Cmd) -> Option<(Vec<Option<&Target>>, &'static str)> {
     Some(match cmd {
         Cmd::KillSession { target, all_but: true } => (vec![target.as_ref()], "be the one session kept"),
-        Cmd::PipePane { target, .. } => (vec![target.as_ref()], "pipe a pane of it"),
-        Cmd::Record { target, .. } => (vec![target.as_ref()], "record a pane of it"),
-        Cmd::SaveSession { target, all: false } => (vec![target.as_ref()], "save it"),
-        Cmd::SetWorkMode { target, .. } => (vec![target.as_ref()], "set a pane of it to work"),
-        Cmd::SetCwd { target, .. } => (vec![target.as_ref()], "set the directory of a pane of it"),
         Cmd::WebFit { target, .. } => (vec![target.as_ref()], "size it to a phone"),
         _ => return None,
     })

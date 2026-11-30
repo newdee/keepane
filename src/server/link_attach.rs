@@ -37,8 +37,7 @@ const MAX_ROWS: u16 = 200;
 
 /// A client attached here for another machine.
 pub(super) struct RemoteClient {
-    /// The machine it is for: only that machine may ask for it or type in it
-    /// (and what it closes is checked as that machine's, `may_close`).
+    /// The machine it is for: only that machine may ask for it or type in it.
     pub(super) key: String,
     addr: String,
     /// What the server sends the client, and the screen it is drawn into.
@@ -243,14 +242,10 @@ impl Server {
             Ok(id) => id,
             Err(out) => return out,
         };
-        // A pane its keys make is that machine's (closing one is checked by
-        // the client, `machine_acting`).
-        self.acting = Some(peer.key.clone());
         // As a console of this system gives them: the client reads its keys so.
         for rec in keys.iter().flat_map(crate::keys::console_records) {
             self.handle_key(id, rec);
         }
-        self.acting = None;
         self.link_answer(nonce, 200, String::new())
     }
 

@@ -34,8 +34,7 @@ pub(super) struct LinkHost {
     pub(super) sent: HashMap<MsgId, super::link_out::SentThere>,
     /// The panes another machine started here (`link-start`), by the key of
     /// that machine: what counts toward its `agent-pane-limit`. Not kept
-    /// past this server. (Who may close a pane is `Pane::made_by`, which
-    /// is saved, and covers the panes it made in a session here too.)
+    /// past this server.
     pub(super) made: HashMap<super::PaneId, String>,
     /// Bundles of commits arriving from other machines (`link_git`), by
     /// their transfer's name.
@@ -270,7 +269,7 @@ impl Server {
                 p.full = full;
                 p.lan = lan;
             }
-            None => l.peers.push(Peer { key: key.clone(), addr: addr.clone(), full, lan, off: false }),
+            None => l.peers.push(Peer { key: key.clone(), addr: addr.clone(), full, lan, off: false, all: false }),
         }
         if let Err(e) = self.save_peers() {
             return Outcome::Error(e);
@@ -304,6 +303,8 @@ impl Server {
         p.full = full;
         p.lan = full && lan;
         let key = p.key.clone();
+        // `--none`: what was shared goes too, saved with the rest.
+        let unshared = if full { 0 } else { self.unshare_everything(&key) };
         if let Err(e) = self.save_peers() {
             return Outcome::Error(e);
         }
@@ -315,8 +316,8 @@ impl Server {
             };
             let mut said = format!(
                 "{addr} has all of this machine {from}: it sees every pane and may type into it, attach to every \
-                 session and keep a copy of them all, its messages run in shell panes, it may start panes and \
-                 send commits and projects here (--none takes it all back)"
+                 session and keep a copy of them all, send messages (run in shell panes), start and close panes \
+                 and send commits and projects here (--none takes it all back)"
             );
             // Where it is now, said when that is not where `full` comes from.
             let now =
@@ -329,9 +330,9 @@ impl Server {
             }
             said
         } else {
-            let n = self.unshare_everything(&key);
-            let shared = if n == 0 { String::new() } else { ", and nothing is shared with it any more".to_string() };
-            format!("{addr} has nothing of this machine{shared}: it may still answer what panes here send it")
+            let shared =
+                if unshared == 0 { String::new() } else { ", and nothing is shared with it any more".to_string() };
+            format!("{addr} has nothing of this machine{shared}")
         };
         self.link_note(
             &format!("link: {text} (by {by})"),

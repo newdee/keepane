@@ -6,12 +6,12 @@
 //! so a name used again by something else is not shared by it; they go into
 //! a session's save, and `resume` brings them back.
 //!
-//! A machine that has a pane may see it (in its chart, `link panes`,
-//! `link capture`, `link watch`) and send it messages, which go by the pane's work mode
-//! as anyone's do, but for a pane in `shell` mode: a message there runs as a
-//! command, so it is refused. It may do nothing else: running commands,
-//! typing into panes, starting and closing them, sending commits and
-//! projects need `full`.
+//! A machine without `full` only sees (docs/design/permissions.md): what is
+//! shared with it, or everything (`link share ADDR --all`), in its chart,
+//! `link panes`, `link capture`, `link watch`, and the channels shared with
+//! it, read. Nothing it sends reaches a program here: no message, no answer,
+//! no line in a channel, no key, no command; those need `full`, which is
+//! all of this machine and takes no sharing.
 //! What is not shared with it does not exist for it: a pane it names that
 //! it may not reach is answered as one that is not there.
 
@@ -50,8 +50,9 @@ const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 pub(super) fn access_text(level: &str, panes: usize) -> String {
     match level {
         "full" => "all of it (full)".into(),
+        "all" => "all of it, to see only".into(),
         "held" => "full, but not over this network (only Tailscale)".into(),
-        "shared" => format!("shared: {}", crate::format::count(panes, "pane")),
+        "shared" => format!("shared: {}, to see only", crate::format::count(panes, "pane")),
         _ => "nothing".into(),
     }
 }
@@ -103,7 +104,7 @@ impl Server {
         if self.find_pane(pid).is_none_or(|p| p.remote.is_some()) {
             return false;
         }
-        (peer.full && self.place_of(pid).is_some()) || self.pane_shared_with(&peer.key, pid)
+        ((peer.full || peer.all) && self.place_of(pid).is_some()) || self.pane_shared_with(&peer.key, pid)
     }
 
     /// The panes that machine may reach, in the order of the sessions; none
@@ -114,6 +115,7 @@ impl Server {
             for w in &s.windows {
                 for p in &w.panes {
                     if peer.full
+                        || peer.all
                         || self.marked(Spot::Pane(p.id), &peer.key)
                         || self.marked(Spot::Window(w.id), &peer.key)
                         || self.marked(Spot::Session(s.id), &peer.key)
@@ -187,23 +189,37 @@ impl Server {
         out
     }
 
-    /// What the machine at `addr` has here, in a word or two: `full`, `3
-    /// shared` or `nothing` (the chart's key line says it).
+    /// What the machine at `addr` has here, in a word or two: `full`,
+    /// `all to see`, `3 shared` or `nothing` (the chart's key line says it).
     pub(super) fn granted_here(&self, addr: &str) -> Option<String> {
         let p = self.link.as_ref()?.peer_by_addr(addr)?;
-        Some(if p.full {
+        Some(self.has_here(p))
+    }
+
+    /// What that machine has here, in a word or two (`granted_here`).
+    fn has_here(&self, p: &Peer) -> String {
+        if p.full {
             "full".into()
+        } else if p.all {
+            "all to see".into()
         } else {
             match self.shared_labels(&p.key).len() {
                 0 => "nothing".into(),
                 n => format!("{n} shared"),
             }
-        })
+        }
     }
 
     /// Everything shared with that machine taken back; how many marks went.
     pub(super) fn unshare_everything(&mut self, key: &str) -> usize {
-        let mut n = 0;
+        // Everything shared at once (`link share ADDR --all`) goes too; the
+        // caller saves the link table.
+        let was_all = self
+            .link
+            .as_mut()
+            .and_then(|l| l.peers.iter_mut().find(|p| p.key == key))
+            .is_some_and(|p| std::mem::replace(&mut p.all, false));
+        let mut n = usize::from(was_all);
         for keys in self.link_shares.values_mut() {
             let before = keys.len();
             keys.retain(|k| k != key);
@@ -220,6 +236,38 @@ impl Server {
             Spot::Window(wid) => self.sessions.iter().find(|s| s.windows.iter().any(|w| w.id == wid)).map(|s| s.id),
             Spot::Pane(pid) => self.session_of_pane(pid),
         }
+    }
+
+    /// Set the machine's mark for everything, to see only (`Peer::all`, in
+    /// the link table): whether it changed.
+    fn set_all(&mut self, key: &str, on: bool) -> Result<bool, String> {
+        let Some(p) = self.link.as_mut().and_then(|l| l.peers.iter_mut().find(|p| p.key == key)) else {
+            return Ok(false);
+        };
+        if p.all == on {
+            return Ok(false);
+        }
+        p.all = on;
+        self.save_peers()?;
+        Ok(true)
+    }
+
+    /// `link share ADDR --all`: everything of this machine shared with that
+    /// one, to see only; said and noted as any share is.
+    fn share_everything(&mut self, cid: Option<ClientId>, peer: &Peer) -> Outcome {
+        let addr = peer.addr.clone();
+        let text = match self.set_all(&peer.key, true) {
+            Ok(true) => format!("everything here shared with {addr}, to see only (sending anything in takes --full)"),
+            Ok(false) => format!("everything here was shared with {addr} already, to see only"),
+            Err(e) => return Outcome::Error(e),
+        };
+        let by = self.by(cid);
+        self.link_note(
+            &format!("link: {text} (by {by})"),
+            "shared",
+            &format!(",\"addr\":{},\"key\":{},\"what\":[],\"all\":true,\"by\":{}", js(&addr), js(&peer.key), js(&by)),
+        );
+        Outcome::Text(text)
     }
 
     /// `link-share` and `link-unshare`.
@@ -241,6 +289,17 @@ impl Server {
             },
             Err(e) => return Outcome::Error(e),
         };
+        // A machine with all of this one sees and does everything: sharing is
+        // for one that only sees.
+        if share && peer.full {
+            return Outcome::Text(format!(
+                "{addr} has all of this machine (--full): nothing to share; sharing is for a machine that only sees"
+            ));
+        }
+        // Everything, to see only: the machine's own mark (`Peer::all`).
+        if share && targets.is_empty() {
+            return self.share_everything(cid, &peer);
+        }
         // Channels (`#review`): the group chat's (docs/design/chat.md §10).
         let (chans, targets): (Vec<String>, Vec<String>) = targets.iter().cloned().partition(|t| t.starts_with('#'));
         let chat_said = if chans.is_empty() {
@@ -293,8 +352,11 @@ impl Server {
         let by = self.by(cid);
         let addr = peer.addr.clone();
         let labels: Vec<String> = spots.iter().filter_map(|s| self.spot_label(*s)).collect();
-        let mut text = if all && !share {
+        let text = if all && !share {
             let n = self.unshare_everything(&peer.key);
+            if let Err(e) = self.save_peers() {
+                return Outcome::Error(e);
+            }
             if n == 0 {
                 format!("nothing here was shared with {addr}")
             } else {
@@ -307,26 +369,7 @@ impl Server {
                     keys.push(peer.key.clone());
                 }
             }
-            let mut said = format!("{} shared with {addr}: it sees them and may send them messages", labels.join(", "));
-            // A message to a `shell` pane would run there as a command, which
-            // takes all of this machine: said for each such pane now within
-            // reach, so that a refused message is not a surprise.
-            let shell: Vec<String> = self
-                .reachable_panes(&Peer { full: false, ..peer.clone() })
-                .into_iter()
-                .filter(|p| {
-                    self.pane_ref(*p).is_some_and(|p| p.actor.mode == super::actor::WorkMode::Shell)
-                        && spots.iter().any(|s| self.spot_covers(*s, *p))
-                })
-                .filter_map(|p| self.spot_label(Spot::Pane(p)))
-                .collect();
-            if !shell.is_empty() {
-                said.push_str(&format!(
-                    "; {} in shell mode: it may watch, but its messages there are refused (they would run as commands: that takes --full)",
-                    if shell.len() == 1 { format!("{} is", shell[0]) } else { format!("{} are", shell.join(", ")) }
-                ));
-            }
-            said
+            format!("{} shared with {addr}, to see only (sending anything in takes --full)", labels.join(", "))
         } else {
             let mut taken = 0;
             for s in spots {
@@ -356,9 +399,6 @@ impl Server {
             }
             said
         };
-        if peer.full {
-            text.push_str(&format!(" ({addr} has all of this machine anyway: `link allow {addr} --none` ends that)"));
-        }
         let what = if share { "shared" } else { "unshared" };
         let list: Vec<String> = labels.iter().map(|l| js(l)).collect();
         self.link_note(
@@ -390,18 +430,6 @@ impl Server {
             return Some(Spot::Window(w));
         }
         self.marked(Spot::Session(sid), key).then_some(Spot::Session(sid))
-    }
-
-    /// Whether the pane is in what the spot is.
-    fn spot_covers(&self, spot: Spot, pid: PaneId) -> bool {
-        match spot {
-            Spot::Pane(p) => p == pid,
-            Spot::Window(w) => self
-                .place_of(pid)
-                .and_then(|(sid, widx)| self.session(sid).and_then(|s| s.windows.get(widx)))
-                .is_some_and(|win| win.id == w),
-            Spot::Session(s) => self.place_of(pid).is_some_and(|(sid, _)| sid == s),
-        }
     }
 
     /// `s` in the tree: what is under the cursor (or tagged) shared with
@@ -493,6 +521,8 @@ impl Server {
                 } else {
                     "all of it (full, over Tailscale)".to_string()
                 }
+            } else if p.all {
+                "all of it, to see only".to_string()
             } else {
                 let shared = self.shared_labels(&p.key);
                 if shared.is_empty() { "nothing".to_string() } else { format!("shared: {}", shared.join(", ")) }
@@ -562,8 +592,12 @@ impl Server {
                     "connected": !p.off,
                     "full": p.full,
                     "lan": p.lan,
-                    // What is shared with it here (sessions, windows, panes).
+                    // What is shared with it here (sessions, windows, panes),
+                    // or everything, to see only (`link share ADDR --all`).
                     "shared": self.shared_labels(&p.key).len(),
+                    "all": p.all,
+                    // All of it said in a word or two, as the chart says it.
+                    "has": self.has_here(p),
                     "sessions": sessions,
                     "streams": fed.contains(&p.key),
                     "seen": seen,
@@ -605,6 +639,8 @@ impl Server {
             "full"
         } else if held {
             "held"
+        } else if peer.all {
+            "all"
         } else if panes == 0 {
             "none"
         } else {
@@ -621,8 +657,9 @@ mod tests {
     #[test]
     fn what_a_machine_has_reads_plainly() {
         assert_eq!(access_text("full", 9), "all of it (full)");
-        assert_eq!(access_text("shared", 1), "shared: 1 pane");
-        assert_eq!(access_text("shared", 3), "shared: 3 panes");
+        assert_eq!(access_text("all", 0), "all of it, to see only");
+        assert_eq!(access_text("shared", 1), "shared: 1 pane, to see only");
+        assert_eq!(access_text("shared", 3), "shared: 3 panes, to see only");
         assert_eq!(access_text("none", 0), "nothing");
         assert_eq!(access_text("what", 0), "nothing", "a word it does not know is nothing");
         assert!(access_text("held", 0).contains("Tailscale"));

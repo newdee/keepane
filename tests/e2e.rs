@@ -7618,7 +7618,7 @@ async fn link_call(
 /// unpairing works on both, a read-only web takes nothing in, and a machine
 /// that is off is an error at once.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_machine_allowed_to_starts_panes_on_another_and_closes_only_those() {
+async fn a_machine_allowed_to_starts_panes_on_another_and_closes_them() {
     let _dir = link_test_dir();
     let a = Harness::start("lpa").await;
     let b = Harness::start("lpb").await;
@@ -7645,7 +7645,7 @@ async fn a_machine_allowed_to_starts_panes_on_another_and_closes_only_those() {
     assert!(code != 0 && err.contains("pane"), "{err}");
     let (code, out, err) = b.cli(&["link-allow", &addr_a, "--full"]).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("has all of this machine") && out.contains("may start panes"), "{out}");
+    assert!(out.contains("has all of this machine") && out.contains("start and close panes"), "{out}");
     // Started there, in a session named after this machine; its address back.
     // A program on its agent-commands (its default shell here is cmd, which is not).
     let (code, out, err) =
@@ -7669,12 +7669,15 @@ async fn a_machine_allowed_to_starts_panes_on_another_and_closes_only_those() {
     b.cli(&["set", "-g", "agent-pane-limit", "1"]).await;
     let (code, _, err) = a.cli(&[&["link-start", &addr_b, "--"], HOOKED_SHELL].concat()).await;
     assert!(code != 0 && err.contains("agent-pane-limit 1 reached"), "{err}");
-    // It closes the pane it started, and no other.
-    let (code, _, err) = a.cli(&["link-kill", &format!("{addr_b}/%{own}")]).await;
-    assert!(code != 0 && err.contains("may close only the panes it made"), "{err}");
-    // Started again there (`respawn-pane -k`), it is the same pane: still
-    // that machine's. Who made it is saved with it: its session put away
-    // and resumed there, it is still the one that may close it.
+    // With all of that machine it closes any pane there, one it did not make
+    // too (it could type `kill-pane` into it anyway; docs/design/permissions.md).
+    // (A session of its own there first, so that server stays when the
+    // panes it has are closed.)
+    b.cli(&["new", "-d", "-s", "keep"]).await;
+    let (code, out, err) = a.cli(&["link-kill", &format!("{addr_b}/%{own}")]).await;
+    assert!(code == 0 && out.starts_with("closed "), "{out} {err}");
+    // Started again there (`respawn-pane -k`), put away and resumed: still
+    // closed from here.
     assert_eq!(b.cli(&["respawn-pane", "-k", "-t", &format!("%{pid}")]).await.0, 0);
     let session = session.trim().to_string();
     assert_eq!(b.cli(&["save-session", "-t", &session]).await.0, 0);
@@ -7962,6 +7965,78 @@ async fn commits_go_to_another_machine_by_clone_and_push() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+/// A machine without `--full` only sees (docs/design/permissions.md): what
+/// is shared with it, or everything (`link share ADDR --all`), and gives
+/// nothing in: no message, no key. `link unshare --all` takes everything
+/// back; a machine with `--full` has all already and is shared nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_only_sees_sees_what_is_shared_and_gives_nothing_in() {
+    let _dir = link_test_dir();
+    let a = Harness::start("rdoa").await;
+    let b = Harness::start("rdob").await;
+    a.cli(&["new", "-d", "-s", "wa"]).await;
+    b.cli(&["new", "-d", "-s", "one"]).await;
+    b.cli(&["new", "-d", "-s", "two"]).await;
+    b.cli(&["split-window", "-d", "-t", "two"]).await;
+    b.cli(&["chat-new", "ops"]).await;
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    let seen = async || a.cli(&["link-panes", &addr_b]).await.1.lines().count();
+    assert_eq!(seen().await, 0, "nothing shared, nothing seen");
+    // Everything, to see only: all three panes.
+    let (code, out, err) = b.cli(&["link-share", &addr_a, "--all"]).await;
+    assert!(code == 0 && out.contains("everything here shared with") && out.contains("to see only"), "{out} {err}");
+    assert_eq!(seen().await, 3);
+    let (code, out, _) = b.cli(&["link-share", &addr_a, "--all"]).await;
+    assert!(code == 0 && out.contains("already"), "again: {out}");
+    let (_, list, _) = a.cli(&["link-list"]).await;
+    assert!(list.contains("all of it, to see only"), "what this machine has there: {list}");
+    let (_, list, _) = b.cli(&["link-list"]).await;
+    assert!(list.contains("all of it, to see only"), "what it has here: {list}");
+    let (_, j, _) = b.cli(&["link-list", "-J"]).await;
+    assert!(j.contains("\"all\":true") && j.contains("\"has\":\"all to see\""), "{j}");
+    // Its channels too: read, not spoken in.
+    let (code, out, err) = a.cli(&["chat-list", &addr_b]).await;
+    assert!(code == 0 && out.contains("ops"), "{out} {err}");
+    let (code, _, err) = a.cli(&["chat-say", &format!("{addr_b}/#ops"), "hi"]).await;
+    assert!(code != 0 && err.contains("--full"), "{err}");
+    let pane = format!("{addr_b}/%{}", pane_id(&b, "one:0.0").await);
+    assert_eq!(a.cli(&["link-capture", &pane]).await.0, 0, "seen");
+    // Nothing in: a message, a key.
+    let (code, _, err) = a.cli(&["send-message", "--to", &pane, "do this"]).await;
+    assert!(code != 0 && err.contains("--full"), "{err}");
+    let key = r#"[{"down":true,"repeat":1,"vk":0,"sc":0,"ch":120,"ctrl":0}]"#;
+    let (code, _, err) = a.cli(&["link-keys", &pane, key]).await;
+    assert!(code != 0 && err.contains("--full"), "{err}");
+    // Taken back, all of it.
+    let (code, out, err) = b.cli(&["link-unshare", &addr_a, "--all"]).await;
+    assert!(code == 0 && out.contains("nothing here is shared with"), "{out} {err}");
+    assert_eq!(seen().await, 0);
+    assert!(!a.cli(&["chat-list", &addr_b]).await.1.contains("ops"), "its channels taken back too");
+    // `link allow --none` takes everything back as well.
+    assert_eq!(b.cli(&["link-share", &addr_a, "--all"]).await.0, 0);
+    assert_eq!(seen().await, 3);
+    let (code, out, err) = b.cli(&["link-allow", &addr_a, "--none"]).await;
+    assert!(code == 0 && out.contains("nothing is shared with it any more"), "{out} {err}");
+    assert_eq!(seen().await, 0);
+    assert!(b.cli(&["link-list"]).await.1.contains("nothing"), "and said so");
+    // With --full there is nothing to share: said, and nothing marked.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    let (code, out, err) = b.cli(&["link-share", &addr_a, "one"]).await;
+    assert!(code == 0 && out.contains("has all of this machine") && out.contains("nothing to share"), "{out} {err}");
+    assert!(!b.cli(&["link-list"]).await.1.contains("shared: one"), "nothing marked");
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
+}
+
 /// The chart with another machine paired: a row of machines under the
 /// root (this one first), the other's sessions, windows and panes under it
 /// by their names, Enter on one of its panes opens a window watching it
@@ -7993,7 +8068,7 @@ async fn the_chart_shows_the_paired_machines() {
     // What is not shared does not show there: b shares its session.
     let (code, out, err) = b.cli(&["link-share", &addr_a, "wb"]).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.starts_with(&format!("wb shared with {addr_a}: it sees them")), "{out}");
+    assert!(out.starts_with(&format!("wb shared with {addr_a}, to see only")), "{out}");
     // root, this machine, wa, wa:0, its pane; b, wb, wb:0 (edit), its two
     // panes: 10, the cursor on wa's pane (5). Each machine's block: its
     // name, then where it is (b's once it said its name).
@@ -8147,7 +8222,7 @@ async fn what_is_shared_is_marked_on_it_and_comes_back_with_resume() {
     // Named twice (by name and by id): once.
     let id = h.cli(&["display", "-p", "-t", "work:0.0", "#{pane_id}"]).await.1.trim().to_string();
     let (code, out, err) = h.cli(&["link-share", "127.0.0.1:9", "work:logs", "%tail", &id]).await;
-    assert!(code == 0 && out.starts_with("work:logs, %tail shared with 127.0.0.1:9:"), "{out} {err}");
+    assert!(code == 0 && out.starts_with("work:logs, %tail shared with 127.0.0.1:9, to see only"), "{out} {err}");
     assert!(row().await.contains("shared: work:logs, %tail"), "{}", row().await);
     let (_, out, _) = h.cli(&["link-unshare", "127.0.0.1:9", "keeper"]).await;
     assert_eq!(out.trim(), "keeper was not shared with 127.0.0.1:9");
@@ -8653,17 +8728,17 @@ async fn a_copy_of_another_machine_follows_it_over_an_encrypted_stream() {
         out.lines().count() == 1
     })
     .await;
-    // Only the machine a pane runs on and the one that made it close it:
-    // that machine's own pane, its window and its session are not this
-    // one's to close; nothing goes.
-    let host_b = keepane::sysinfo::hostname();
-    for (cmd, t) in
-        [("kill-pane", there.clone()), ("kill-window", there.clone()), ("kill-session", format!("{addr_b}/wb"))]
-    {
-        let (code, _, err) = a.cli(&[cmd, "-t", &t]).await;
-        assert!(code != 0 && err.contains(&format!("was made by {host_b} itself: only the machine")), "{cmd}: {err}");
-    }
-    assert_eq!(panes_b().await, 1, "nothing closed");
+    // With all of that machine, a pane it made itself is this one's to close
+    // too (docs/design/permissions.md).
+    assert_eq!(b.cli(&["split-window", "-d", "-t", "wb"]).await.0, 0);
+    let made_by_b = pane_id(&b, "wb:0.1").await;
+    a.wait_for_cli("the copy has it", &["list-panes", "-t", &format!("{addr_b}/wb")], |_, out| {
+        out.lines().count() == 2
+    })
+    .await;
+    let (code, _, err) = a.cli(&["kill-pane", "-t", &format!("{addr_b}/%{made_by_b}")]).await;
+    assert_eq!(code, 0, "{err}");
+    b.wait_for_cli("closed there", &["list-panes", "-t", "wb"], |_, out| out.lines().count() == 1).await;
     // One this machine made there: that machine closes it too.
     assert_eq!(a.cli(&["split-window", "-t", &format!("{addr_b}/wb")]).await.0, 0);
     let made_by_a = pane_id(&b, "wb:0.1").await;
@@ -8673,14 +8748,30 @@ async fn a_copy_of_another_machine_follows_it_over_an_encrypted_stream() {
         out.lines().count() == 1
     })
     .await;
-    // Failed there: said here. What would be this machine's doing stays
-    // refused, as does moving a pane between machines.
+    // Failed there: said here. Moving a pane between machines stays refused;
+    // a pipe goes there and runs there.
     let (code, _, err) = a.cli(&["kill-pane", "-t", &format!("{addr_b}/%999")]).await;
     assert!(code != 0 && err.contains("can't find pane"), "{err}");
     let (code, _, err) = a.cli(&["respawn-pane", "-t", &there]).await;
     assert!(code != 0 && err.contains("pane is still running"), "its answer there: {err}");
-    let (code, _, err) = a.cli(&["pipe-pane", "-t", &there, "cat"]).await;
-    assert!(code != 0 && err.contains("only that machine can"), "{err}");
+    let piped = std::env::temp_dir().join(format!("keepane-pipe-there-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&piped);
+    let into = if cfg!(windows) {
+        format!("$input | Set-Content -Path '{}'", piped.display())
+    } else {
+        format!("cat > '{}'", piped.display())
+    };
+    let (code, _, err) = a.cli(&["pipe-pane", "-t", &there, &into]).await;
+    assert_eq!(code, 0, "{err}");
+    b.cli(&["send-keys", "-t", "wb:0.0", "echo piped-there", "Enter"]).await;
+    b.wait_capture("wb:0.0", "the line", |t| t.contains("piped-there")).await;
+    assert_eq!(a.cli(&["pipe-pane", "-t", &there]).await.0, 0, "stopped from here");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_to_string(&piped).is_ok_and(|t| t.contains("piped-there")) {
+        assert!(Instant::now() < deadline, "the pipe ran there and wrote its file");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let _ = std::fs::remove_file(&piped);
     let (code, _, err) = a.cli(&["join-pane", "-s", "wa", "-t", &there]).await;
     assert!(code != 0 && err.contains("between machines"), "{err}");
     assert_eq!(panes_b().await, 1);
@@ -8917,12 +9008,11 @@ async fn another_machines_sessions_are_under_it_and_it_is_disconnected_and_conne
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(here(c.screen.screen()), "this machine has one session: it stays");
 
-    // That machine's own session is not this one's to kill: only the
-    // machine a pane runs on and the one that made it close it.
+    // With all of that machine, its own session is this one's to kill too
+    // (docs/design/permissions.md).
     let (code, _, err) = a.cli(&["kill-session", "-t", &there("second")]).await;
-    assert!(code != 0 && err.contains("only the machine it runs on"), "{err}");
-    assert_eq!(b.cli(&["has-session", "-t", "second"]).await.0, 0, "not killed");
-    assert_eq!(b.cli(&["kill-session", "-t", "second"]).await.0, 0);
+    assert_eq!(code, 0, "{err}");
+    b.wait_for_cli("killed there", &["has-session", "-t", "second"], |code, _| code != 0).await;
     // One this machine made there (`link start`) is killed from here, but
     // its save is not put aside there: the next start brings it back.
     let (code, _, err) = a.cli(&[&["link-start", &addr_b, "-s", "mine", "--"], HOOKED_SHELL].concat()).await;
@@ -9155,16 +9245,15 @@ async fn a_session_of_another_machine_is_attached_with_full_and_its_keys_are_its
     }
     assert_eq!(windows.lines().count(), 2, "prefix c there made a window there: {windows}");
     assert_eq!(a.cli(&["list-windows", "-t", "wa"]).await.1.lines().count(), 1, "and none here");
-    // What it closes there must be its: the pane its prefix c made goes
-    // (prefix x, y), that machine's own pane does not, and it is told why.
+    // It closes what it made there (prefix x, y), and, with all of that
+    // machine, what that machine made itself too (docs/design/permissions.md).
     let close = serde_json::Value::from(vec![key(2), key(u16::from(b'x')), key(u16::from(b'y'))]).to_string();
     assert_eq!(a.cli(&["link-keys", &addr_b, "-c", &client, &close]).await.0, 0);
     b.wait_for_cli("its window closed", &["list-windows", "-t", "wb"], |_, out| out.lines().count() == 1).await;
+    assert_eq!(b.cli(&["split-window", "-t", "wb"]).await.0, 0, "a pane that machine made");
+    b.wait_for_cli("two panes", &["list-panes", "-t", "wb"], |_, out| out.lines().count() == 2).await;
     assert_eq!(a.cli(&["link-keys", &addr_b, "-c", &client, &close]).await.0, 0);
-    // Told why: the client's message, which `show-messages` keeps (on the
-    // status line it stands `display-time`, 1.5 s, and a look can miss it).
-    b.wait_for_cli("told why", &["show-messages"], |_, out| out.contains("was made by")).await;
-    assert_eq!(b.cli(&["list-panes", "-t", "wb"]).await.1.lines().count(), 1, "that machine's own pane stays");
+    b.wait_for_cli("closed from there", &["list-panes", "-t", "wb"], |_, out| out.lines().count() == 1).await;
 
     // The terminal here resized: the client there takes the size.
     let v = view(("80", "20"), None).await;
@@ -9334,7 +9423,7 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     let (code, panes, err) = a.cli(&["link-panes", &addr_b]).await;
     assert!(code == 0 && panes.trim().is_empty(), "nothing shared, nothing seen: {panes} {err}");
     let (code, _, err) = a.cli(&["send-message", "--to", &worker, "not yet"]).await;
-    assert!(code != 0 && err.contains("no pane by that name is shared with"), "{err}");
+    assert!(code != 0 && err.contains("may not send messages to panes here") && err.contains("--full"), "{err}");
     // Shared: seen there, and said so in the lists of both.
     let (code, out, err) = b.cli(&["link-share", &addr_a, "%worker"]).await;
     assert!(code == 0 && out.starts_with(&format!("%worker shared with {addr_a}")), "{out} {err}");
@@ -9347,6 +9436,12 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     assert!(list.contains("shared: 1 pane"), "what this machine has there, asked of it: {list}");
     let (_, list, _) = b.cli(&["link-list"]).await;
     assert!(list.contains("shared: %worker"), "{list}");
+    // Shared is to see only: a message is input to a program there, refused
+    // until that machine gives this one all of it (docs/design/permissions.md).
+    let (code, _, err) = a.cli_in(Some(pa), &["send-message", "--to", &worker, "not shared enough"]).await;
+    assert!(code != 0 && err.contains("--full"), "{err}");
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    assert_eq!(a.cli(&["link-allow", &addr_b, "--full"]).await.0, 0, "for the answers back");
 
     // A message goes over, queued there until the agent is ready; its
     // record here says so, and there it reads from=<this machine>/<pane>.
@@ -9392,12 +9487,7 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     let (_, inbox, _) = a.cli(&["list-messages", "-t", &ta]).await;
     assert!(inbox.contains("got it") && inbox.contains(&format!("from {addr_b}/$")), "{inbox}");
     let reply_on_a = inbox.split("  #").nth(1).and_then(|s| s.split_whitespace().next()).unwrap().to_string();
-    // The asking pane takes the answer without being shared, but not in
-    // `shell` mode, where the answer would run as a command.
-    assert_eq!(a.cli(&["set-work-mode", "-t", &ta, "shell"]).await.0, 0);
-    let (code, _, err) = b.cli_in(Some(pb), &["send-message", "--re", &first_on_b, "run this"]).await;
-    assert!(code != 0 && err.contains("no pane by that name is shared with"), "{err}");
-    assert_eq!(a.cli(&["set-work-mode", "-t", &ta, "ai"]).await.0, 0);
+    let _ = &first_on_b;
 
     // `-w` waits on the other machine (busy: its agent has not said ready).
     let started = Instant::now();
@@ -9414,8 +9504,11 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     assert!(code != 0 && err.contains("message-hop-limit"), "{err}");
     a.cli(&["set", "-g", "message-hop-limit", "8"]).await;
 
-    // A shell pane there takes commands from here only once it is shared
-    // with this machine, by a person outside every pane.
+    // A shell pane there takes commands from here only once that machine
+    // gives this one all of it, by a person outside every pane. Back to
+    // seeing only, first.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--none"]).await.0, 0);
+    assert_eq!(b.cli(&["link-share", &addr_a, "%worker"]).await.0, 0);
     #[cfg(windows)]
     let (shell, echo): (&[&str], &str) = (&["pwsh", "-NoLogo", "-NoProfile"], "Write-Output linked-ok");
     #[cfg(unix)]
@@ -9428,7 +9521,7 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     wait_format(&b, ps, "#{pane_idle}", "1").await;
     let sh = format!("{addr_b}/%sh");
     let (code, _, err) = a.cli(&["send-message", "--to", &sh, echo]).await;
-    assert!(code != 0 && err.contains(&format!("keepane link share {addr_a}")), "{err}");
+    assert!(code != 0 && err.contains("--full"), "{err}");
     for argv in [vec!["link-share", &addr_a, "%sh"], vec!["link-allow", &addr_a, "--full"]] {
         let (code, _, err) = b.cli_in(Some(pb), &argv).await;
         assert!(code != 0 && err.contains("not run from inside a pane"), "{argv:?}: {err}");
@@ -9446,21 +9539,18 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
         assert!(code != 0 && err.contains("not run from inside a pane"), "keepane link {words:?} from a pane: {err}");
     }
     let (code, out, err) = b.cli(&["link-share", &addr_a, "%sh"]).await;
-    assert!(
-        code == 0 && out.contains("%sh is in shell mode: it may watch, but its messages there are refused"),
-        "{out} {err}"
-    );
-    // Shared, it is seen; a message to it would run as a command, which is
-    // control of that machine: refused until it gives this one --full
-    // (in 0.56 and 0.57 sharing was enough). Nothing is queued there.
+    assert!(code == 0 && out.contains("%sh shared with") && out.contains("to see only"), "{out} {err}");
+    // Shared, it is seen; a message to it is input to a program there:
+    // refused until it gives this one --full (in 0.56 and 0.57 sharing was
+    // enough; up to 1.0.5 a pane not in shell mode took it). Nothing is
+    // queued there.
     let inbox_before = ask_pane(&b, ps, "#{pane_inbox}").await;
     let (code, _, err) = a.cli(&["send-message", "--to", &sh, echo]).await;
-    assert!(code != 0 && err.contains("may not send to a pane in shell mode") && err.contains("--full"), "{err}");
+    assert!(code != 0 && err.contains("may not send messages to panes here") && err.contains("--full"), "{err}");
     assert_eq!(ask_pane(&b, ps, "#{pane_inbox}").await, inbox_before, "nothing queued");
     let (code, _, err) = a.cli(&["link-capture", &sh]).await;
     assert_eq!(code, 0, "still seen: {err}");
-    // A message to an `ai` pane shared the same way is still taken (above);
-    // with --full the shell runs it. `-w` waits there until the shell is
+    // With --full the shell runs it. `-w` waits there until the shell is
     // free and has it (a fresh shell may still be drawing its prompt).
     assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
     let (code, out, err) = a.cli(&["send-message", "--to", &sh, "-w", "30", echo]).await;
@@ -9537,7 +9627,7 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     assert!(status == 404 && body.contains("no pane by that name is shared with 127.0.0.1:9"), "{status} {body}");
     let to_worker = r##"{"to":"%worker","text":"x","from":"user","hop":0,"id":1,"task":1}"##;
     let (status, body) = link_call(&stranger, &key_b, &addr_b, "POST", "/link/send", now, "n8b", to_worker).await;
-    assert!(status == 404 && body.contains("no pane by that name is shared with"), "{status} {body}");
+    assert!(status == 403 && body.contains("takes all of this machine"), "{status} {body}");
     // Nor start panes or send commits: those take all of the machine.
     let (status, body) = link_call(&stranger, &key_b, &addr_b, "POST", "/link/pane", now, "n8c", "{}").await;
     assert!(status == 403 && body.contains("takes all of this machine"), "{status} {body}");
@@ -9547,7 +9637,7 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     assert!(status == 400 && body.contains("not what keepane sends"), "{status} {body}");
     let nope = r##"{"to":"%nope","text":"x","from":"user","hop":0,"id":1,"task":1}"##;
     let (status, body) = link_call(&stranger, &key_b, &addr_b, "POST", "/link/send", now, "n6", nope).await;
-    assert!(status == 404 && body.contains("no pane by that name is shared with"), "{status} {body}");
+    assert!(status == 403 && body.contains("takes all of this machine"), "{status} {body}");
     // A sender's fields that would forge a header inside the envelope (a
     // space and a `]` in them): refused, nothing queued.
     let before = ask_pane(&b, pb, "#{pane_inbox}").await;
@@ -9619,8 +9709,9 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
         assert!(Instant::now() < deadline, "the port was not free again");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let (code, out, err) = a.cli(&["send-message", "--to", &worker, "still here"]).await;
-    assert!(code == 0 && out.contains("forwarded"), "{out} {err}");
+    // Seen as before (this machine only sees there now).
+    let (code, _, err) = a.cli(&["link-capture", &worker]).await;
+    assert_eq!(code, 0, "still paired: {err}");
 
     // Unpaired from either side, on both.
     let (code, out, err) = a.cli(&["link-remove", &addr_b]).await;
@@ -9634,11 +9725,12 @@ async fn panes_on_two_machines_pass_messages_once_paired() {
     assert_eq!(code, 0, "{err}");
     let (code, _, err) = b.cli(&["link-trust", &addr_a, &key_a]).await;
     assert_eq!(code, 0, "{err}");
-    // Unpairing took back what was shared: shared again, it takes messages.
+    // Unpairing took back what was given: trusted again, it only sees;
+    // with all of each other, messages go both ways again.
     let (code, _, err) = a.cli(&["send-message", "--to", &worker, "trusted"]).await;
-    assert!(code != 0 && err.contains("no pane by that name is shared with"), "{err}");
-    assert_eq!(b.cli(&["link-share", &addr_a, "wb"]).await.0, 0);
-    assert_eq!(a.cli(&["link-share", &addr_b, "%lead"]).await.0, 0);
+    assert!(code != 0 && err.contains("--full"), "{err}");
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    assert_eq!(a.cli(&["link-allow", &addr_b, "--full"]).await.0, 0);
     let (code, out, err) = a.cli(&["send-message", "--to", &worker, "trusted"]).await;
     assert!(code == 0 && out.contains("forwarded"), "{out} {err}");
 
@@ -16578,6 +16670,11 @@ async fn a_pane_of_another_machine_joins_a_channel_over_link() {
     assert_eq!(blog["ident"]["pane"], pa, "its pane there");
     assert_eq!(blog["online"], true);
 
+    // Shared is to read: a line of its would reach the agents in the
+    // channel, which takes all of that machine (docs/design/permissions.md).
+    let (code, _, err) = a.cli_in(Some(pa), &["chat-say", &there, "not yet"]).await;
+    assert!(code != 0 && err.contains("may not say anything in a channel") && err.contains("--full"), "{err}");
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
     // It says something: a line of the channel, its stamp on it.
     let (code, out, err) = a.cli_in(Some(pa), &["chat-say", &there, "hello from the other machine"]).await;
     assert!(code == 0 && out.starts_with("#review #"), "{out}{err}");
@@ -16617,7 +16714,9 @@ async fn a_pane_of_another_machine_joins_a_channel_over_link() {
     a.wait_capture("board:0", "the other machine's channel on page 2", |t| t.contains("#review@")).await;
     a.cli(&["kill-session", "-t", "board"]).await;
 
-    // Named here: told in its inbox there, with the channel.
+    // Named here: told in its inbox there, with the channel (a message into
+    // a pane there, which takes all of that machine).
+    assert_eq!(a.cli(&["link-allow", &addr_b, "--full"]).await.0, 0);
     let (code, out, err) = b.cli(&["chat-say", "review", "@blog how is it going"]).await;
     assert!(code == 0 && !out.contains("not told"), "{out}{err}");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -16748,7 +16847,11 @@ async fn a_pane_of_another_machine_joins_a_channel_over_link() {
     let blog = who.as_array().unwrap().iter().find(|m| m["handle"] == "blog").unwrap().clone();
     assert_eq!((blog["left"].as_bool(), blog["online"].as_bool()), (Some(true), Some(false)));
 
-    // Taken back: not there for it again.
+    // Back to seeing only (`--none` takes the shares too), shared to read,
+    // taken back: not there for it again.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--none"]).await.0, 0);
+    assert_eq!(b.cli(&["link-share", &addr_a, "#review"]).await.0, 0);
+    assert_eq!(a.cli(&["chat-read", &there]).await.0, 0, "read, shared");
     assert_eq!(b.cli(&["link-unshare", &addr_a, "#review"]).await.0, 0);
     let (code, _, err) = a.cli(&["chat-read", &there]).await;
     assert!(code != 0 && err.contains("no channel #review"), "{err}");

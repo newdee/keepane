@@ -6,6 +6,12 @@ From 1.0, keepane's version says what an upgrade may do:
 - **1.x → 1.(x+1)**: additions. Nothing that worked stops working.
 - **2.0**: the only place something may be taken away or change meaning.
 
+One exception: a way into a machine found open is closed in the next
+release, though something that used it stops working. Its release notes
+say so first and how to get it back on purpose. (1.1.0: a machine that
+only sees, without `--full`, no longer sends messages or says things in a
+channel here; docs/design/permissions.md.)
+
 ## Kept through 1.x
 
 What scripts, configs, agents and other machines rely on. The manual

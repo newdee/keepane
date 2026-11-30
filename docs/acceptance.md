@@ -7454,3 +7454,37 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 7 | 范围内测试 | fmt、`clippy exit 0`；Windows lib 868、console 16、e2e 204；Linux lib 852、e2e 199；全过；C 盘 148.8 GB。 | 干净（1/3） |
 | 8 | 机制通路存活（变异）+ 范围内测试 | 4 个新变异：away 页关掉（一律 ended）、空文件说明去掉、浏览器不给页面、查看不说——分别在 e2e `:6709`、`:6705`、`:6630`、`:6713` 失败，4/4。fmt、`clippy exit 0`；Windows lib 868、console 16、e2e 204；Linux lib 852、e2e 199；全过。 | 干净（2/3） |
 | 9 | 范围内测试（只跑改动所及：share、share_page、share_host、command、web）| fmt 0、clippy 0；Windows lib 77、e2e 7（分享 4 个与 web 3 个）；Linux lib 31、e2e 2；全过。（前 8 轮每轮跑了全量，没按"只跑范围内"的约定，用时偏长，用户问起后照约定改正。） | 干净（3/3），验收通过 |
+
+## 258. 机器之间两档权限：只看与全部（1.1.0）
+
+用户 2026-11-29："我还是觉得远程的权限设计有逻辑漏洞，因为web版本可以直接删除添加pane，远程pane的权限还不能改mode"；"只读模式确实可以设计细一点，full好像没必要设置那么细……对方也只能看不能改"；"如果是allow full的话，对方就可以完全操作了，不需要再share了"；"都按推荐来，改吧"；"因为只读如果允许发消息，实际上给了入口改动了"。设计记在 `docs/design/permissions.md`（link.md 第 23 条）。
+
+- 定性：**共性 + 结构缺陷**。按命令一条条限制的假设不成立：`--full` 能往 pane 里敲任何 `keepane` 命令，限制它挡不住；共享能发消息，消息就是 agent 的输入。收敛成两档：只看（不能有任何输入）、全部（不再细分）。
+- 只看：`link_send_in` 入口 `need_full`（消息、回信）；`link_chat_in` 的 `say`、`group-file-rm` 要 `--full`；新 `link share ADDR --all`（`Peer::all`，表里的词 `all`，与 `full` 并存）；`may_reach`、`reachable_panes`、`chat_may_look` 都认 `all`；`unshare_everything` 一并清掉 `all`（`unshare --all`、`allow --none`、`remove` 两边都走它）；`link list` / `-J`（`all`、`has`）/ `C-b w` / 看板 `L` 说 `all to see`（看板改读服务端的 `has`，不再自己算）；给有 `--full` 的机器共享不标记，说明原因。
+- 全部：去掉 `Pane::made_by`、`may_close`、`acting`（旧存档的 `made_by` 读时忽略，新测试）；远程 pane 的 `set-work-mode`、`set-cwd`、`pipe-pane`、`record`、`save-session -t` 转到那台机器执行；`targets_of` 改成从 `there_targets` 推出，一张表（根因：两张表分开维护，`set-work-mode` 进了一张没进另一张，没被转发）。仍拒绝 `kill-session -a`、`web-fit`、跨机器移动 pane。
+- 版本：`docs/compatibility.md` 规定 1.x 内只加不减，这次既加功能又收紧，所以发 **1.1.0**，并在 compatibility.md 写明例外（发现进入一台机器的口子就堵，发版说明先写）——**我加的**，用户原话只批了破坏兼容本身。
+- 新 bug 评估：给了 `--full` 的机器原有行为全部保持（e2e 里原来发消息的段落改为先 `--full` 再发，断言不变）；只看的机器现在发消息得 403、提示 `--full`（原 404 "no pane by that name"）；6 个原 e2e 按新规则改断言，1 个新 e2e `a_machine_that_only_sees_sees_what_is_shared_and_gives_nothing_in`。
+- 测试范围（按"只跑范围内"）：Windows lib 全部（870）、e2e 48 个（名字含 machine/link/share/channel/paired/remote/mirror/attach/chat/kill/resume/save/pipe/work_mode/record，清单 `target/term-probe/scope-258.txt`）；Linux lib 过滤 `link mirror command chat share resurrect dashboard`（277）、同一 e2e 清单（45，3 个只在 Windows）。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性 | **发现** 4 处：`allow --none` 不清 `all`（对方仍看到全部）；频道不认 `all`；`C-b w`/`link list` 的"有什么"不认 `all`；`--none` 文案"it may still answer"已不成立、`--full` 文案、`link_attach` 注释提 `may_close`。全部修，e2e 补 `--none`、频道、`link list`。 | 有发现，重新计数 |
+| 2 | 机制通路存活（变异）+ 测试 | 5 个变异（不清 `all`、频道不认 `all`、去掉发消息的 `need_full`、去掉频道发言的 `need_full`、对 `--full` 也标记）5/5 让新 e2e 失败。测试：Windows e2e 47/48，`a_machine_allowed_to_starts…` 断言旧文案"may start panes"——是本次改文案时漏改的测试，算本次改动的问题。 | 有发现，重新计数 |
+| 3 | 逻辑正确与不变量 | 逐个查 link 入口（send/chat/keys/attach/pane/kill/git/agents/stream）都有 `need_full`。**发现**：`all` 在 `--full` 之后只存在内存，表里不写（`format_table` 跳过），被扣下 `full` 的 LAN 请求重启前后看到的不一样。根治：`all` 和单个分享一样与 `full` 并存，表里照写。 | 有发现，重新计数 |
+| 4 | 代码正确性 + 测试 | 无 `-t` 时按客户端当前 pane 解析；`unshare_everything` 的调用方都随后保存；补旧存档带 `made_by` 能读的单元测试。测试：Windows lib 870、e2e 47/48，副本测试在 a 的副本还没收到 b 的分屏时就关它——我写的测试有竞态。修：先等副本有 2 个 pane；同类写法另 2 处（attach、只看）不经副本，无此问题。连跑 5 次 5/5。 | 有发现，重新计数 |
+| 5 | 边界与退化输入 + 测试 | `link-share ADDR`（什么都没写）、`… work --all` 解析报错；`--all` 再分享一次说 already（两处补断言）。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 209、e2e 45；全过。 | 干净（1/3） |
+| 6 | 可复现性 | 改动的 9 个 e2e 连跑 3 次：27/27，9.2–10.1 s。 | 干净（2/3） |
+| 7 | 静态一致性 | **发现**：`link list -J` 新字段 `all` 手册没写；看板 `L` 自己按 `full`/`shared` 算"有什么"，`all` 的机器显示 has nothing、`R` 被拦（同类第二处实现）；MCP `list_links` 描述还是 0.55 的说法。根治：服务端 JSON 给 `has`（`has_here`），看板照显示，旧服务端走原来的算法；手册、MCP 文案改。 | 有发现，重新计数 |
+| 8 | 机制通路存活（变异） | 4 个新变异：看板不显示 `has`、`has_nothing` 恒真、解析丢 `full` 旁的 `all`、保存丢 `full` 旁的 `all`——前 3 个被杀，**第 4 个存活**：没有测试保存 `full`+`all`。补进往返测试后被杀。 | 有发现，重新计数 |
+| 9 | 代码正确性 + 测试 | **发现**：JSON 的 `has` 又按地址找一次 peer，两个条目同地址时会串。改为 `has_here(p)` 直接用当前条目。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 有发现，重新计数 |
+| 10 | 不变量（所有读者、所有收回路径）+ 测试 | 看得见 = `full` ∪ `all` ∪ 分享：`may_reach`、`reachable_panes`、`chat_may_look` 都对；收回全走 `unshare_everything`；输入路由全有 `need_full`。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 干净（1/3） |
+| 11 | 静态一致性（全仓"共享就能发消息"的残留） | **发现**：`docs/design/chat.md` 的权限段没说发言要 `--full`、`--all` 含频道。补上。 | 有发现，重新计数 |
+| 12 | 边界 + 测试 | 表里重复的词、只有 `all` 时 `unshare --all`（计 1）、没分享时（"nothing here was shared"）、未配对的地址（先报错不改动）。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 干净（1/3） |
+| 13 | 可复现性（Linux）+ 测试 | Linux 上 9 个改动的 e2e 连跑 3 次：27/27，6.35–6.47 s；Windows lib 870、e2e 48 全过。 | 干净（2/3） |
+| 14 | 代码正确性（错误路径，读 diff） | **发现** 2 处：`link_send_in` 注释多一个反引号；`mirror_route` 注释"不复制就能知道"已不成立（`targets_of` 现在复制命令；一次几微秒，保留一张表，改注释）。扫了全部新增注释，无同类。 | 有发现，重新计数 |
+| 15 | 代码正确性（link_share diff）+ 测试 | **发现**（简化）：`unshare --all` 清 `all` 走了两条路（`set_all(false)` 又 `unshare_everything`）。合成一条，随后保存。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 有发现，重新计数 |
+| 16 | 机制通路存活（变异）+ 测试 | 合并路径后重跑 5 个 e2e 变异：5/5 被杀；读 link_state diff 无问题。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 干净（1/3） |
+| 17 | 可复现性（两个系统） | 9 个改动的 e2e：Windows 3 次 27/27（11.9–13.0 s），Linux 3 次 27/27（6.52–6.60 s）；Windows lib 870。 | 干净（2/3） |
+| 18 | 静态一致性（设计文档对代码） | permissions.md 里每条拒绝都对应一个 `need_full`；"给 `--full` 的机器共享不标记"对应 `link_share`；仍拒绝的三项对应 `refused_on_copy` 和 "between machines"。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 870 + console 16 + e2e 205 = 1091（`docs/index.html`）。

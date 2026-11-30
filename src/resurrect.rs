@@ -35,10 +35,8 @@ pub struct SavedPane {
     /// The paired machines it is shared with (`link-share`), by key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<String>,
-    /// The paired machine that made it, by key (`Pane::made_by`): still
-    /// the one besides this machine that may close it after a resume.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub made_by: Option<String>,
+    // `made_by` (who made it, up to 1.0.5) is no longer written; an older
+    // save's is left unread (docs/design/permissions.md).
     /// Its id (`%N`), taken back on resume when this server has not used
     /// it yet, so a pane keeps its number across a reboot. Older files
     /// have none: a new number then.
@@ -340,6 +338,15 @@ mod tests {
     /// over with one of the same shape (a directory changed, more output),
     /// nothing is kept; with one a window less, the one before is kept as
     /// `.prev`, and stays through saves of the new shape after.
+    #[test]
+    fn a_pane_saved_with_who_made_it_reads_without_it() {
+        // Up to 1.0.5 a pane saved the machine that made it (`made_by`).
+        let old = r#"{"argv":["pwsh"],"cwd":null,"made_by":"-b6A66F81OrqPD0x1keq9DajjnN-LJ1RiUD4gF1eG_U","id":7}"#;
+        let p: SavedPane = serde_json::from_str(old).unwrap();
+        assert_eq!((p.argv, p.id), (vec!["pwsh".to_string()], Some(7)));
+        assert!(!serde_json::to_string(&SavedPane::default()).unwrap().contains("made_by"));
+    }
+
     #[test]
     fn the_save_before_a_window_went_is_kept() {
         let dir = std::env::temp_dir().join(format!("keepane-prev-{}", std::process::id()));

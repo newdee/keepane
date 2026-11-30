@@ -134,7 +134,7 @@ MCP 工具：`chat_list`、`chat_new`、`chat_join`、`chat_say`、`chat_read`�
 
 **地址**：`<频道>` 可以写成 `<机器>/<频道>`（`DFINE/#review`、`100.64.0.7:7681/#review`）。`<机器>` 是配对过的机器：`host:port`，或者 `link list` 里它的名字。带了机器的 `chat-join/leave/say/read/who` 由本机 server 用 link 转给那台机器（签名请求 `POST /link/chat`，同 `/link/send`），答复原样给调用者；`chat-list <机器>` 列那台机器上本机能看的频道。MCP 工具接受同样的写法。频道所在的机器要开着 `keepane web`（同其它 link 功能）。
 
-**权限**（决定 3）：那台机器给了本机 `--full`（且这次请求的网络算数，同其它 link 请求），能看、能加入任何频道；否则只能看、加入 `link share <本机> #频道` 分享给它的频道。`link share/unshare` 接受 `#频道`（名字或 id），`link list` 显示分享出去的频道。看（`list/read/who`）不用加入；发言、`@` 推送、`--hear all` 要加入。
+**权限**（决定 3）：那台机器给了本机 `--full`（且这次请求的网络算数，同其它 link 请求），能看、能加入任何频道；否则只能看、加入 `link share <本机> #频道` 分享给它的频道（`link share <本机> --all` 则是全部频道），不能发言、不能删群文件（1.1.0 起，发言是给频道里 agent 的输入，要 `--full`，见 [permissions.md](permissions.md)）。`link share/unshare` 接受 `#频道`（名字或 id），`link list` 显示分享出去的频道。看（`list/read/who`）不用加入；发言、`@` 推送、`--hear all` 要加入。
 
 **身份**：远程 pane 的身份由它所在的 server 盖章（pane 编号和名字、`session:窗口.pane`、agent、模型），频道所在的 server 再盖上机器（请求签名的那台机器的名字和地址）。所以一台机器只能替自己的 pane 说话。人（`you@<那台机器名>`）也可以从那边的终端或看板发言。
 

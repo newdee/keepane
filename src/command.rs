@@ -5579,7 +5579,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             let (mut addr, mut targets, mut all) = (None, Vec::new(), false);
             while let Some(w) = a.next() {
                 match w {
-                    "--all" if n == "link-unshare" => all = true,
+                    "--all" => all = true,
                     f if f.starts_with("--") => return Err(bad_flag(n, f)),
                     v if addr.is_none() => addr = Some(v.to_string()),
                     v => targets.push(v.to_string()),
@@ -5591,7 +5591,9 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             }
             if all != targets.is_empty() {
                 return Err(if n == "link-share" {
-                    format!("{n}: what to share: a session (work), a window (work:logs) or a pane (%worker)")
+                    format!(
+                        "{n}: what to share, to see only: a session (work), a window (work:logs), a pane (%worker), or --all"
+                    )
                 } else {
                     format!("{n}: what to take back (a session, work:window, %pane), or --all")
                 });
@@ -7087,7 +7089,12 @@ mod tests {
             assert_eq!(parse_line(line).unwrap().unwrap().to_string(), line);
         }
         assert!(parse_line("link-share 10.0.0.1:7681").unwrap_err().contains("what to share"));
-        assert!(parse_line("link-share 10.0.0.1:7681 --all").unwrap_err().contains("unknown flag"));
+        assert_eq!(
+            parse_line("link-share 10.0.0.1:7681 --all").unwrap().unwrap().to_string(),
+            "link-share 10.0.0.1:7681 --all"
+        );
+        assert!(parse_line("link-share 10.0.0.1:7681 work --all").unwrap_err().contains("or --all"));
+        assert!(parse_line("link-share 10.0.0.1:7681").unwrap_err().contains("or --all"), "nothing named");
         assert!(parse_line("link-unshare 10.0.0.1:7681").unwrap_err().contains("or --all"));
         assert!(parse_line("link-unshare 10.0.0.1:7681 work --all").unwrap_err().contains("or --all"));
         assert!(parse_line("link-share 10.0.0.1:7681 10.0.0.2:7681/%7").unwrap_err().contains("another machine"));

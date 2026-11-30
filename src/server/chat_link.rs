@@ -460,6 +460,14 @@ impl Server {
             Err(e) => return self.link_answer(nonce, 404, format!("chat-{}: {e}", b.op)),
         };
         let id = self.chat.channels[at].id.clone();
+        // A machine that may only see reads a channel shared with it; a line
+        // of its would reach the agents in it (told, or reading), and a group
+        // file taken away is a change here: those take `--full`.
+        if matches!(b.op.as_str(), "say" | "group-file-rm")
+            && let Some(refused) = self.need_full(nonce, peer, "say anything in a channel")
+        {
+            return refused;
+        }
         let out = match b.op.as_str() {
             "join" => match self.chat_join(&me, &id, b.handle, b.role, b.hear) {
                 Outcome::Text(t) => Outcome::Text(format!("{id}\n{t}")),

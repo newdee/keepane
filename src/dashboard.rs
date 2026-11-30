@@ -588,8 +588,11 @@ pub struct MachineRow {
     pub connected: bool,
     /// How many of its sessions are here.
     pub sessions: usize,
-    /// What it has here: all of this machine, or this many things shared
-    /// (None: an older server's table, which does not say).
+    /// What it has here, as the server says it (`full`, `all to see`, `2`
+    /// `shared`, `nothing`; 1.1.0 on); before that, all of this machine or
+    /// this many things shared (None: an older server's table, which does
+    /// not say).
+    pub has: Option<String>,
     pub full: bool,
     pub shared: Option<usize>,
 }
@@ -608,6 +611,15 @@ impl MachineRow {
     /// Its name and address, as the pane table's heading says a machine.
     fn said(&self) -> String {
         if self.name.is_empty() { self.addr.clone() } else { format!("{} ({})", name_said(&self.name), self.addr) }
+    }
+
+    /// Nothing here to take back: so the server says, or (before 1.1.0)
+    /// neither `full` nor anything shared.
+    fn has_nothing(&self) -> bool {
+        match &self.has {
+            Some(has) => has == "nothing",
+            None => !self.full && self.shared == Some(0),
+        }
     }
 }
 
@@ -1158,6 +1170,7 @@ impl Board {
                         name: m["name"].as_str().unwrap_or_default().to_string(),
                         connected: m["connected"].as_bool().unwrap_or(true),
                         sessions: m["sessions"].as_u64().unwrap_or(0) as usize,
+                        has: m["has"].as_str().map(str::to_string),
                         full: m["full"].as_bool().unwrap_or(false),
                         shared: m["shared"].as_u64().map(|n| n as usize),
                     })
@@ -1899,7 +1912,7 @@ impl Board {
                         Action::Redraw
                     }
                     KeyCode::Char('x') => Action::Run(owned(&["link-disconnect", &m.addr])),
-                    KeyCode::Char('R') if !m.full && m.shared == Some(0) => {
+                    KeyCode::Char('R') if m.has_nothing() => {
                         self.note = Some(format!("{} has nothing here already", m.said()));
                         Action::Redraw
                     }
@@ -2672,11 +2685,12 @@ impl Board {
                         let name = if m.name.is_empty() { m.addr.clone() } else { name_said(&m.name) };
                         // What it has here, whether connected or not (an
                         // older server does not say how much is shared).
-                        let has = match (m.full, m.shared) {
-                            (true, _) => " · has full".to_string(),
-                            (false, Some(0)) => " · has nothing".to_string(),
-                            (false, Some(n)) => format!(" · has {n} shared"),
-                            (false, None) => String::new(),
+                        let has = match (&m.has, m.full, m.shared) {
+                            (Some(has), _, _) => format!(" · has {has}"),
+                            (None, true, _) => " · has full".to_string(),
+                            (None, false, Some(0)) => " · has nothing".to_string(),
+                            (None, false, Some(n)) => format!(" · has {n} shared"),
+                            (None, false, None) => String::new(),
                         };
                         let text = format!(" {name} · {state}{has} ");
                         if i == *pick { picked(&text) } else { text }
@@ -6408,8 +6422,18 @@ mod tests {
         b.key(Key::ch('L'));
         b.key(Key::ch('j'));
         assert_eq!(b.key(Key::ch('c')), Action::Run(owned(&["link-connect", "10.0.0.3:7681"])));
+        // Everything shared with it, to see only: said as the server says it,
+        // and there is something to take back.
+        b.set_machines(r#"[{"addr":"10.0.0.6:7681","connected":true,"sessions":0,"full":false,"shared":0,"all":true,"has":"all to see"}]"#);
+        b.key(Key::ch('L'));
+        assert!(strip(&b.foot()).contains("10.0.0.6:7681 · connected · has all to see"), "{}", strip(&b.foot()));
+        assert_eq!(b.key(Key::ch('R')), Action::Redraw);
+        assert!(strip(&b.foot()).contains("take back all 10.0.0.6:7681 has here?"), "{}", strip(&b.foot()));
+        b.key(Key::ch('n'));
         // One that has nothing here: nothing to take back, said so.
-        b.set_machines(r#"[{"addr":"10.0.0.4:7681","connected":true,"sessions":0,"full":false,"shared":0}]"#);
+        b.set_machines(
+            r#"[{"addr":"10.0.0.4:7681","connected":true,"sessions":0,"full":false,"shared":0,"has":"nothing"}]"#,
+        );
         b.key(Key::ch('L'));
         assert_eq!(b.key(Key::ch('R')), Action::Redraw);
         assert_eq!(b.note.as_deref(), Some("10.0.0.4:7681 has nothing here already"));
