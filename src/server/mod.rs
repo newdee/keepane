@@ -11264,6 +11264,14 @@ impl Server {
                 (cx < area.w && cy < area.h).then_some((area.x + cx, area.y + cy))
             });
             grid = own;
+        } else if let Some(c) = self.clients.get_mut(&cid) {
+            // No view: the window is this client's size, drawn from its
+            // corner. What the view was is gone with it (the mouse reads it:
+            // a client fitted after a view went 36 rows off, 2026-11-30), and
+            // so is a pan by hand.
+            c.view_x = 0;
+            c.view_y = 0;
+            c.view_pinned = false;
         }
         // Another machine under the chart's cursor: what it has here.
         let machine_has = match self.clients[&cid].chooser.as_ref().and_then(|ch| ch.items.get(ch.sel)) {

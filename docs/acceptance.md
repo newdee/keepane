@@ -7517,3 +7517,21 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 13 | 可复现性（两个系统） | 3 个 attach 相关 e2e：Windows 3 次 9/9（5.78–5.83 s），Linux 3 次 9/9（5.63–5.68 s）；看板单元测试 3 次 90/90；fmt、clippy 0。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 875 + console 16 + e2e 206 = 1097（`docs/index.html`）。
+
+## 260. 远程窗口适配后拖选错行：视口没了，偏移还在（1.2.1）
+
+用户 2026-11-29："我在远程pane的时候，比如再mac上选中某些文字，但是光标和鼠标不再一行，光标选中的在鼠标下面很多行，没有对齐，这个和远程的缩放有关吗？"；2026-11-30 "2吧"（先查这个）。
+
+- **复现过程（含一次错判）**：两个本机 server，`b` 的窗口 80×60，`a` 的客户端 80×24 切到它。第一版探测"复现"出错 36 行，但那是探测读到了旧画面（`wait_for(|_| true)` 不读新帧，视口 150 ms 后才跟到光标）；改为持续读 1 秒后，单 pane、分屏、滚轮翻回再拖都正确。再模拟"远程先大、后适配成客户端大小"（`resize-window` 让视口消失），不带改动时：单 pane 拖第 3 行什么都没选上，分屏时高亮落在第 9 行（鼠标下面）；带改动时都正确。
+- **定性**：共性——鼠标里读视口偏移的 3 处（拖边框、拖选、点击和滚轮）都会读到过期的值；结构缺陷——偏移只在有视口时维护，视口消失后没人清零，读的人照读。和"缩放"有关：远程窗口先比终端大（有视口），link-fit 隔着网络晚到，窗口变成终端大小（没有视口）。本机之间适配在第一帧前就完成，所以平时测不到。
+- **改动**：渲染时没有视口的那一帧把 `view_x`、`view_y` 清零，手动平移的标记一并取消（`mod.rs`，`crop` 的 else 分支）。有视口时不经过这里，行为不变。
+- **测试**：新 e2e `a_drag_after_a_view_went_selects_under_the_mouse`（单 pane 和分屏两种，断言高亮行就是鼠标所在行、复制到的就是那一行）；去掉清零后它失败（"timeout waiting for the drag lit"）。
+- 测试范围：按测试内容 grep（`MouseRecord`、`ClientMsg::Mouse`、`resize-window`、`window-size`、`link-mirror`、`refresh-client`）加名字（drag/mouse/wheel/click/view/fit/mirror/remote/attach/resize），共 31 个，`target/term-probe/scope-260.txt`；Windows lib 全部、console；Linux lib 过滤 `server::tests render`、同一 e2e 清单。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性 + 测试 | 视口偏移只在鼠标处理（3 处）和 `refresh-client` 平移里用；平移只在有视口时有意义，没视口的下一帧清零。fmt、`clippy exit 0`；Windows lib 875、e2e 31、console 16；Linux lib 88、e2e 31（新测试在 Linux 也过）；全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异）+ 测试 | 最终代码上去掉 `view_y` 清零：新 e2e 失败，被杀。测试同上全过。 | 干净（2/3） |
+| 3 | 可复现性（两个系统） | 新 e2e 与两个副本测试：Windows 3 次 9/9（6.97–7.28 s），Linux 3 次 9/9（6.38–6.58 s）；fmt、clippy 0。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 875 + console 16 + e2e 207 = 1098（`docs/index.html`）。

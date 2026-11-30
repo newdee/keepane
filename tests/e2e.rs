@@ -17631,3 +17631,85 @@ async fn a_kitty_picture_is_kept_and_sent_to_a_terminal_that_shows_them() {
     }
     let _ = std::fs::remove_file(&file);
 }
+
+/// A view on a window larger than the client (another machine's), then the
+/// window becomes the client's size (a fit there, as it arrives late over a
+/// network): what was the view is gone, and a drag selects the line under
+/// the mouse, not one as many rows below as the view was down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drag_after_a_view_went_selects_under_the_mouse() {
+    for split in [false, true] {
+        let _dir = link_test_dir();
+        let a = Harness::start(&format!("vwgna{}", u8::from(split))).await;
+        let b = Harness::start(&format!("vwgnb{}", u8::from(split))).await;
+        let mut c = a.connect().await;
+        c.attach(&["new", "-s", "wa"]).await;
+        c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+        b.cli(&["new", "-d", "-s", "wb", "-x", "80", "-y", "60"]).await;
+        b.cli(&["set", "-t", "wb", "window-size", "manual"]).await;
+        b.wait_capture("wb:0", "shell prompt", |t| t.contains("keepane>")).await;
+        if split {
+            b.cli(&["split-window", "-v", "-d", "-t", "wb"]).await;
+        }
+        b.cli(&["send-keys", "-t", "wb:0.0", &numbered_lines(70), "Enter"]).await;
+        b.wait_capture("wb:0.0", "the rows", |t| t.contains("row-70")).await;
+        let web = async |h: &Harness| {
+            let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+            assert_eq!(code, 0, "{err}");
+            let url = keepane::web::status_url(&status).expect(&status).to_string();
+            let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+            (url, addr)
+        };
+        let (_, addr_a) = web(&a).await;
+        let (ub, addr_b) = web(&b).await;
+        assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+        assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+        a.cli(&["link-mirror", &addr_b]).await;
+        let there = format!("{addr_b}/wb");
+        a.wait_for_cli("its session here", &["has-session", "-t", &there], |code, _| code == 0).await;
+        c.prefix(':').await;
+        c.type_str(&format!("switch-client -t {there}")).await;
+        c.enter().await;
+        // The view goes down to the cursor at the bottom (row-70 shows).
+        c.wait_for("the view at the bottom", |s| s.contents().contains("row-70")).await;
+        // That machine's window to this client's size: no view any more.
+        b.cli(&["resize-window", "-t", "wb", "-x", "80", "-y", "24"]).await;
+        a.wait_for_cli("the copy at this size", &["display", "-p", "-t", &there, "#{window_height}"], |_, out| {
+            out.trim() == "24"
+        })
+        .await;
+        let settled = Instant::now() + Duration::from_millis(1000);
+        c.wait_for("drawn at this size", |_| Instant::now() > settled).await;
+        let rows: Vec<String> = c.screen.screen().rows(0, COLS).collect();
+        let (row, word, col) = rows
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(i, r)| {
+                let at = r.find("row-")?;
+                Some((i as u16, r[at..].split_whitespace().next()?.to_string(), at as u16))
+            })
+            .unwrap_or_else(|| panic!("a row on screen: {rows:#?}"));
+        let m = |x: u16, buttons: u32, flags: u32| MouseRecord { x: x as i16, y: row as i16, buttons, ctrl: 0, flags };
+        c.send(ClientMsg::Mouse(m(col, 1, 0))).await;
+        c.send(ClientMsg::Mouse(m(col + 5, 1, 1))).await;
+        let lit_row =
+            |s: &vt100::Screen| (0..ROWS - 1).find(|y| (0..COLS).any(|x| s.cell(*y, x).is_some_and(|c| c.inverse())));
+        c.wait_for("the drag lit", |s| lit_row(s).is_some()).await;
+        assert_eq!(lit_row(c.screen.screen()), Some(row), "split={split}: lit where the mouse is");
+        c.send(ClientMsg::Mouse(m(col + 5, 0, 0))).await;
+        let want = word[..6.min(word.len())].to_string();
+        a.wait_for_cli("copied", &["show-buffer"], |code, out| code == 0 && out.trim().starts_with(&want)).await;
+        a.cli(&["kill-server"]).await;
+        b.cli(&["kill-server"]).await;
+    }
+}
+
+/// A shell line that prints `row-1` … `row-N`, one a line.
+fn numbered_lines(n: u32) -> String {
+    if cfg!(windows) {
+        format!("for /L %i in (1,1,{n}) do @echo row-%i")
+    } else {
+        format!("for i in $(seq 1 {n}); do echo row-$i; done")
+    }
+}
