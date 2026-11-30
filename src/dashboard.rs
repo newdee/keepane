@@ -22,8 +22,8 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthChar;
 
 mod chat;
-mod files;
-mod gitview;
+pub(crate) mod files;
+pub(crate) mod gitview;
 mod group_files;
 mod machine;
 mod pictures;
@@ -40,6 +40,11 @@ pub const QUERIES: &[&str] = &[
     "capture-pane",
     "trace-message",
     "trace-pane",
+    // Another machine's pane: its directories, a file, its repository, read
+    // there (`[0]`, `[4]`'s file and Git tab).
+    "list-dir",
+    "preview-file",
+    "git-view",
     "show-task",
     "web-status",
     // `share -l -J`: the shares' page (3).
@@ -1052,13 +1057,26 @@ impl Board {
         if self.layout().files.is_none() {
             return;
         }
-        // A pane of another machine is in a directory there: not followed.
-        if let Some(r) = self.chosen_row().cloned().filter(|r| r.machine.is_empty()) {
-            self.files.follow(&r.id, &r.path);
+        // A pane of another machine is in a directory there: browsed there,
+        // asked of it (`files_query`) once the board is read again.
+        match self.chosen_row().cloned() {
+            Some(r) if r.machine.is_empty() => self.files.follow(&r.id, &r.path),
+            Some(r) => {
+                let machine = if r.host.is_empty() { r.machine.clone() } else { r.host.clone() };
+                self.files.follow_remote(&r.id, &r.path, &machine);
+            }
+            None => {}
         }
         self.files.read();
         // What is under the cursor may have changed without a key (the
         // entry gone, the pane gone elsewhere): the right side with it.
+        self.follow();
+    }
+
+    /// What another machine answered for `[0]`'s directory; what is under
+    /// the cursor shown on the right as ever.
+    pub fn set_files_listing(&mut self, code: i32, out: &str, err: &str) {
+        self.files.set_listing(code, out, err);
         self.follow();
     }
 
@@ -1080,6 +1098,13 @@ impl Board {
     /// the server: a file's or a directory's (`shown_file`), the Git tab's
     /// (`git` the program to ask).
     pub fn local_main(&self, git: Option<&std::path::Path>) -> Option<Vec<String>> {
+        // Another machine's file or repository is read there (`main_query`).
+        if self.files.remote.is_some() && self.shown_file().is_some() {
+            return None;
+        }
+        if self.tab == Tab::Git && self.chosen_row().is_some_and(|r| !r.machine.is_empty()) {
+            return None;
+        }
         if let Some(path) = self.shown_file() {
             let width = self.layout().main.map_or(80, |r| r.inner_w());
             return Some(files::preview(
@@ -1338,11 +1363,33 @@ impl Board {
             return match &self.detail {
                 Some(Detail::Message(m)) => Some(owned(&["trace-message", m, "-J"])),
                 Some(Detail::Task(t)) => Some(owned(&["show-task", t, "-J"])),
+                // Another machine's: read there, as here.
+                Some(Detail::File(path)) if self.files.remote.is_some() => {
+                    let (id, _) = self.files.remote.as_ref()?;
+                    let width = self.layout().main.map_or(80, |r| r.inner_w()).to_string();
+                    let mut q = owned(&["preview-file", "-w", &width, "-i", self.files.icons.word()]);
+                    if self.files.hidden {
+                        q.push("-a".into());
+                    }
+                    q.extend(["-t".to_string(), id.clone(), path.to_string_lossy().into_owned()]);
+                    Some(q)
+                }
                 // Read here (`local_main`).
                 Some(Detail::File(_)) | None => None,
             };
         }
         let id = self.chosen_id()?;
+        // Another machine's pane: its repository looked at there.
+        if self.tab == Tab::Git
+            && let Some(r) = self.chosen_row().filter(|r| !r.machine.is_empty())
+        {
+            let width = self.layout().main.map_or(80, |r| r.inner_w()).to_string();
+            let mut q = owned(&["git-view", "-w", &width, "-i", self.files.icons.word(), "-t", &id, &r.path]);
+            if !r.command.is_empty() {
+                q.push(r.command.clone());
+            }
+            return Some(q);
+        }
         Some(match self.tab {
             Tab::Screen => owned(&["capture-pane", "-p", "-e", "-t", &id]),
             Tab::Scrollback => owned(&["capture-pane", "-p", "-e", "-S", "-2000", "-t", &id]),
@@ -1658,6 +1705,9 @@ impl Board {
             KeyCode::Char('.') => self.files.toggle_hidden(),
             KeyCode::Char('-') => self.files.back(),
             // Share what is under the cursor: for how long first.
+            KeyCode::Char('S') if self.files.remote.is_some() => {
+                self.note = Some("a file of another machine is shared there (keepane share on it)".into());
+            }
             KeyCode::Char('S') => match self.files.picked() {
                 Some(p) => {
                     self.dialog =
@@ -3737,7 +3787,10 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         rt.block_on(crate::client::query(socket, &argv)).unwrap_or_else(|e| (1, String::new(), format!("{e:#}")))
     };
-    let lines = |(_, out, err): (i32, String, String)| -> Vec<String> {
+    // An error said as it is; one of another machine's keepane too old for a
+    // look (`list-dir`, `git-view`…) said so.
+    let lines = |(code, out, err): (i32, String, String)| -> Vec<String> {
+        let err = if code != 0 { files::older_or(&err) } else { err };
         (if out.is_empty() { err } else { out }).lines().map(String::from).collect()
     };
     let (cols, rows) = console.size();
@@ -3815,6 +3868,11 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                 board.machine.sample(now, std::time::Instant::now(), system, host);
             }
             board.refresh_files();
+            // Another machine's directory: asked of it.
+            if let Some(q) = board.files.query() {
+                let (code, out, err) = ask(&q);
+                board.set_files_listing(code, &out, &err);
+            }
             // Page 2 reads the shares; its [4] is drawn from them, asked of nothing.
             if board.page == SHARES_PAGE {
                 board.set_shares(&ask(&owned(&["share", "-l", "-J"])).1);
@@ -5035,13 +5093,35 @@ mod tests {
         b.refresh_files();
         assert!(matches!(&b.detail, Some(Detail::File(p)) if p != &dir.join("a.txt")), "{:?}", b.detail);
         // A pane of another machine (`#{pane_machine}`) is in a directory
-        // there: the browsing stays where it was.
+        // there: browsed there, asked of it; nothing here is read (its path
+        // here is another directory, with a file this machine has).
         b.rows[0].machine = "10.0.0.2:7681".into();
+        b.rows[0].host = "mac".into();
+        b.rows[0].path = r"D:\there".into();
+        b.refresh_files();
+        assert_eq!(b.files.query().unwrap(), owned(&["list-dir", "-a", "-t", &b.rows[0].id.clone(), r"D:\there"]));
+        assert!(b.files.entries.is_empty(), "not read here");
+        b.set_files_listing(0, r#"{"entries":[{"name":"notes.md","dir":false,"size":9}],"more":0}"#, "");
+        assert_eq!(b.files.entries[0].name, "notes.md");
+        assert_eq!(b.detail, Some(Detail::File(r"D:\there\notes.md".into())), "the right side follows it");
+        // Its file and its repository, read there too.
+        let q = b.main_query().unwrap();
+        assert_eq!((q[0].as_str(), q.last().unwrap().as_str()), ("preview-file", r"D:\there\notes.md"));
+        assert!(q.contains(&"-t".to_string()) && b.local_main(None).is_none(), "{q:?}");
+        b.key(Key::ch('S'));
+        assert!(b.dialog.is_none() && b.note.as_deref().unwrap_or_default().contains("shared there"));
+        b.key(Key::ch('1'));
+        b.tab = Tab::Git;
+        let q = b.main_query().unwrap();
+        assert!(q[0] == "git-view" && q.contains(&"-t".to_string()), "{q:?}");
+        assert!(q.contains(&r"D:\there".to_string()) && b.local_main(None).is_none(), "{q:?}");
+        b.tab = Tab::Screen;
+        b.key(Key::ch('0'));
+        // Back to this machine's: read here, nothing asked.
+        b.rows[0].machine.clear();
         b.rows[0].path = dir.join("sub").to_string_lossy().into_owned();
         b.refresh_files();
-        assert_eq!(b.files.dir.as_deref(), Some(dir.as_path()));
-        b.rows[0].machine.clear();
-        b.refresh_files();
+        assert!(b.files.query().is_none());
         assert_eq!(b.files.dir.as_deref(), Some(dir.join("sub").as_path()), "this machine's: followed");
         // Away to the panes: the tab that was there.
         b.key(Key::ch('1'));

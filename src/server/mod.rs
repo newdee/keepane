@@ -7217,6 +7217,54 @@ impl Server {
             }
             Cmd::ListAgents { json } => self.list_agents(json),
             Cmd::TracePane { target, json } => self.trace_pane(target.as_ref(), cid, json),
+            // What the board reads of a pane's machine (its directories, a
+            // file, its repository); a pane named is that machine's to answer
+            // (`mirrored::mirror_route`), here only checked to be here.
+            Cmd::ListDir { target, hidden, dir } => {
+                if let Some(t) = target.as_ref()
+                    && let Err(e) = self.resolve(Some(t), cid)
+                {
+                    return Outcome::Error(e);
+                }
+                match crate::dashboard::files::list(std::path::Path::new(&dir), hidden) {
+                    Ok((entries, more)) => {
+                        let entries: Vec<serde_json::Value> = entries
+                            .iter()
+                            .map(|e| serde_json::json!({ "name": e.name, "dir": e.dir, "size": e.size }))
+                            .collect();
+                        Outcome::Text(serde_json::json!({ "entries": entries, "more": more }).to_string())
+                    }
+                    Err(e) => Outcome::Error(format!("cannot read {dir}: {e}")),
+                }
+            }
+            Cmd::PreviewFile { target, hidden, width, icons, path } => {
+                if let Some(t) = target.as_ref()
+                    && let Err(e) = self.resolve(Some(t), cid)
+                {
+                    return Outcome::Error(e);
+                }
+                let icons = crate::dashboard::files::Icons::parse(&icons);
+                let lines = crate::dashboard::files::preview(
+                    std::path::Path::new(&path),
+                    usize::from(width),
+                    hidden,
+                    icons,
+                    None,
+                    None,
+                );
+                Outcome::Text(lines.join("\n") + "\n")
+            }
+            Cmd::GitView { target, width, icons, dir, command } => {
+                if let Some(t) = target.as_ref()
+                    && let Err(e) = self.resolve(Some(t), cid)
+                {
+                    return Outcome::Error(e);
+                }
+                let icons = crate::dashboard::files::Icons::parse(&icons);
+                let git = crate::git::command("");
+                let lines = crate::dashboard::gitview::view(&dir, &command, git.as_deref(), usize::from(width), icons);
+                Outcome::Text(lines.join("\n") + "\n")
+            }
             // A pane named: the line as drawn where that pane is shown (the
             // phone page, which keeps its own view), its window the current one.
             Cmd::StatusLine { target, json } => {

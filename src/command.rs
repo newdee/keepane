@@ -455,6 +455,36 @@ pub enum Cmd {
         target: Option<Target>,
         json: bool,
     },
+    /// `list-dir [-a] [-t pane] DIR`: DIR's entries as JSON
+    /// (`{"entries":[{"name","dir","size"}],"more":N}`), directories first,
+    /// hidden ones with `-a`, as the board's `[0]` lists them. With `-t` a
+    /// pane of another machine, run on that machine (its directories).
+    ListDir {
+        target: Option<Target>,
+        hidden: bool,
+        dir: String,
+    },
+    /// `preview-file [-a] [-w width] [-i emoji|nerd] [-t pane] PATH`: what
+    /// PATH holds, as the board's `[4]` shows a file or a directory picked in
+    /// `[0]`, in `width` columns. With `-t` a pane of another machine, read
+    /// on that machine.
+    PreviewFile {
+        target: Option<Target>,
+        hidden: bool,
+        width: u16,
+        icons: String,
+        path: String,
+    },
+    /// `git-view [-w width] [-i emoji|nerd] [-t pane] DIR [COMMAND]`: the
+    /// board's Git tab for a pane in DIR running COMMAND. With `-t` a pane of
+    /// another machine, looked at on that machine.
+    GitView {
+        target: Option<Target>,
+        width: u16,
+        icons: String,
+        dir: String,
+        command: String,
+    },
     /// `copy-output [-p] [-t pane]`: what the pane's last command printed,
     /// to a paste buffer and the clipboard; `-p` prints it instead.
     CopyOutput {
@@ -1514,6 +1544,32 @@ impl fmt::Display for Cmd {
                     f.write_str(" -J")?;
                 }
                 fmt_target(f, target)
+            }
+            Cmd::ListDir { target, hidden, dir } => {
+                f.write_str("list-dir")?;
+                if *hidden {
+                    f.write_str(" -a")?;
+                }
+                fmt_target(f, target)?;
+                write!(f, " {}", quote(dir))
+            }
+            Cmd::PreviewFile { target, hidden, width, icons, path } => {
+                f.write_str("preview-file")?;
+                if *hidden {
+                    f.write_str(" -a")?;
+                }
+                write!(f, " -w {width} -i {}", quote(icons))?;
+                fmt_target(f, target)?;
+                write!(f, " {}", quote(path))
+            }
+            Cmd::GitView { target, width, icons, dir, command } => {
+                write!(f, "git-view -w {width} -i {}", quote(icons))?;
+                fmt_target(f, target)?;
+                write!(f, " {}", quote(dir))?;
+                if !command.is_empty() {
+                    write!(f, " {}", quote(command))?;
+                }
+                Ok(())
             }
             Cmd::StatusLine { target, json } => {
                 f.write_str("status-line")?;
@@ -3244,6 +3300,9 @@ pub const COMMANDS: &[&str] = &[
     "list-agents",
     "ssh-hosts",
     "trace-pane",
+    "list-dir",
+    "preview-file",
+    "git-view",
     "status-line",
     "copy-output",
     "hints",
@@ -3422,6 +3481,9 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("list-agents", &["-J"]),
     ("ssh-hosts", &["-J"]),
     ("trace-pane", &["-J", "-t"]),
+    ("list-dir", &["-a", "-t"]),
+    ("preview-file", &["-a", "-i", "-t", "-w"]),
+    ("git-view", &["-i", "-t", "-w"]),
     ("status-line", &["-J", "-t"]),
     ("copy-output", &["-p", "-t"]),
     ("hints", &[]),
@@ -3984,6 +4046,41 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             }
             a.none_left(n)?;
             Cmd::TracePane { target, json }
+        }
+        "list-dir" | "preview-file" | "git-view" => {
+            let (mut target, mut hidden, mut width, mut icons) = (None, false, 80u16, "emoji".to_string());
+            while a.is_flag() {
+                match a.next().unwrap() {
+                    "-a" if n != "git-view" => hidden = true,
+                    "-t" => target = Some(Target::parse(a.value("-t")?)),
+                    "-w" if n != "list-dir" => {
+                        let v = a.value("-w")?;
+                        width = v
+                            .parse()
+                            .ok()
+                            .filter(|w| *w > 0)
+                            .ok_or_else(|| format!("{n}: -w takes columns, not '{v}'"))?;
+                    }
+                    "-i" if n != "list-dir" => icons = a.value("-i")?.to_string(),
+                    f => return Err(bad_flag(n, f)),
+                }
+            }
+            let place = a.next().ok_or_else(|| format!("{n}: a path is required"))?.to_string();
+            match n {
+                "list-dir" => {
+                    a.none_left(n)?;
+                    Cmd::ListDir { target, hidden, dir: place }
+                }
+                "preview-file" => {
+                    a.none_left(n)?;
+                    Cmd::PreviewFile { target, hidden, width, icons, path: place }
+                }
+                _ => {
+                    let command = a.next().unwrap_or_default().to_string();
+                    a.none_left(n)?;
+                    Cmd::GitView { target, width, icons, dir: place, command }
+                }
+            }
         }
         "list-agents" => {
             let mut json = false;
@@ -6216,6 +6313,11 @@ mod tests {
             "choose-ssh",
             "trace-pane -J -t %3",
             "trace-pane",
+            "list-dir -a -t 10.0.0.2:7681/%3 \"C:\\Users\\me\\My Docs\"",
+            "list-dir /home/me",
+            "preview-file -a -w 70 -i nerd -t %3 \"/home/me/a b.md\"",
+            "git-view -w 60 -i emoji -t %3 /home/me/repo \"claude --continue\"",
+            "git-view -w 80 -i emoji /home/me/repo",
             "status-line -J -t work",
             "status-line",
         ]) {

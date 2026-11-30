@@ -431,6 +431,21 @@ impl Server {
         let Some(addr) = self.fed_addr(key) else {
             return;
         };
+        // Only to read (the board's looks): its answer, and nothing kept.
+        if let Ok((cmd, _)) = self.command_from_machine(line)
+            && super::mirrored::is_look(&cmd)
+        {
+            let (ok, text) = match self.exec(cmd, None) {
+                super::Outcome::Error(e) => (false, e),
+                super::Outcome::Text(t) => (true, t),
+                _ => (true, String::new()),
+            };
+            let reply = crate::link_proto::Reply { id, ok, text, pane: None };
+            if let Some(sub) = self.feeds.iter().find(|s| s.key == key) {
+                sub.send(FeedItem::Reply(reply));
+            }
+            return;
+        }
         let (ok, text, pane) = match self.command_from_machine(line) {
             Err(why) => (false, why, None),
             Ok((cmd, sid)) => {

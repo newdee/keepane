@@ -340,7 +340,9 @@ side shows; in `[4]` a cursor stands on a line and moves as in vim (`h`/`l`,
 `w`/`b`, `^`/`$`), `v` marks characters and `V` lines, and `y` copies what is
 marked, or the cursor's line;
 the mouse clicks and scrolls; `?` lists every key. From 150 columns wide, a
-column on the far left holds `[0]` the chosen pane's directory over how the
+column on the far left holds `[0]` the chosen pane's directory (another
+machine's pane: its directory there, read on that machine, as its file
+preview, Events, Trace and Git tabs are; it takes `--full`) over how the
 machine is doing, every second: CPU (a bar, its last 24 seconds, each
 core), memory, swap, disk and network a second, temperature, power,
 battery and processes, as far as the system says them. In `[0]`, `j`/`k`

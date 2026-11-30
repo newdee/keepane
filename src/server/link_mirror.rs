@@ -1834,6 +1834,37 @@ mod tests {
         assert!(matches!(&out, Outcome::Error(e) if e.contains("only that machine can be the one session kept")));
     }
 
+    /// What the board reads of a pane there (its events, its agent's trace,
+    /// its directories, a file, its repository) is asked of that machine by
+    /// its ids, paths as written there; without `-t` it is this machine's.
+    #[test]
+    fn what_the_board_reads_of_a_pane_there_is_asked_there() {
+        let (mut s, mut typed) = copying();
+        s.mirror_apply(KEY, snapshot(10, &[(1, "a", 1)])).unwrap();
+        live(&mut s);
+        for (line, there) in [
+            ("list-events -t 10.0.0.2:7681/%1 -n 300", "list-events -t $1:@2.%1 -n 300"),
+            ("trace-pane -J -t 10.0.0.2:7681/%1", "trace-pane -J -t $1:@2.%1"),
+            (r#"list-dir -a -t 10.0.0.2:7681/%1 "C:\\work dir""#, r#"list-dir -a -t $1:@2.%1 "C:\\work dir""#),
+            (
+                "preview-file -w 70 -i nerd -t 10.0.0.2:7681/%1 /home/me/a.md",
+                "preview-file -w 70 -i nerd -t $1:@2.%1 /home/me/a.md",
+            ),
+            (
+                "git-view -w 60 -i emoji -t 10.0.0.2:7681/%1 /home/me claude",
+                "git-view -w 60 -i emoji -t $1:@2.%1 /home/me claude",
+            ),
+        ] {
+            let out = run(&mut s, line, None);
+            assert!(!matches!(&out, Outcome::Error(_)), "{line}: {}", said(&out));
+            assert_eq!(sent(&mut typed).1, there, "{line}");
+        }
+        // No -t: answered here, nothing sent.
+        let out = run(&mut s, "list-events -n 5", None);
+        assert!(!matches!(&out, Outcome::Error(_)), "{}", said(&out));
+        assert!(typed.try_recv().is_err(), "nothing sent for this machine's own");
+    }
+
     /// `link-fit`, step by step: a one-pane window there is asked this
     /// terminal's size; not again while the answer is on its way (a key-up
     /// right after would land after a key there and pull the size back);

@@ -7536,3 +7536,24 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | CI | （1.2.1 的提交，Windows）| `an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gone`（1.2.0 加的）在 "its copy gone" 超时；本机加固（先等 `b` 的端口关闭）后第 3 次仍失败。**原因**：连接断开时 `a` 不删副本，标为断开并重连（`mirror_task`，有意的设计）；副本消失只靠 `b` 的 `kill-server` 先发出"session 没了"，和连接断开竞速。测试改用 `link-disconnect`（一定删副本，正是 1.2.0 实现的行为），并断言弹框写出原因（disconnected）、结尾关掉 `b`。两个系统各连跑 3 次 6/6。**暴露的产品缺口**（另记，待用户定）：远程突然断网或崩溃时副本留着，停在里面的人看到冻住的画面、没有弹框，下次 attach 也会回到它。 | 测试修正；缺口待定 |
 
 发版计数：Windows lib 875 + console 16 + e2e 207 = 1098（`docs/index.html`）。
+
+## 261. 看板读另一台机器的 pane：在那台机器上读（1.3.0）
+
+用户 2026-11-30："如果是full模式，远程再c-b v里切换pane的时候，对应的Files是否也应该展示出来？"；"只读模式可以不用管"；"还有里面的trace呢？以及本机的预览窗口，远程的时候是否也应该和本机一样预览？"；讨论推送和拉取后："那就像之前一样，都走拉取吧，全部复用现有通道吧"。link.md 第 25 条。
+
+- **现状（实测）**：远程 pane 在看板里 Screen、Scrollback 正常；Events 空、Trace `agent: null`、Git 没有、`[0]` 停在上一个本机目录（`refresh_files` 跳过别的机器的 pane）。根源：看板关于 pane 的查询都在本机回答，副本只镜像了 pane 本身。
+- **改动**：`list-events -t`、`trace-pane -t` 和新命令 `list-dir`、`preview-file`、`git-view`（调用看板原有的 `files::list`、`files::preview`、`gitview::view`），`-t` 指向别的机器的 pane 时走复制的加密连接送去执行（`there_targets`，`Optional`：不写 `-t` 仍是本机的）。对方把它们当只读查询（`is_look`）：不记事件日志、不推变化。看板：远程 pane 时 `[0]` 用 `list-dir`（`Files::remote`、`follow_remote`、`set_listing`，按对方分隔符走目录 `join_there`/`parent_there`，等待时显示"reading it there…"），右边文件用 `preview-file`，Git 标签用 `git-view`；`S` 不在那边分享；对方太旧时说明要升级（`older_or`）。
+- 新 bug 评估：本机 pane 走原来的路（`local_main`、本机读盘），行为不变；`list-events`/`trace-pane` 不写 `-t` 不转发；对旧版机器，原来本机回答为空，现在显示"那台机器的 keepane 太旧"。
+- 测试：单元 `another_machines_paths_join_and_go_up_with_its_separator`、`another_machines_directory_is_asked_of_it`、看板测试改写（原断言"远程时 `[0]` 不动"）、lib `what_the_board_reads_of_a_pane_there_is_asked_there`、e2e `the_board_reads_another_machines_pane_there`；命令往返、opencli、手册。两台测试 server 共用文件系统，所以"是否转发"用 lib 测试看送出的命令文字，e2e 断言来源可分的部分（`b` 的事件、`b` 的 pane 号、`b` 的事件日志没增加）。
+- 测试范围：按测试内容 grep（`list-events`、`trace-pane`、`link-mirror`、`dashboard`、三个新命令）加名字（dashboard/board/mirror/remote/trace/events/another_machine），28 个，`target/term-probe/scope-261.txt`；Windows lib 全部、console；Linux lib 过滤 `dashboard mirror command opencli man link`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 0 | 写测试时 | **发现**：切到远程 pane 时 `[0]` 还留着上一个本机目录的条目（远程时 `go()` 跳过读盘但没清空），标题是远程目录、内容是本机的。修：远程时进目录先清空、标为等待中。 | 已修 |
+| 1 | 静态一致性 + 测试 | 看板查询白名单含三个新命令；`is_look` 与 `there_targets` 的五个一致；旧版对方报"not a command another machine runs here"，看板说要升级；断开时立即报"no connection"；只读机器没有复制连接。fmt、`clippy exit 0`；Windows lib 878、e2e 28、console 16；Linux lib 249、e2e 27；全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异） | 5 个变异：转发名单去掉查询、`is_look` 恒假、看板远程时仍本机跟随、分隔符恒为 `/` 被杀；**第 5 个（远程时 `read()` 也读本机）存活**——后果是每次刷新光标跳回第一行，测试没有断言光标在刷新后不动。补断言后被杀。 | 有发现，重新计数 |
+| 3 | 边界与退化输入 + 测试 | 空目录、根目录（`/`、`C:\` 不再上行）、带空格的路径（往返）、不存在的目录（cannot read）、对方太旧、副本消失后回到本机读盘、`-` 回到 pane 的目录。测试同上全过。 | 干净（1/3） |
+| 4 | 可复现性（两个系统） | e2e 2 个：Windows 3 次 6/6（6.85–6.99 s），Linux 3 次 6/6（6.36–6.45 s）；看板单元测试 3 次 92/92、转发 lib 测试 3 次 1/1。（第一次跑 lib 时一条命令传了两个过滤词、无输出，是我的命令写错，重跑。） | 干净（2/3） |
+| 5 | 代码正确性（读 diff）+ 测试 | 只读查询验证失败时走普通路径并记日志（只在伪造目标时发生，可接受）；`cid=None` 下各处理函数可用；远程时每次刷新最多两次往返。测试同上全过。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 878 + console 16 + e2e 208 = 1102（`docs/index.html`）。

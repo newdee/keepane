@@ -37,6 +37,14 @@ impl Icons {
     pub fn parse(s: &str) -> Icons {
         if s.trim() == "nerd" { Icons::Nerd } else { Icons::Emoji }
     }
+
+    /// Its word, as `dashboard-icons` and `-i` take it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Icons::Emoji => "emoji",
+            Icons::Nerd => "nerd",
+        }
+    }
 }
 
 /// A kind of entry: its emoji, its Nerd Font icon and that icon's colour
@@ -142,6 +150,11 @@ pub struct Files {
     /// The pane followed and its directory then: a new pane or a `cd`
     /// there takes the browsing along.
     followed: Option<(String, String)>,
+    /// Browsing another machine's directories: the pane (its id here) whose
+    /// machine reads them (`list-dir -t`), and that machine as said.
+    pub remote: Option<(String, String)>,
+    /// Another machine's directory asked for and not answered yet.
+    pending: bool,
 }
 
 /// `dir`'s entries, directories first, each part by name (case aside);
@@ -193,10 +206,69 @@ impl Files {
     /// the directory last followed, the browsing goes there.
     pub fn follow(&mut self, id: &str, path: &str) {
         let now = Some((id.to_string(), path.to_string()));
+        if self.remote.take().is_some() {
+            self.followed = None;
+        }
         if self.followed != now {
             self.followed = now;
             self.go(PathBuf::from(path), None);
         }
+    }
+
+    /// The chosen pane (`id` here) is another machine's (`machine`), in
+    /// `path` there: browsed there, its entries asked of it (`query`,
+    /// `set_listing`).
+    pub fn follow_remote(&mut self, id: &str, path: &str, machine: &str) {
+        let now = Some((id.to_string(), path.to_string()));
+        let there = Some((id.to_string(), machine.to_string()));
+        if self.followed != now || self.remote != there {
+            self.followed = now;
+            self.remote = there;
+            self.go(PathBuf::from(path), None);
+        }
+    }
+
+    /// What to ask for another machine's directory being browsed.
+    pub fn query(&self) -> Option<Vec<String>> {
+        let (id, _) = self.remote.as_ref()?;
+        let dir = self.dir.as_ref()?.to_string_lossy().into_owned();
+        let mut q = vec!["list-dir".to_string()];
+        if self.hidden {
+            q.push("-a".into());
+        }
+        q.extend(["-t".to_string(), id.clone(), dir]);
+        Some(q)
+    }
+
+    /// What another machine answered for the directory (`list-dir`): its
+    /// entries, the cursor on the one it was on; or why not.
+    pub fn set_listing(&mut self, code: i32, out: &str, err: &str) {
+        self.pending = false;
+        let on = self.entries.get(self.pick).map(|e| e.name.clone());
+        let v: serde_json::Value = serde_json::from_str(out).unwrap_or_default();
+        match v["entries"].as_array() {
+            Some(list) if code == 0 => {
+                self.entries = list
+                    .iter()
+                    .map(|e| Entry {
+                        name: e["name"].as_str().unwrap_or_default().to_string(),
+                        dir: e["dir"].as_bool().unwrap_or(false),
+                        size: e["size"].as_u64().unwrap_or(0),
+                    })
+                    .filter(|e| !e.name.is_empty())
+                    .collect();
+                self.more = v["more"].as_u64().unwrap_or(0) as usize;
+                self.error = None;
+            }
+            _ => {
+                self.entries.clear();
+                self.more = 0;
+                self.error = Some(older_or(err));
+            }
+        }
+        self.pick = on
+            .and_then(|on| self.entries.iter().position(|e| e.name == on))
+            .unwrap_or_else(|| self.pick.min(self.entries.len().saturating_sub(1)));
     }
 
     /// Back to the followed pane's directory (`-`).
@@ -210,6 +282,14 @@ impl Files {
     fn go(&mut self, dir: PathBuf, on: Option<&str>) {
         self.dir = Some(dir);
         self.pick = 0;
+        // Another machine's: nothing of the last directory stays while its
+        // entries are asked for.
+        if self.remote.is_some() {
+            self.entries.clear();
+            self.more = 0;
+            self.error = None;
+            self.pending = true;
+        }
         self.read();
         if let Some(on) = on {
             self.pick = self.entries.iter().position(|e| e.name == on).unwrap_or(0);
@@ -219,6 +299,10 @@ impl Files {
     /// Read the directory again (each refresh): the cursor stays on the
     /// entry it was on, by name.
     pub fn read(&mut self) {
+        // Another machine's: asked of it each refresh (`set_listing`).
+        if self.remote.is_some() {
+            return;
+        }
         let Some(dir) = self.dir.clone() else { return };
         let on = self.entries.get(self.pick).map(|e| e.name.clone());
         match list(&dir, self.hidden) {
@@ -246,6 +330,14 @@ impl Files {
     /// Up to the parent directory, the cursor on the one left.
     pub fn up(&mut self) {
         let Some(dir) = self.dir.clone() else { return };
+        // Another machine's path is read as written there (its own
+        // separator), not as this system reads paths.
+        if self.remote.is_some() {
+            if let Some((parent, left)) = parent_there(&dir.to_string_lossy()) {
+                self.go(PathBuf::from(parent), Some(&left));
+            }
+            return;
+        }
         let Some(parent) = dir.parent().map(Path::to_path_buf) else { return };
         let left = dir.file_name().map(|n| n.to_string_lossy().into_owned());
         self.go(parent, left.as_deref());
@@ -255,7 +347,7 @@ impl Files {
     pub fn enter(&mut self) -> bool {
         match (self.dir.clone(), self.entries.get(self.pick)) {
             (Some(dir), Some(e)) if e.dir => {
-                let to = dir.join(&e.name);
+                let to = self.joined(&dir, &e.name);
                 self.go(to, None);
                 true
             }
@@ -270,13 +362,22 @@ impl Files {
 
     /// What is under the cursor.
     pub fn picked(&self) -> Option<PathBuf> {
-        Some(self.dir.as_ref()?.join(&self.entries.get(self.pick)?.name))
+        Some(self.joined(self.dir.as_ref()?, &self.entries.get(self.pick)?.name))
+    }
+
+    /// `name` in `dir`: another machine's with its own separator.
+    fn joined(&self, dir: &Path, name: &str) -> PathBuf {
+        if self.remote.is_some() { PathBuf::from(join_there(&dir.to_string_lossy(), name)) } else { dir.join(name) }
     }
 
     /// The directory as a person reads it: the home directory as `~`.
     pub fn where_(&self) -> String {
         let Some(dir) = &self.dir else { return String::new() };
         let shown = dir.to_string_lossy().into_owned();
+        // Another machine's: its name before it (its home is not this one's).
+        if let Some((_, machine)) = &self.remote {
+            return format!("{machine}: {shown}");
+        }
         match dirs::home_dir().map(|h| h.to_string_lossy().into_owned()) {
             Some(h) if !h.is_empty() && shown.starts_with(&h) => format!("~{}", &shown[h.len()..]),
             _ => shown,
@@ -293,6 +394,9 @@ impl Files {
         }
         if self.dir.is_none() {
             return vec![(false, paint("2", "no pane chosen"))];
+        }
+        if self.pending {
+            return vec![(false, paint("2", "reading it there…"))];
         }
         if self.entries.is_empty() {
             let hint = if self.hidden { "empty" } else { "empty (. shows hidden)" };
@@ -328,6 +432,47 @@ impl Files {
     }
 }
 
+/// The separator of another machine's path: `\` when it has one and no `/`
+/// (Windows), else `/`.
+fn sep_there(p: &str) -> char {
+    if p.contains('\\') && !p.contains('/') { '\\' } else { '/' }
+}
+
+/// `name` in another machine's directory `dir`, with its separator.
+pub fn join_there(dir: &str, name: &str) -> String {
+    let s = sep_there(dir);
+    if dir.ends_with(s) { format!("{dir}{name}") } else { format!("{dir}{s}{name}") }
+}
+
+/// Another machine's directory's parent and the name left in it: none at
+/// its root (`/`, `C:\`).
+pub fn parent_there(dir: &str) -> Option<(String, String)> {
+    let s = sep_there(dir);
+    let trimmed = dir.trim_end_matches(s);
+    let at = trimmed.rfind(s)?;
+    let left = trimmed[at + 1..].to_string();
+    if left.is_empty() {
+        return None;
+    }
+    // The root keeps its separator: `/`, `C:\`.
+    let head = &trimmed[..at];
+    let parent = if head.is_empty() || (head.len() == 2 && head.ends_with(':')) {
+        format!("{head}{s}")
+    } else {
+        head.to_string()
+    };
+    Some((parent, left))
+}
+
+/// What to say when another machine did not answer a look: its keepane is
+/// older (it knows no such command, or runs none from here), or its words.
+pub fn older_or(err: &str) -> String {
+    if err.contains("unknown command") || err.contains("not a command another machine runs here") {
+        "that machine's keepane is older: upgrade it to see this here".to_string()
+    } else {
+        err.trim().to_string()
+    }
+}
 /// A file's size as a person reads it: `512B`, `4.0K`, `1.2M`, `3.4G`.
 pub fn size_text(b: u64) -> String {
     const UNITS: [(u64, &str); 3] = [(1 << 30, "G"), (1 << 20, "M"), (1 << 10, "K")];
@@ -494,6 +639,66 @@ fn read_head(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    /// Another machine's paths are read as written there: its separator,
+    /// its root kept, whatever system this one is.
+    #[test]
+    fn another_machines_paths_join_and_go_up_with_its_separator() {
+        assert_eq!(join_there(r"C:\Users\me", "src"), r"C:\Users\me\src");
+        assert_eq!(join_there(r"C:\", "Users"), r"C:\Users");
+        assert_eq!(join_there("/home/me", "src"), "/home/me/src");
+        assert_eq!(join_there("/", "home"), "/home");
+        assert_eq!(parent_there(r"C:\Users\me"), Some((r"C:\Users".to_string(), "me".to_string())));
+        assert_eq!(parent_there(r"C:\Users"), Some((r"C:\".to_string(), "Users".to_string())));
+        assert_eq!(parent_there(r"C:\"), None, "a drive's root");
+        assert_eq!(parent_there("/home/me/"), Some(("/home".to_string(), "me".to_string())));
+        assert_eq!(parent_there("/home"), Some(("/".to_string(), "home".to_string())));
+        assert_eq!(parent_there("/"), None, "the root");
+    }
+
+    /// Browsing another machine's directory reads nothing here: it asks
+    /// (`list-dir -t`), takes the answer, walks with that machine's
+    /// separator, and says when that machine's keepane is too old.
+    #[test]
+    fn another_machines_directory_is_asked_of_it() {
+        let mut f = Files::default();
+        f.follow_remote("%7", r"C:\work", "mac");
+        assert!(f.entries.is_empty() && f.error.is_none(), "nothing read here");
+        assert!(f.rows(5, 40, false)[0].1.contains("reading it there"), "said while asked");
+        assert_eq!(f.query().unwrap(), ["list-dir", "-t", "%7", r"C:\work"]);
+        assert_eq!(f.where_(), r"mac: C:\work");
+        f.set_listing(
+            0,
+            r#"{"entries":[{"name":"src","dir":true,"size":0},{"name":"a.txt","dir":false,"size":5}],"more":2}"#,
+            "",
+        );
+        assert_eq!((f.entries.len(), f.more, f.entries[0].name.as_str()), (2, 2, "src"));
+        f.step(1);
+        assert_eq!(f.picked().unwrap().to_string_lossy(), r"C:\work\a.txt");
+        // Read again each refresh (this machine reads nothing): the cursor stays.
+        f.read();
+        f.set_listing(
+            0,
+            r#"{"entries":[{"name":"src","dir":true,"size":0},{"name":"a.txt","dir":false,"size":5}],"more":2}"#,
+            "",
+        );
+        assert_eq!(f.picked().unwrap().to_string_lossy(), r"C:\work\a.txt", "still on it");
+        f.step(-1);
+        assert!(f.enter());
+        assert_eq!(f.query().unwrap()[3], r"C:\work\src");
+        f.up();
+        assert_eq!(f.query().unwrap()[3], r"C:\work");
+        f.toggle_hidden();
+        assert_eq!(f.query().unwrap(), ["list-dir", "-a", "-t", "%7", r"C:\work"]);
+        f.set_listing(1, "", "unknown command: list-dir");
+        assert_eq!(f.error.as_deref(), Some("that machine's keepane is older: upgrade it to see this here"));
+        f.set_listing(1, "", "cannot read C:\\gone: not found");
+        assert_eq!(f.error.as_deref(), Some("cannot read C:\\gone: not found"));
+        // Back to a pane of this machine: read here again, nothing asked.
+        let here = std::env::temp_dir();
+        f.follow("%1", &here.to_string_lossy());
+        assert!(f.remote.is_none() && f.query().is_none());
+        assert_eq!(f.dir.as_deref(), Some(here.as_path()));
+    }
     use super::*;
     use unicode_width::UnicodeWidthChar;
 

@@ -17718,3 +17718,70 @@ fn numbered_lines(n: u32) -> String {
         format!("for i in $(seq 1 {n}); do echo row-$i; done")
     }
 }
+
+/// What the board reads of another machine's pane is read on that machine,
+/// asked over the copy's connection (it gave this one `--full`): its events
+/// and its agent's trace (that machine's, by its ids), its directory, a
+/// file, its repository; and that machine keeps none of these looks in its
+/// event log (the board asks every second).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_reads_another_machines_pane_there() {
+    let _dir = link_test_dir();
+    let a = Harness::start("looka").await;
+    let b = Harness::start("lookb").await;
+    a.cli(&["new", "-d", "-s", "wa"]).await;
+    let there_dir = std::env::temp_dir().join(format!("keepane-look-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&there_dir);
+    std::fs::create_dir_all(there_dir.join("sub")).unwrap();
+    std::fs::write(there_dir.join("note.txt"), "hello from b\nline two\n").unwrap();
+    b.cli(&["new", "-d", "-s", "wb", "-c", &there_dir.to_string_lossy()]).await;
+    b.wait_capture("wb:0", "shell prompt", |t| t.contains("keepane>")).await;
+    b.cli(&["rename-pane", "-t", "wb:0", "worker"]).await;
+    let pane_there = b.cli(&["display", "-p", "-t", "wb:0", "#{pane_id}"]).await.1.trim().to_string();
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    a.wait_for_cli("its session here", &["has-session", "-t", &format!("{addr_b}/wb")], |code, _| code == 0).await;
+    let id = a.cli(&["display", "-p", "-t", &format!("{addr_b}/wb"), "#{pane_id}"]).await.1.trim().to_string();
+    assert_ne!(id, pane_there, "the copy has its own number here");
+    let dir = there_dir.to_string_lossy().to_string();
+    let file = there_dir.join("note.txt").to_string_lossy().to_string();
+    let looked = b.cli(&["list-events", "-n", "300"]).await.1;
+    let ask = async |argv: &[&str]| {
+        let (code, out, err) = a.cli(argv).await;
+        assert_eq!(code, 0, "{argv:?}: {err}");
+        out
+    };
+    // Its events, as that machine logged them for its pane.
+    let events = ask(&["list-events", "-t", &id, "-n", "50"]).await;
+    assert!(events.contains("\"what\":\"name\"") && events.contains("worker"), "{events}");
+    // Its agent's trace: of the pane by that machine's number.
+    let trace = ask(&["trace-pane", "-J", "-t", &id]).await;
+    assert!(trace.contains(&format!("\"pane\":\"{pane_there}\"")), "{trace}");
+    // Its directory, a file there, its repository (none: the files).
+    let listed: serde_json::Value = serde_json::from_str(&ask(&["list-dir", "-t", &id, &dir]).await).unwrap();
+    let names: Vec<&str> = listed["entries"].as_array().unwrap().iter().filter_map(|e| e["name"].as_str()).collect();
+    assert_eq!(names, ["sub", "note.txt"], "directories first: {listed}");
+    let shown = ask(&["preview-file", "-w", "60", "-t", &id, &file]).await;
+    assert!(shown.contains("hello from b") && shown.contains("line two"), "{shown}");
+    let git = ask(&["git-view", "-w", "60", "-t", &id, &dir]).await;
+    assert!(git.contains("note.txt"), "{git}");
+    // A path there that is not: said, not an empty answer.
+    let (code, _, err) = a.cli(&["list-dir", "-t", &id, &format!("{dir}-gone")]).await;
+    assert!(code != 0 && err.contains("cannot read"), "{err}");
+    // None of these kept there.
+    let after = b.cli(&["list-events", "-n", "300"]).await.1;
+    assert_eq!(after.lines().count(), looked.lines().count(), "nothing new in its event log:\n{after}");
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
+    let _ = std::fs::remove_dir_all(&there_dir);
+}

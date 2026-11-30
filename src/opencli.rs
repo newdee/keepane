@@ -281,6 +281,21 @@ const DOCS: &[Doc] = &[
         ("-J", "", "As JSON."),
         ("-t", TARGET, "The pane."),
     ]),
+    d("list-dir", "List a directory as the dashboard does.", &[
+        ("-a", "", "Hidden entries too."),
+        ("-t", TARGET, "The pane whose machine reads it."),
+    ]),
+    d("preview-file", "Show a file or a directory as the dashboard does.", &[
+        ("-a", "", "Hidden entries too."),
+        ("-i", "emoji|nerd", "How entries are marked."),
+        ("-t", TARGET, "The pane whose machine reads it."),
+        ("-w", "COLUMNS", "Its width."),
+    ]),
+    d("git-view", "Show a repository as the dashboard's Git tab does.", &[
+        ("-i", "emoji|nerd", "How entries are marked."),
+        ("-t", TARGET, "The pane whose machine reads it."),
+        ("-w", "COLUMNS", "Its width."),
+    ]),
     d("status-line", "Print a status line as drawn.", &[
         ("-J", "", "Its parts and colours, as JSON."),
         ("-t", TARGET, "The session or pane."),

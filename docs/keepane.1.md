@@ -126,7 +126,12 @@ entry an emoji of its kind (`dashboard-icons nerd`: a Nerd Font's icon),
 what is under the cursor on the right (a picture drawn by `ut view` and
 markdown by `ut md` where UnifyTerm's `ut` is on the PATH, in
 `UNIFYTERM_COMMANDS` or in `%LOCALAPPDATA%\unifyterm\bin`),
-over the machine's CPU, memory, disk and network; `>` and `<` turn to
+over the machine's CPU, memory, disk and network; for another machine's
+pane (one that gave this one `--full`), `[0]`, the file on the right,
+the Events, Trace and Git tabs are read on that machine (`list-dir`,
+`preview-file`, `git-view`, `list-events -t`, `trace-pane -t`), `[0]`
+under that machine's name, its paths as written there (no pictures,
+nothing shared from there with `S`); `>` and `<` turn to
 page 2, the group chat (its `[0]` the picked channel's group files, the
 one under the cursor shown on the right, another machine's fetched by its
 link first; `y` copies its path or link, `d` deletes it after a yes), and
@@ -143,6 +148,15 @@ as a waterfall, each kind in its colour, three or more finished tool
 steps of a kind in a row as one row (`+N`, `×N` at once; not a failed or
 background one), each turn's steps summed, the latest step in sight, `e`
 opening every turn),
+`list-dir` (`[-a] [-t pane] DIR`: a directory's entries as JSON, directories
+first, hidden ones with `-a`), `preview-file` (`[-a] [-w width] [-i
+emoji|nerd] [-t pane] PATH`: a file or a directory as the dashboard's `[4]`
+shows it) and `git-view` (`[-w width] [-i emoji|nerd] [-t pane] DIR
+[COMMAND]`: the Git tab's lines): what the dashboard reads of a pane's
+machine. With `-t` a pane of another machine that gave this one `--full`,
+these, `list-events -t` and `trace-pane -t` run on that machine and
+answer from there (its directories, its events, its agent), and are not
+kept in its event log;
 `status-line` (a session's status line as drawn; `-J` its parts, their colours
 and each window's pane, which the phone page draws under the screen; `-t` a
 pane: drawn where that pane is shown, its window the current one),

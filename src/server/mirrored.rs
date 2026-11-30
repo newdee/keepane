@@ -629,8 +629,30 @@ fn there_targets(cmd: &mut Cmd) -> Option<Vec<(&mut Option<Target>, Level)>> {
         | Cmd::PipePane { target, .. }
         | Cmd::Record { target, .. } => vec![(target, Pane)],
         Cmd::SaveSession { target, all: false } => vec![(target, Session)],
+        // What the board reads of a pane (its events, its agent's trace, its
+        // directories, a file, its repository): asked of the machine it runs
+        // on when `-t` names it, as is (no -t: this machine's, as ever).
+        Cmd::ListEvents { target, .. }
+        | Cmd::TracePane { target, .. }
+        | Cmd::ListDir { target, .. }
+        | Cmd::PreviewFile { target, .. }
+        | Cmd::GitView { target, .. } => vec![(target, Optional)],
         _ => return None,
     })
+}
+
+/// A command another machine sends only to read (`there_targets`'s looks):
+/// answered, not kept in the event log nor followed by a push of what
+/// changed (nothing did), as the board asks every second.
+pub(super) fn is_look(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::ListEvents { .. }
+            | Cmd::TracePane { .. }
+            | Cmd::ListDir { .. }
+            | Cmd::PreviewFile { .. }
+            | Cmd::GitView { .. }
+    )
 }
 
 /// The most columns of a machine's name in a line of text (a question, a
