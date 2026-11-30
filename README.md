@@ -336,7 +336,9 @@ sent it to whom, when each step came, then its text and what it printed; a
 task, its messages joined down the left). Tab, `0 1 2 3 4` and `h`/`l` move
 between panels, `j`/`k` within one, `g`/`G` (or Home/End) to its first or
 last row (the top or bottom on the right), `[`/`]` change what the right
-side shows;
+side shows; in `[4]` a cursor stands on a line and moves as in vim (`h`/`l`,
+`w`/`b`, `^`/`$`), `v` marks characters and `V` lines, and `y` copies what is
+marked, or the cursor's line;
 the mouse clicks and scrolls; `?` lists every key. From 150 columns wide, a
 column on the far left holds `[0]` the chosen pane's directory over how the
 machine is doing, every second: CPU (a bar, its last 24 seconds, each
@@ -1197,8 +1199,9 @@ keepane delete-saved old    # forget one
 keepane save-session -a     # save each session to its own file now (prefix C-s)
 ```
 
-A bare `keepane` resumes too: with sessions running it goes into the one
-used last, with none running it brings back every saved one (not those
+A bare `keepane` resumes too: with sessions running it goes back where you
+were last (another machine's session too: after `C-b d` in one, you are
+back in it; when that machine is gone, a box says why and a key closes it), with none running it brings back every saved one (not those
 killed by hand) and goes into the one saved last, and only with nothing at
 all does it start a new one (`keepane new` always does). So starting
 keepane again and again does not pile up empty sessions that come back on
@@ -1734,7 +1737,10 @@ and port: when that is off, `share` turns it on. The status line says each
 share, who downloads it and when it went, also when an agent in a pane
 shares something. The phone page's shares view (the 🔗 button in its header
 on a wide screen, in the Appearance menu on a phone) lists them with their
-state, time left, downloads and link: a file can be seen, a share made to
+state, time left, downloads and link, the live ones first and each group
+newest first: Show opens a live share's own page (rendered, a folder's
+files listed, the download there; one that works once, and an ended one,
+is shown on the page instead, so a look does not end it), a share made to
 end 1 hour, 24 hours or 7 days from now (or never) or stopped after a yes;
 a read-only page only looks.
 

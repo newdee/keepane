@@ -37,6 +37,17 @@ pub(super) struct RemoteSession {
     pub id: u32,
 }
 
+/// A session as a person last went to it (`Server::last_place`), known
+/// across its copy going and coming back: this machine's by its id, another
+/// machine's by that machine's key and its id there; with its name, to say
+/// it, and why its copy went when it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Place {
+    sid: SessionId,
+    remote: Option<(String, u32)>,
+    name: String,
+    gone: Option<String>,
+}
 /// A window of another machine (`Window::remote`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RemoteWindow {
@@ -349,16 +360,78 @@ impl Server {
         }
     }
 
-    /// A session of another machine taken away; its clients are detached
-    /// (nothing ran here to end).
+    /// A session of another machine taken away (nothing ran here to end).
+    /// A client in it goes to this machine's session used last and reads
+    /// why, a key putting that away; with none here, it is detached. Where
+    /// a person last was keeps why it went, for the next attach.
     fn drop_mirror_session(&mut self, sid: SessionId, why: &str) {
         let Some(pos) = self.sessions.iter().position(|s| s.id == sid) else { return };
         let s = self.sessions.remove(pos);
+        let mine = s.remote.as_ref().map(|r| (r.key.clone(), r.id));
+        if let Some(p) = self.last_place.as_mut().filter(|p| p.remote.is_some() && p.remote == mine) {
+            p.gone = Some(why.to_string());
+        }
         let clients: Vec<_> = self.clients.values().filter(|c| c.session == Some(sid)).map(|c| c.id).collect();
+        let here = self.resolve_session(None, None).ok();
         for cid in clients {
-            self.detach(cid, why);
+            match here {
+                Some(to) => self.move_client(cid, to, &format!("{} is gone: {why}", s.name)),
+                None => self.detach(cid, why),
+            }
         }
         log::info!("session {}: {why}", s.name);
+    }
+
+    /// Client `cid` put in session `to`, `said` shown over it until a key.
+    fn move_client(&mut self, cid: super::ClientId, to: SessionId, said: &str) {
+        let name = self.session(to).map(|s| s.name.clone()).unwrap_or_default();
+        let Some(c) = self.clients.get_mut(&cid) else { return };
+        c.session = Some(to);
+        c.last_session = None;
+        c.last_grid = None;
+        c.prompt = None;
+        c.chooser = None;
+        c.popup = None;
+        c.overlay = Some(super::Overlay::new(vec![said.to_string(), format!("This is {name}; any key closes this.")]));
+        self.note_place(to);
+        self.fit_session(to, Some(cid));
+    }
+
+    /// Session `sid` is where a person went last.
+    pub(super) fn note_place(&mut self, sid: SessionId) {
+        if let Some(s) = self.session(sid) {
+            let remote = s.remote.as_ref().map(|r| (r.key.clone(), r.id));
+            self.last_place = Some(Place { sid, remote, name: s.name.clone(), gone: None });
+        }
+    }
+
+    /// The session an attach naming none goes to: where a person last was
+    /// (another machine's too, decision 24); when that was another
+    /// machine's and it is not here now, this machine's used last, with
+    /// why for the client to read (`attach_note`); else this machine's used
+    /// last, else any.
+    pub(super) fn attach_back(&mut self, cid: super::ClientId) -> Result<SessionId, String> {
+        let here = |s: &Self| s.resolve_session(None, None);
+        let Some(p) = self.last_place.clone() else {
+            return here(self).or_else(|e| self.sessions.first().map(|s| s.id).ok_or(e));
+        };
+        let now = match &p.remote {
+            Some(r) => {
+                self.sessions.iter().find(|s| s.remote.as_ref().map(|x| (x.key.clone(), x.id)).as_ref() == Some(r))
+            }
+            None => self.sessions.iter().find(|s| s.id == p.sid && s.remote.is_none()),
+        };
+        if let Some(s) = now {
+            return Ok(s.id);
+        }
+        let sid = here(self).or_else(|e| self.sessions.first().map(|s| s.id).ok_or(e))?;
+        if p.remote.is_some() {
+            let why = p.gone.unwrap_or_else(|| "its machine is not connected".to_string());
+            let name = self.session(sid).map(|s| s.name.clone()).unwrap_or_default();
+            self.attach_note =
+                Some((cid, format!("{} is not here now: {why}\nThis is {name}; any key closes this.", p.name)));
+        }
+        Ok(sid)
     }
 
     /// The session named `host:port/name` (or `host:port/$id`, its id

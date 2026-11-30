@@ -1298,6 +1298,12 @@ pub struct Server {
     sourcing: Vec<String>,
     /// Errors from the config file, pending display on the first attach.
     config_errors: Option<Vec<String>>,
+    /// Where a person last went (attached or switched to): an attach that
+    /// names no session goes back there, another machine's included.
+    last_place: Option<mirrored::Place>,
+    /// What the client attaching now is to read first (why it is not where
+    /// it last was), shown as an overlay a key puts away.
+    attach_note: Option<(ClientId, String)>,
     hooks: HashMap<String, Cmd>,
     /// What `pane-done`'s hook is about, in the environment of a
     /// `run-shell` it runs (set only while it fires).
@@ -1850,6 +1856,8 @@ impl Server {
             config_override: None,
             sourcing: Vec::new(),
             config_errors: None,
+            last_place: None,
+            attach_note: None,
             hooks: HashMap::new(),
             hook_env: Vec::new(),
             done: done::DoneLog::default(),
@@ -3348,6 +3356,8 @@ impl Server {
                 let name = self.sessions.iter().find(|s| s.id == sid).map(|s| s.name.clone()).unwrap_or_default();
                 let mouse = self.opts.mouse;
                 let config_errors = self.config_errors.take();
+                let note = self.attach_note.take().filter(|(n, _)| *n == cid).map(|(_, text)| text);
+                self.note_place(sid);
                 let c = self.clients.get_mut(&cid).unwrap();
                 c.session = Some(sid);
                 c.last_grid = None;
@@ -3356,7 +3366,8 @@ impl Server {
                 c.prefix_at = None;
                 c.repeat_until = None;
                 c.prompt = None;
-                c.overlay = config_errors.map(Overlay::new);
+                c.overlay =
+                    config_errors.or_else(|| note.map(|t| t.lines().map(str::to_string).collect())).map(Overlay::new);
                 c.chooser = None;
                 c.popup = None;
                 c.message = None;
@@ -4679,10 +4690,15 @@ impl Server {
             }
             Cmd::AttachSession { target, detach_others } => {
                 let Some(cid) = cid else { return Outcome::Error("attach-session: no client".into()) };
-                let sid = match self.resolve_session(target.as_ref(), Some(cid)) {
-                    Ok(s) => s,
-                    Err(e) => return Outcome::Error(e),
-                };
+                // Named by nothing, from outside every pane: back where a person
+                // last was (`last_place`).
+                let back = target.is_none()
+                    && self.clients.get(&cid).is_some_and(|c| c.pane_env.is_none() && c.session.is_none());
+                let sid =
+                    match if back { self.attach_back(cid) } else { self.resolve_session(target.as_ref(), Some(cid)) } {
+                        Ok(s) => s,
+                        Err(e) => return Outcome::Error(e),
+                    };
                 if detach_others {
                     let others: Vec<ClientId> =
                         self.clients.values().filter(|c| c.session == Some(sid) && c.id != cid).map(|c| c.id).collect();
@@ -6662,6 +6678,7 @@ impl Server {
                 c.last_session = Some(cur);
                 c.session = Some(sid);
                 c.last_grid = None;
+                self.note_place(sid);
                 self.fit_session(sid, Some(cid));
                 self.fit_session(cur, None); // one client fewer there
                 if let Some(s) = self.session_mut(sid) {

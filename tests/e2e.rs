@@ -8891,6 +8891,97 @@ async fn a_copy_of_another_machine_follows_it_over_an_encrypted_stream() {
     b.cli(&["kill-server"]).await;
 }
 
+/// An attach that names no session goes back where a person last was,
+/// another machine's session too (docs/design/link.md, decision 24); a
+/// client in another machine's session when its copy goes is moved to this
+/// machine's and told why, a key putting that away; and an attach after that
+/// machine went is told why it is not back there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gone() {
+    let _dir = link_test_dir();
+    let a = Harness::start("backa").await;
+    let b = Harness::start("backb").await;
+    let mut c = a.connect().await;
+    c.attach(&["new", "-s", "wa"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    b.cli(&["new", "-d", "-s", "wb"]).await;
+    b.wait_capture("wb:0", "shell prompt", |t| t.contains("keepane>")).await;
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    let there = format!("{addr_b}/wb");
+    a.wait_for_cli("its session here", &["has-session", "-t", &there], |code, _| code == 0).await;
+    let status = |s: &vt100::Screen| s.rows(0, COLS).nth(ROWS as usize - 1).unwrap();
+    let in_wb = |s: &vt100::Screen| status(s).contains(&format!("wb@{addr_b}"));
+    let switch_there = async |c: &mut Conn| {
+        c.prefix(':').await;
+        c.type_str(&format!("switch-client -t {addr_b}/wb")).await;
+        c.enter().await;
+        c.wait_for("in that machine's session", in_wb).await;
+    };
+
+    // Left from that machine's session (prefix d): back there, not here.
+    switch_there(&mut c).await;
+    c.prefix('d').await;
+    assert_eq!(c.wait_detached().await, "detached");
+    let mut c = a.connect().await;
+    c.attach(&["attach"]).await;
+    c.wait_for("back in that machine's session", in_wb).await;
+
+    // Its copy goes while a client is in it: the client is moved to this
+    // machine's session and told why; a key puts that away.
+    assert_eq!(a.cli(&["link-disconnect", &addr_b]).await.0, 0);
+    c.wait_for("moved here, told why", |s| {
+        let t = s.contents();
+        t.contains(&format!("wb@{addr_b} is gone")) && t.contains("This is wa")
+    })
+    .await;
+    c.type_str("x").await;
+    c.wait_for("put away, in this machine's session", |s| {
+        !s.contents().contains("is gone") && status(s).contains("wa") && !in_wb(s)
+    })
+    .await;
+
+    // Connected again, there again, and left; then that machine goes.
+    assert_eq!(a.cli(&["link-connect", &addr_b]).await.0, 0);
+    a.wait_for_cli("its session here again", &["has-session", "-t", &there], |code, _| code == 0).await;
+    switch_there(&mut c).await;
+    c.prefix('d').await;
+    assert_eq!(c.wait_detached().await, "detached");
+    b.cli(&["kill-server"]).await;
+    a.wait_for_cli("its copy gone", &["has-session", "-t", &there], |code, _| code != 0).await;
+    // An attach then: here, and told why it is not back there.
+    let mut c = a.connect().await;
+    c.attach(&["attach"]).await;
+    c.wait_for("here, told why", |s| {
+        let t = s.contents();
+        t.contains(&format!("wb@{addr_b} is not here now")) && t.contains("This is wa")
+    })
+    .await;
+    // Why, as it went (not the word for a machine never heard of).
+    let said = c.screen.screen().contents();
+    assert!(!said.contains("its machine is not connected"), "the reason it went: {said}");
+    c.type_str("x").await;
+    c.wait_for("put away", |s| !s.contents().contains("is not here now")).await;
+    // And the next attach is plainly here: this is where it was last.
+    c.prefix('d').await;
+    assert_eq!(c.wait_detached().await, "detached");
+    let mut c = a.connect().await;
+    c.attach(&["attach"]).await;
+    c.wait_for("here", |s| status(s).contains("wa")).await;
+    assert!(!c.screen.screen().contents().contains("not here now"));
+    a.cli(&["kill-server"]).await;
+}
+
 /// A session is of one machine and is under that machine alone
 /// (docs/design/link.md, decision 20): another machine's sessions are not
 /// in this one's `list-sessions`, and in the picker they are under their

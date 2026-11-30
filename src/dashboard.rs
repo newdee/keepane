@@ -27,6 +27,7 @@ mod gitview;
 mod group_files;
 mod machine;
 mod pictures;
+mod reader;
 mod shares;
 pub(crate) mod ut;
 
@@ -633,6 +634,12 @@ pub enum Action {
     Run(Vec<String>),
     /// Go to a pane: run it, and when in a popup, close the dashboard.
     Go(Vec<String>),
+    /// Text to the clipboard, and what to say when it is there (the runner
+    /// does it, so the board is tested without touching the clipboard).
+    Copy {
+        text: String,
+        said: String,
+    },
 }
 
 pub struct Board {
@@ -677,6 +684,9 @@ pub struct Board {
     /// How far the main panel scrolls: its lines beyond its rows, as the
     /// last frame drew it.
     scroll_most: std::cell::Cell<usize>,
+    /// `[4]`'s cursor and mark (`reader`), and what it showed last.
+    reader: reader::Reader,
+    seen: std::cell::RefCell<reader::Seen>,
     /// How the machine is doing: the column on the left, when there is
     /// room for it.
     pub machine: machine::Machine,
@@ -977,6 +987,8 @@ impl Board {
             address: None,
             trace_all: false,
             scroll_most: std::cell::Cell::new(0),
+            reader: reader::Reader::default(),
+            seen: std::cell::RefCell::new(reader::Seen::default()),
             machine: machine::Machine::default(),
             files: files::Files::default(),
             page: 1,
@@ -1209,6 +1221,7 @@ impl Board {
     /// `>` the next page, `<` the one before (round). The focus stays on [0]
     /// or [4]; from a list it goes to the new page's first.
     fn turn_page(&mut self, back: bool) {
+        self.reader = reader::Reader::default();
         self.page = if back { (self.page + PAGES - 2) % PAGES + 1 } else { self.page % PAGES + 1 };
         // [0] is the chat page's group files, the others' pane directory:
         // on [0] (or back from [4] to it), the new page's.
@@ -1277,12 +1290,7 @@ impl Board {
                         );
                     }
                     _ => match s.links.first() {
-                        Some(link) => {
-                            self.note = Some(match crate::clipboard::set_text(link) {
-                                Ok(()) => format!("copied: {link}"),
-                                Err(e) => format!("not copied ({e}): {link}"),
-                            });
-                        }
+                        Some(link) => return Action::Copy { text: link.clone(), said: format!("copied: {link}") },
                         None => self.note = Some(format!("share {id} has no link now")),
                     },
                 }
@@ -1364,6 +1372,10 @@ impl Board {
     }
 
     fn focus_on(&mut self, p: Panel) {
+        // Another panel: [4]'s cursor starts afresh when it is back.
+        if p != self.focus {
+            self.reader = reader::Reader::default();
+        }
         if p != Panel::Main {
             self.left = p;
         }
@@ -1388,6 +1400,7 @@ impl Board {
     }
 
     fn switch_tab(&mut self, by: isize) {
+        self.reader = reader::Reader::default();
         // Page 3's [4] has two: the share's file, and everything of it.
         if self.page == SHARES_PAGE {
             self.share_details = !self.share_details;
@@ -1412,6 +1425,11 @@ impl Board {
             _ => false,
         };
         let by = if from_bottom { up } else { -up };
+        // [4] scrolled by a page or the wheel: its cursor goes with the view
+        // (where it is read from), unless a mark is being made.
+        if self.focus == Panel::Main && self.reader.mark.is_none() {
+            self.reader.at = None;
+        }
         // As far as the last frame drawn has lines beyond its rows: at the
         // top (or the bottom) a page of lines still shows, never none.
         let most = self.scroll_most.get();
@@ -1497,6 +1515,16 @@ impl Board {
         }
         let k = crate::keys::ascii_form(k);
         let plain = !k.ctrl && !k.alt;
+        // [4]'s cursor and marks first (`reader`): what it does not take
+        // is the board's (the chat's s or i types its line).
+        let typing_key = self.page == CHAT_PAGE && matches!(k.code, KeyCode::Char('s' | 'i'));
+        if self.focus == Panel::Main
+            && plain
+            && !typing_key
+            && let Some(a) = self.reader_key(k)
+        {
+            return a;
+        }
         // Everywhere.
         match k.code {
             KeyCode::Char('q') if plain => return Action::Quit,
@@ -2448,9 +2476,7 @@ impl Board {
             (file, s.summary(now, width))
         };
         let room = room.saturating_sub(foot.len());
-        let most = body.len().saturating_sub(room);
-        self.scroll_most.set(most);
-        let shown: Vec<String> = body.into_iter().skip(self.scroll.min(most)).take(room).collect();
+        let shown = self.view_body(body, room, false, width);
         let gap = room - shown.len();
         lines.extend(shown);
         if !foot.is_empty() {
@@ -2598,17 +2624,12 @@ impl Board {
             (_, Tab::Detail) => self.detail_view(r.inner_w()),
             _ => self.main.clone(),
         };
-        // How far it can scroll: the lines beyond the rows it has.
-        let most = body.len().saturating_sub(room);
-        self.scroll_most.set(most);
-        let scroll = self.scroll.min(most);
-        let shown: Vec<String> = if matches!(self.dialog, Some(Dialog::Help)) || !self.tab.read_up() {
-            let from = if matches!(self.dialog, Some(Dialog::Help)) { 0 } else { scroll };
-            body.into_iter().skip(from).take(room).collect()
+        // The keys from their top, unscrolled; the rest with [4]'s cursor.
+        let shown: Vec<String> = if matches!(self.dialog, Some(Dialog::Help)) {
+            self.scroll_most.set(body.len().saturating_sub(room));
+            body.into_iter().take(room).collect()
         } else {
-            let end = body.len().saturating_sub(scroll);
-            let from = end.saturating_sub(room);
-            body[from..end].to_vec()
+            self.view_body(body, room, self.tab.read_up(), r.inner_w())
         };
         let mut lines = head;
         lines.extend(shown.into_iter().map(|l| fit(&l, r.inner_w())));
@@ -2728,8 +2749,10 @@ impl Board {
                 "j/k pick (shown right)  g/G first/last  Enter scroll it  d delete  K/J move  t to top  u undo delete"
             }
             Panel::Tasks => "j/k pick (shown right)  g/G first/last  Enter scroll it",
-            Panel::Main if self.tab == Tab::Trace => "j/k scroll  g/G top/bottom  e every turn  [/] tab  h back",
-            Panel::Main => "j/k scroll  g/G top/bottom  [/] tab  h back",
+            Panel::Main if self.tab == Tab::Trace => {
+                "j/k/h/l move  v/V mark  y copy  g/G top/bottom  e every turn  [/] tab  h back"
+            }
+            Panel::Main => "j/k/h/l move  v/V mark  y copy  g/G top/bottom  [/] tab  h back",
         };
         let all = if self.page == CHAT_PAGE {
             "Tab/0124 panel  / filter  ? keys  q quit"
@@ -3217,7 +3240,11 @@ fn help_lines() -> Vec<String> {
         "[3] Tasks    j / k pick (its steps shown right), Enter scroll them",
         "",
         "[4] The chosen pane: Screen, Scrollback, Events, Trace, Git, Detail",
-        "  j / k      scroll                  g / G   top / bottom",
+        "  a cursor on its line, as in vim (on every page's [4]):",
+        "  j / k      a line                  g / G   top / bottom",
+        "  h / l      a character (h at a line's start: back)   w / b  a word",
+        "  ^ / $      the line's start / end  v / V   mark characters / lines",
+        "  y          copy the mark, or the line                Esc    drop the mark",
         "  Git: its directory's branch, changes and commits; outside a repository, its files",
         "",
         "[0] Files: the chosen pane's directory (leftmost from 150 columns; narrower, it takes",
@@ -3860,6 +3887,12 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                         }
                         board.note = Some(err.trim().to_string());
                     }
+                    Action::Copy { text, said } => {
+                        board.note = Some(match crate::clipboard::set_text(&text) {
+                            Ok(()) => said,
+                            Err(e) => format!("could not copy: {e:#}"),
+                        });
+                    }
                     Action::Redraw => {}
                 }
             }
@@ -3939,6 +3972,72 @@ mod tests {
         }
     }
 
+    /// [4]'s cursor: drawn on its line while [4] is focused; moved with
+    /// vim's keys; `v`/`V` mark, Esc drops a mark before it would close the
+    /// board, `y` copies and drops it; `h` at a line's start goes back, and
+    /// `0` is still the board's.
+    #[test]
+    fn four_has_a_cursor_that_marks_and_copies() {
+        let mut b = board();
+        b.set_main(vec!["first line".into(), "second line".into(), "third".into()]);
+        b.key(Key::ch('4'));
+        assert_eq!(b.focus, Panel::Main);
+        // Unplaced, the screen's cursor stands on the last line (read from
+        // the bottom), bold, its first cell reversed.
+        assert!(b.frame().contains("\x1b[0;7mt\x1b[0;1mhird\x1b[0m"), "{:?}", b.frame());
+        b.key(Key::ch('k'));
+        b.key(Key::ch('w'));
+        assert_eq!(b.reader.at, Some((1, 7)), "a line up, a word on");
+        b.key(Key::ch('v'));
+        b.key(Key::ch('$'));
+        assert_eq!(b.reader.mark, Some(((1, 7), reader::Mark::Chars)));
+        assert_eq!(reader::copied(&b.seen.borrow().lines, b.reader.at.unwrap(), b.reader.mark), "line");
+        // Esc drops the mark; the board stays.
+        assert_eq!(b.key(Key::plain(KeyCode::Escape)), Action::Redraw);
+        assert_eq!(b.reader.mark, None);
+        b.key(Key::ch('V'));
+        b.key(Key::ch('k'));
+        assert_eq!(
+            reader::copied(&b.seen.borrow().lines, b.reader.at.unwrap(), b.reader.mark),
+            "first line\nsecond line"
+        );
+        // Copied by the runner (the clipboard is not touched here).
+        let copy = Action::Copy { text: "first line\nsecond line".into(), said: "copied 2 lines".into() };
+        assert_eq!(b.key(Key::ch('y')), copy);
+        assert_eq!(b.reader.mark, None, "copied, the mark goes");
+        assert_eq!(
+            b.key(Key::ch('y')),
+            Action::Copy { text: "first line".into(), said: "copied 1 line".into() },
+            "no mark: the line"
+        );
+        // h to the line's start, then back to the left; Esc there closes.
+        b.key(Key::ch('^'));
+        b.key(Key::ch('h'));
+        assert_eq!(b.focus, Panel::Panes, "back from a line's start");
+        b.key(Key::ch('4'));
+        assert_eq!(b.reader.at, None, "afresh when [4] is back");
+        b.key(Key::ch('0'));
+        assert_eq!(b.focus, Panel::Files, "0 is the board's");
+        assert_eq!(b.key(Key::plain(KeyCode::Escape)), Action::Quit);
+    }
+    /// A line wider than [4] is cut where it is drawn: `$` and `l` stop at
+    /// the last character shown, and `V` still copies all of it.
+    #[test]
+    fn four_keeps_its_cursor_where_it_is_drawn() {
+        let mut b = board();
+        let long = "x".repeat(300);
+        b.set_main(vec![long.clone()]);
+        b.key(Key::ch('4'));
+        screen(&b);
+        b.key(Key::ch('$'));
+        let (_, col) = b.reader.at.unwrap();
+        let cols = b.seen.borrow().cols;
+        assert!(cols > 0 && col + 1 == cols, "on the last column drawn: {col} of {cols}");
+        b.key(Key::ch('l'));
+        assert_eq!(b.reader.at.unwrap().1, col, "no further");
+        b.key(Key::ch('V'));
+        assert_eq!(b.key(Key::ch('y')), Action::Copy { text: long, said: "copied 1 line".into() });
+    }
     fn inbox(b: &mut Board) {
         b.set_inbox(&[
             "$1:@1.%2 tester (ai, idle) · 2 queued".into(),
@@ -5344,15 +5443,15 @@ mod tests {
         b.key(Key::ch('0'));
         let text = screen(&b).join("\n");
         assert!(text.contains("1 alpha 1") && !text.contains("alpha 80"), "from its top: {text}");
-        // In [4], j goes down the file.
+        // In [4], the cursor goes down the file (j), and the file with it at
+        // its last row: G to its end.
         b.key(Key::plain(KeyCode::Enter));
         assert_eq!(b.focus, Panel::Main);
-        // (Over the lines: the path, how many, a blank.)
-        for _ in 0..6 {
-            b.key(Key::ch('j'));
-        }
+        b.key(Key::ch('j'));
+        assert_eq!(b.reader.at.map(|a| a.0), Some(1), "the cursor a line down");
+        b.key(Key::ch('G'));
         let text = screen(&b).join("\n");
-        assert!(!text.contains("│ 1 alpha 1 ") && text.contains("│ 4 alpha 4 "), "six lines down: {text}");
+        assert!(!text.contains("│ 1 alpha 1 ") && text.contains("80 alpha 80"), "at its end: {text}");
         // Another file: from its own top.
         b.key(Key::plain(KeyCode::Enter));
         b.key(Key::ch('j'));
@@ -5612,10 +5711,12 @@ mod tests {
         assert!(text.contains("s:0.0 %3"), "who and where, in [2]: {text}");
         assert!(!text.contains("M s:0.0 %3 claude opus"), "not again on each line: {text}");
         assert!(!text.contains("line 1\n") && !text.contains("line 2 "), "the oldest off the top");
-        // [4]: k goes up (back in time), G down to the latest.
+        // [4]: the cursor starts on the latest; k goes up (back in time), g
+        // to the oldest, G down to the latest.
         b.key(Key::ch('4'));
         b.key(Key::ch('k'));
-        assert_eq!(b.scroll, 1);
+        let lines = b.seen.borrow().lines.len();
+        assert_eq!(b.reader.at.map(|a| a.0), Some(lines - 2));
         b.key(Key::ch('g'));
         assert!(strip(&screen(&b).join("\n")).contains("line 1"), "at the top: the oldest");
         b.key(Key::ch('G'));
@@ -5902,7 +6003,7 @@ mod tests {
         // Drawn (as after every key), so j knows how far it goes.
         screen(&b);
         b.key(Key::ch('j'));
-        assert_eq!(b.scroll, 1, "scrolled down");
+        assert_eq!(b.reader.at.map(|a| a.0), Some(1), "the cursor a line down");
         b.key(Key::ch('['));
         assert!(!b.share_details && b.scroll == 0, "back on Preview, at its top");
         b.key(Key::ch('g'));

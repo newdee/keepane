@@ -27,7 +27,10 @@ message does is in an event log.
 Pictures a program in a pane sends with kitty's graphics protocol are kept by the server with the pane's text: they scroll with it, go into its history and come back after a server restart. A client in a terminal that shows them (UnifyTerm, kitty, WezTerm, ghostty) is sent each one when it first comes into view; any other terminal shows a label, `▧ image 640×480`, in its place. As text (`capture-pane`, an agent reading the screen) a picture is blank. `set -g kitty-graphics off` drops them, as before. On Windows they reach the server only through the newer console host (`conpty.dll` and `OpenConsole.exe` beside `keepane.exe`); Windows' own drops them.
 
 With no command, `keepane` goes into what is there (`new-session -A` with no
-name): the session used last; with none running, every saved session back
+name): where you were last, another machine's session too (`attach` with
+no `-t` goes there as well; when that machine's copy is gone, this
+machine's session used last, with a box saying why that a key closes);
+with none running, every saved session back
 (not those killed by hand) and the one saved last; with nothing at all, a
 new session. `keepane new` always starts a new one. A command name can be
 cut to any unambiguous prefix (`keepane att`, `keepane splitw -h`). Run
@@ -114,6 +117,9 @@ input),
 `show-messages`, `clock-mode`, `dashboard` (panes, inboxes, tasks and the
 chosen pane's screen, to act on; the panes by session, and first by
 machine, its name and address, while another's sessions are here;
+in `[4]` a cursor on its line, moved with vim's keys (`j` `k` `h` `l`,
+`w` `b`, `^` `$`, `g` `G`), `v` marking characters and `V` lines, `y`
+copying what is marked or the cursor's line, Esc dropping a mark;
 its Git tab, the pane's repository or
 files; from 150 columns, on the left, `[0]` the pane's directory, each
 entry an emoji of its kind (`dashboard-icons nerd`: a Nerd Font's icon),
@@ -429,8 +435,9 @@ channel's group files (`GET /api/chat/group-files?c=ID`, as
 `chat-group-files -J`), each seen, saved or deleted (`POST
 /api/chat/group-file-rm?c=ID&f=FILE`). Its shares view (the header's 🔗 on
 a wide screen, the Appearance menu on a phone) lists `share -l -J` (`GET
-/api/shares`), a file shared seen (`GET /api/share/file?id=N`, only one
-`share -l` lists), a share stopped or given more time (`POST
+/api/shares`), live ones first, each group newest first; Show opens a
+live share's link (its preview page), and one for once or ended is seen
+here (`GET /api/share/file?id=N`, only one `share -l` lists), a share stopped or given more time (`POST
 /api/share/stop?id=N`, `/api/share/extend?id=N&for=TIME`). What a file
 is comes from its first bytes (`view=1` on `/api/chat/file`): PNG, JPEG,
 GIF, WebP and PDF whole (up to 50 MiB; a bigger one is saved, not shown), UTF-8 text its first 256 KiB (`X-Keepane-Cut`

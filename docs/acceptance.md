@@ -7488,3 +7488,25 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 18 | 静态一致性（设计文档对代码） | permissions.md 里每条拒绝都对应一个 `need_full`；"给 `--full` 的机器共享不标记"对应 `link_share`；仍拒绝的三项对应 `refused_on_copy` 和 "between machines"。fmt、`clippy exit 0`；Windows lib 870、e2e 48；Linux lib 277、e2e 45；全过。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 870 + console 16 + e2e 205 = 1091（`docs/index.html`）。
+
+## 259. 网页分享查看直跳预览页、按状态分组；`C-b d` 后回到远程 session；`C-b v` 的 [4] 能复制（1.2.0）
+
+用户 2026-11-30："share的文件，在web中的查看，是否可以直接跳转到渲染界面"；"web中的share文件顺序列表，是否可以分组，按状态分组，然后显示按share的时间倒序排列"；"在远程keepane中执行c-b d后台后，再进来，默认显示的是本地pane……建议还是保留之前的状态吧……如果远程断了，则面板中显示错误原因，等用户按键后返回默认pane也行"；"c-b v的最右侧的预览窗口……高亮显示当前行和光标位置，然后还是y复制，选中行列也按照vim键位就行v和shift v"；"其他的都可以按推荐来"。
+
+- **网页分享**：分享中的、不是一次性的，「查看」是指向它自己预览页的链接（新标签页；文件夹也有）；一次性的、已结束的仍在本页预览（**我加的**：所有者看一眼不该把一次性链接用掉）。链接优先用和本页同一主机的那个。列表分两组（分享中 / 已结束），组内按 `created` 从新到旧，两组都显示时各有标题。
+- **回到上次所在**：根因是不带 `-t` 的 attach 走 `resolve_session(None)`，按第 20 条从不选别的机器的 session。改为 `last_place`（attach、切换、被移动时记下；别的机器的按公钥 + 那边的 id 认），只用于不带 `-t` 的 attach。不用 `last_used` 判断：副本一到就是"现在"，重连会抢走。那台机器的副本不在：进本机最近用的，弹框写原因（副本消失时记下的）。顺带（你说的"远程断了"）：客户端停在副本里而副本消失，原来直接断开客户端，现在移到本机 session 并弹框，本机没有 session 才断开。link.md 第 24 条。
+- **[4] 光标**：`reader.rs`，四个 [4]（pane、分享、群文件、频道）都走 `view_body`。`j k h l w b ^ $ g G`；`v`/`V` 选，`y` 复制（没选就复制光标行），Esc 先取消选区；`0` 仍聚焦 [0]，`h` 在行首回左边。光标不越过画出来的列（按显示宽度）。复制改为 `Action::Copy` 由运行循环做——**根因**：看板直接写剪贴板，单元测试（含按遍所有键的测试）会改掉本机剪贴板；原来分享链接、群文件的 `y` 一并改走它。
+- 新 bug 评估：其它命令不写名字仍不指别的机器（只改 attach）；[4] 原来 `j/k` 滚动、现在移光标，视图跟着光标走（3 个旧单元测试改断言）；网页只读页的「查看」现在是链接（web e2e 改断言）。
+- 测试范围：Windows lib 全部、e2e 50 个（名字含 machine/link/share/channel/paired/remote/mirror/attach/chat/detach/dashboard/board/prefix_v/resume/session，`target/term-probe/scope-259.txt`）、console 16、web e2e `files.e2e.ts`；Linux lib 过滤 `dashboard mirror link server::tests`、同一 e2e 清单。脚本 `target/term-probe/round-259.ps1`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性（新键与旧键冲突）+ 测试 | 新键 `w b v V y ^ $` 在 [4] 之外的用处只有对话框和别的面板的 `y`，它们先处理，不冲突。fmt、`clippy exit 0`；Windows lib 874、e2e 50/51、console 16、web 3/3；Linux lib 204、e2e 49。失败的 `under_the_clock_something_moves_with_the_machine`（"bonsai: 1 frames in 1 s"）只因名字含 machine 进了范围，本次没动时钟代码，WSL 同时在编译；单独连跑 3 次 3/3（27–32 s）。依据：数据是帧率、单独重跑通过、代码未改动。 | 干净（1/3） |
+| 2 | 机制通路存活（变异） | Rust 6 个：`attach_back` 忽略 `last_place`、副本消失仍断开、不记原因、不画光标、`y` 忽略选区、Esc 不取消选区——**第 3 个存活**：没有断言弹框给的是记下的原因。补断言后被杀。网页 2 个（顺序反过来、去掉预览页链接）都让 web e2e 失败。 | 有发现，重新计数 |
+| 3 | 不变量 + 测试 | 设置客户端 session 的地方只有 3 处（attach、切换、`move_client`），都调用 `note_place`。fmt、`clippy exit 0`；Windows lib 874、e2e 51、console 16、web 3/3；Linux lib 204、e2e 49；全过。 | 干净（1/3） |
+| 4 | 边界与退化输入 | **发现**：比 [4] 宽的行画的时候被截掉，`l`/`$` 能把光标移到看不见的地方。修：`Seen.cols`，光标停在画出的最后一个字符（按显示宽度，中文算两列），`V` 仍复制整行；新单元测试。测试：e2e 50/51，又是时钟测试（"pulse: 1 frames in 0.8 s"，Linux 同时编译）；从范围里去掉它（只是名字匹配，加固检查）。 | 有发现，重新计数 |
+| 5 | 错误路径 + 测试 | 没有链接、坏 URL、缺 `created`、没有任何 session、剪贴板失败都有去处。fmt、`clippy exit 0`；Windows lib 875、e2e 50、console 16、web 3/3；Linux lib 205、e2e 48；全过。 | 干净（1/3） |
+| 6 | 可复现性（两个系统） | 4 个相关 e2e：Windows 3 次 12/12（6.8–8.1 s），Linux 3 次 12/12（6.38–6.47 s）；看板单元测试 3 次 90/90。 | 干净（2/3） |
+| 7 | 静态一致性（文档对代码）+ 测试 | 手册 attach 一句、看板帮助与底栏、dashboard.md、网页分享文档、link.md 第 24 条逐条对过。fmt、`clippy exit 0`；Windows lib 875、e2e 50、console 16、web 3/3；Linux lib 205、e2e 48；全过。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 875 + console 16 + e2e 206 = 1097（`docs/index.html`）。

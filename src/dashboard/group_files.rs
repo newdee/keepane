@@ -172,11 +172,8 @@ impl Board {
     /// (scrolled by `scroll`).
     pub(super) fn group_file_box(&self, r: Rect) -> Vec<String> {
         let (title, line, all) = self.group_file_shown(r.inner_w());
-        let rows = r.inner_h();
-        let most = all.len().saturating_sub(rows);
-        self.scroll_most.set(most);
-        let start = self.scroll.min(most);
-        boxed(&title, &line, all.into_iter().skip(start).take(rows).collect(), r, self.focus == Panel::Main)
+        let shown = self.view_body(all, r.inner_h(), false, r.inner_w());
+        boxed(&title, &line, shown, r, self.focus == Panel::Main)
     }
 
     /// `[4]` while `[0]` has the group files: its title, the line it came
@@ -222,13 +219,10 @@ impl Board {
             KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right if n > 0 => self.focus_on(Panel::Main),
             KeyCode::Char('y') => {
                 let place = self.chat.picked_file().and_then(|g| g.place().map(str::to_string));
-                self.note = Some(match place {
-                    Some(p) => match crate::clipboard::set_text(&p) {
-                        Ok(()) => format!("copied {p}"),
-                        Err(e) => format!("could not copy: {e:#}"),
-                    },
-                    None => "nothing to copy".into(),
-                });
+                match place {
+                    Some(p) => return Action::Copy { said: format!("copied {p}"), text: p },
+                    None => self.note = Some("nothing to copy".into()),
+                }
             }
             KeyCode::Char('d') => {
                 let (Some(c), Some(g)) = (self.chat.picked(), self.chat.picked_file()) else {

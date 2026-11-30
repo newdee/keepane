@@ -974,11 +974,7 @@ impl Board {
         let under: Vec<String> = if with_box { self.say_box(typing, &naming, w, rows - 3) } else { Vec::new() };
         let rows = rows - under.len();
         let all = self.chat.drawn(w);
-        let most = all.len().saturating_sub(rows);
-        self.scroll_most.set(most);
-        let end = all.len().saturating_sub(self.scroll.min(most));
-        let start = end.saturating_sub(rows);
-        let mut lines: Vec<String> = all[start..end].to_vec();
+        let mut lines = self.view_body(all, rows, true, w);
         if lines.is_empty() {
             lines.push(paint("2", "nothing said yet (s says something)"));
         }

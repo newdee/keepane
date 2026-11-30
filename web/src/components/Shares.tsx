@@ -1,6 +1,6 @@
 import { AlertDialog, Button, Chip, Dropdown, Label, toast } from "@heroui/react";
 import { Clock, Copy, Eye, FileText, Folder, Link2, Square, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { getJson, post } from "../api";
 import { copyText } from "../copy";
 import { useVisible } from "../hooks";
@@ -26,11 +26,27 @@ type Share = {
   sent: number;
   links: string[];
   ended: number | null;
+  /** When it was shared (Unix milliseconds). */
+  created?: number;
   /** What keepane shared it for: `group file #chan #185`. */
   origin?: string | null;
 };
 
 const LIVE = new Set(["active", "missing"]);
+
+/** Newest first, by when it was shared (its number where an older server says no time). */
+const newestFirst = (a: Share, b: Share) => (b.created ?? b.id) - (a.created ?? a.id);
+
+/** Its link as this page reaches the machine: the one on this page's host when it has one. */
+function linkHere(s: Share): string | undefined {
+  return s.links.find((l) => {
+    try {
+      return new URL(l).hostname === location.hostname;
+    } catch {
+      return false;
+    }
+  }) ?? s.links[0];
+}
 
 /** Time left, as people read it: `45m left`, `3h left`, `2d left`. */
 function left(until: number | null): string {
@@ -87,8 +103,12 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
     }
     load();
   };
-  const shown = (shares || []).filter((s) => ended || LIVE.has(s.state));
-  const endedCount = (shares || []).length - (shares || []).filter((s) => LIVE.has(s.state)).length;
+  // Grouped by state, live ones first (the ended ones when asked for), each
+  // newest first.
+  const live = (shares || []).filter((s) => LIVE.has(s.state)).sort(newestFirst);
+  const over = (shares || []).filter((s) => !LIVE.has(s.state)).sort(newestFirst);
+  const shown = ended ? [...live, ...over] : live;
+  const endedCount = over.length;
   return (
     <section className="thin-scroll flex min-h-0 flex-1 flex-col overflow-y-auto" aria-label={t("Shares", "分享")}>
       <div className={"flex w-full items-center gap-2 px-4 pt-3 pb-2 " + (wide ? "mx-auto max-w-3xl" : "")}>
@@ -109,11 +129,21 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
           <p className="px-2 py-6 text-sm text-muted">{t("Nothing shared now (keepane share PATH).", "现在没有分享（keepane share 路径）。")}</p>
         ) : null}
         <ul className="flex flex-col gap-1">
-          {shown.map((s) => {
-            const live = LIVE.has(s.state);
+          {shown.map((s, i) => {
+            const isLive = LIVE.has(s.state);
+            const link = isLive ? linkHere(s) : undefined;
+            // Each group's heading, when both are shown: before the first
+            // live one, and before the first ended one.
+            const heading = ended && live.length > 0 && over.length > 0 && (i === 0 || (!isLive && LIVE.has(shown[i - 1].state)));
             const st = STATE[s.state] || { en: s.state, zh: s.state, color: "default" as const };
             return (
-              <li key={s.id} className={"rounded-2xl border border-separator px-3 py-2.5 " + (live ? "" : "opacity-60")} aria-label={`#${s.id} ${s.name}`}>
+              <Fragment key={s.id}>
+              {heading ? (
+                <li aria-hidden className={"px-2 text-xs font-medium text-muted " + (i > 0 ? "pt-3" : "")}>
+                  {isLive ? t(`Live (${live.length})`, `分享中（${live.length}）`) : t(`Ended (${over.length})`, `已结束（${over.length}）`)}
+                </li>
+              ) : null}
+              <li className={"rounded-2xl border border-separator px-3 py-2.5 " + (isLive ? "" : "opacity-60")} aria-label={`#${s.id} ${s.name}`}>
                 <div className="flex items-center gap-2">
                   {s.kind === "folder" ? <Folder className="size-4 shrink-0 text-muted" aria-hidden /> : <FileText className="size-4 shrink-0 text-muted" aria-hidden />}
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{s.name}</span>
@@ -123,31 +153,45 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
                   <span>#{s.id}</span>
-                  {live ? <span>{left(s.until)}</span> : null}
+                  {isLive ? <span>{left(s.until)}</span> : null}
                   {s.once ? <span>{t("once", "一次性")}</span> : null}
                   <span>{t(`downloaded ${s.sent}×`, `下载 ${s.sent} 次`)}</span>
                   {s.origin ? <span>{t(`for ${s.origin}`, `用于 ${s.origin}`)}</span> : null}
                 </div>
-                {live && s.links[0] ? <div className="mt-1 truncate font-mono text-xs text-muted select-text">{s.links[0]}</div> : null}
+                {link ? <div className="mt-1 truncate font-mono text-xs text-muted select-text">{link}</div> : null}
                 <div className="mt-1.5 flex flex-wrap gap-1">
-                  {s.kind === "file" ? (
+                  {link && !s.once ? (
+                    // Its own page, as whoever has the link sees it: rendered,
+                    // a folder's files listed, the download offered there.
+                    <a
+                      href={link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="button button--sm button--ghost"
+                      aria-label={t(`Show ${s.name}`, `查看 ${s.name}`)}
+                    >
+                      <Eye className="size-4" />
+                      {t("Show", "查看")}
+                    </a>
+                  ) : s.kind === "file" ? (
+                    // For once (its page would end it) and ended: shown here.
                     <Button size="sm" variant="ghost" aria-label={t(`Show ${s.name}`, `查看 ${s.name}`)} onPress={() => setOpen(s)}>
                       <Eye className="size-4" />
                       {t("Show", "查看")}
                     </Button>
                   ) : null}
-                  {live && s.links[0] ? (
+                  {link ? (
                     <Button
                       size="sm"
                       variant="ghost"
                       aria-label={t(`Copy the link of #${s.id}`, `复制 #${s.id} 的链接`)}
-                      onPress={async () => ((await copyText(s.links[0])) ? toast.success(t("Link copied", "链接已复制")) : toast.danger(t("Could not copy", "复制失败")))}
+                      onPress={async () => ((await copyText(link)) ? toast.success(t("Link copied", "链接已复制")) : toast.danger(t("Could not copy", "复制失败")))}
                     >
                       <Copy className="size-4" />
                       {t("Copy link", "复制链接")}
                     </Button>
                   ) : null}
-                  {!readOnly && (live || s.state === "expired") ? (
+                  {!readOnly && (isLive || s.state === "expired") ? (
                     <Dropdown>
                       <Button size="sm" variant="ghost" aria-label={t(`More time for #${s.id}`, `延长 #${s.id}`)}>
                         <Clock className="size-4" />
@@ -165,7 +209,7 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
                       </Dropdown.Popover>
                     </Dropdown>
                   ) : null}
-                  {!readOnly && live ? (
+                  {!readOnly && isLive ? (
                     <Button size="sm" variant="ghost" className="text-danger" aria-label={t(`Stop #${s.id}`, `停止 #${s.id}`)} onPress={() => setStopping(s)}>
                       <Square className="size-4" />
                       {t("Stop", "停止")}
@@ -173,6 +217,7 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
                   ) : null}
                 </div>
               </li>
+              </Fragment>
             );
           })}
         </ul>

@@ -15,7 +15,7 @@ import { dialog, test } from "../e2e/fixtures.ts";
 import { EXE, SOCKET, keyOn, kp, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 
 type GroupFile = { file: string; name: string; size: number; seq: number; missing?: string };
-type Share = { id: number; state: string; name: string; path: string; until: number | null };
+type Share = { id: number; state: string; name: string; path: string; until: number | null; links: string[] };
 
 let tok = "";
 let chan = "";
@@ -143,7 +143,7 @@ test("a channel's group files are listed newest first, shown by what they are, a
   await screen.getByRole("button", "回到 pane 列表").first().click();
 });
 
-test("what this machine shares is listed, shown, given more time and stopped after a yes", async ({ app, screen, browser }) => {
+test("what this machine shares is listed newest first, shown, given more time and stopped after a yes", async ({ app, screen, browser }) => {
   const file = path.join(dir, `shared-${tok}.txt`);
   const body = `shared ${tok}\nline two\n`;
   writeFileSync(file, body);
@@ -166,12 +166,33 @@ test("what this machine shares is listed, shown, given more time and stopped aft
   const row = list.getByRole("listitem", `#${share.id} ${share.name}`);
   await expect(row.getByText("分享中")).toBeVisible();
 
-  // Shown: its bytes, as text.
-  await row.getByRole("button", `查看 ${share.name}`).click();
-  const shown = dialog(screen, `${share.name} 的预览`);
+  // Newest first: the folder, shared after the file, is above it.
+  const names = await list.getByRole("listitem").allTextContents();
+  const at = (s: Share) => names.findIndex((n) => n.includes(`#${s.id}`) && n.includes(s.name));
+  expect(at(folder)).toBeGreaterThanOrEqual(0);
+  expect(at(folder)).toBeLessThan(at(share));
+
+  // Shown on its own page, as whoever has the link sees it: the link
+  // opens the share's preview page (a folder's too), not a dialog here.
+  const linkOf = (s: Share) => new URL(s.links[0]).pathname;
+  for (const s of [share, folder]) {
+    const href = await list.getByRole("listitem", `#${s.id} ${s.name}`).getByRole("link", `查看 ${s.name}`).getAttribute("href");
+    expect(new URL(href!).pathname).toBe(linkOf(s));
+  }
+  // One that works once is shown here, so looking does not end it: its
+  // bytes, as text, and it is still active on the server.
+  const onceFile = path.join(dir, `once-${tok}.txt`);
+  writeFileSync(onceFile, body);
+  kp("share", onceFile, "--once", "--for", "1h");
+  const once = shares().find((s) => s.path === onceFile)!;
+  shared.push(once.id);
+  const onceRow = list.getByRole("listitem", `#${once.id} ${once.name}`);
+  await onceRow.getByRole("button", `查看 ${once.name}`).click();
+  const shown = dialog(screen, `${once.name} 的预览`);
   await expect(shown.getByLabel("文件内容")).toHaveText(body.trimEnd());
   await shown.getByRole("button", "关闭").click();
   await expect(shown).toBeHidden();
+  expect(shares().find((s) => s.id === once.id)!.state).toBe("active");
 
   // More time: no end, on the server.
   await row.getByRole("button", `延长 #${share.id}`).click();
@@ -221,7 +242,7 @@ test("a read-only page shows group files and shares but deletes, stops and exten
     await expect(panel.getByRole("button", `删除 ${notes.name}`)).toHaveCount(0);
     await screen.getByRole("button", "分享").click();
     const row = screen.getByRole("region", "分享").getByRole("listitem", `#${share.id} ${share.name}`);
-    await expect(row.getByRole("button", `查看 ${share.name}`)).toBeVisible();
+    await expect(row.getByRole("link", `查看 ${share.name}`)).toBeVisible();
     await expect(row.getByRole("button", `停止 #${share.id}`)).toHaveCount(0);
     await expect(row.getByRole("button", `延长 #${share.id}`)).toHaveCount(0);
     // Nothing changed on the server.
