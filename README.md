@@ -1203,7 +1203,9 @@ keepane save-session -a     # save each session to its own file now (prefix C-s)
 
 A bare `keepane` resumes too: with sessions running it goes back where you
 were last (another machine's session too: after `C-b d` in one, you are
-back in it; when that machine is gone, a box says why and a key closes it), with none running it brings back every saved one (not those
+back in it; when that machine is gone or its connection is lost, a box says
+why and a key closes it; a client in such a session is told when the
+connection is lost and, after `link-lost-after` seconds (30), moved here), with none running it brings back every saved one (not those
 killed by hand) and goes into the one saved last, and only with nothing at
 all does it start a new one (`keepane new` always does). So starting
 keepane again and again does not pile up empty sessions that come back on

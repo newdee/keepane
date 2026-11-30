@@ -166,6 +166,10 @@ pub struct Options {
     /// `latest` there would for a client of its own; used there again, it
     /// is that machine's size again. Off: shown at its size there.
     pub link_fit: bool,
+    /// `link-lost-after`: seconds a lost connection to another machine is
+    /// waited for while a client here is in its session, before the client is
+    /// moved to this machine's (0: waited for as long as it takes).
+    pub link_lost_after: u32,
     /// A frame flies to the pane the keys now go to: on selecting a pane,
     /// zooming, and switching windows or sessions. Drawn over content that
     /// is already in place, so nothing waits for it.
@@ -609,6 +613,7 @@ pub const SHOWABLE: &[&str] = &[
     "undo-kill-time",
     "keep-zoom",
     "link-fit",
+    "link-lost-after",
     "animation",
     "animation-time",
     "message-hop-limit",
@@ -751,6 +756,7 @@ impl Default for Options {
             undo_kill_time: 10,
             keep_zoom: true,
             link_fit: true,
+            link_lost_after: 30,
             animation: true,
             animation_time: 160,
             message_hop_limit: 8,
@@ -980,6 +986,7 @@ pub const KNOWN: &[&str] = &[
     "image-disk-limit",
     "keep-zoom",
     "link-fit",
+    "link-lost-after",
     "kitty-graphics",
     "link-agents-limit",
     "link-clone-dir",
@@ -1505,6 +1512,7 @@ impl Options {
             "log-history" => self.log_history = parse_bool(value)?,
             "keep-zoom" => self.keep_zoom = parse_bool(value)?,
             "link-fit" => self.link_fit = parse_bool(value)?,
+            "link-lost-after" => self.link_lost_after = ranged(name, value, 0, 3600, "seconds")?,
             "animation" => self.animation = parse_bool(value)?,
             "prefix-hint" => self.prefix_hint = parse_bool(value)?,
             "prefix-hint-delay" => {
@@ -1764,6 +1772,7 @@ impl Options {
             "log-history" => onoff(self.log_history),
             "keep-zoom" => onoff(self.keep_zoom),
             "link-fit" => onoff(self.link_fit),
+            "link-lost-after" => self.link_lost_after.to_string(),
             "animation" => onoff(self.animation),
             "animation-time" => self.animation_time.to_string(),
             "log-history-days" => self.log_history_days.to_string(),
@@ -1925,6 +1934,12 @@ mod tests {
         o.set("agent-pane-limit", "0").unwrap();
         assert_eq!(o.agent_pane_limit, 0);
         assert!(o.set("agent-pane-limit", "257").is_err());
+        // How long a lost connection to another machine is waited for.
+        assert_eq!(o.get("link-lost-after").as_deref(), Some("30"));
+        o.set("link-lost-after", "0").unwrap();
+        assert_eq!(o.link_lost_after, 0);
+        o.set("link-lost-after", "3600").unwrap();
+        assert!(o.set("link-lost-after", "3601").is_err() && o.set("link-lost-after", "soon").is_err());
     }
 
     /// Everything `show-options` lists has a value, and that value is

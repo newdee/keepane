@@ -573,7 +573,13 @@ zoom moved there included) changes it only when it is gone. A
 pane never moves between machines; pipe-pane, record, set-work-mode,
 set-cwd and save-session of one run on that machine (refused up to
 1.0.5), and so does closing any of its panes (up to 1.0.5 only one this
-machine made). Looking at it never resizes it there.
+machine made). Looking at it never resizes it there. When the connection
+to that machine is lost, its sessions stay here as last seen while it is
+tried again: a client in one is told at once, and after `link-lost-after`
+seconds (30; 0 waits as long as it takes) goes to this machine's session
+used last, told why, once a drop (one that goes back in stays; with no
+session here it stays, its last screen to read); an attach
+naming no session meanwhile goes to this machine's too, told why.
 They are not saved here, and a third machine does not see them through
 this one. `show-mirror` (`[host:port] [-t pane] [-J]`) lists the machines
 followed, one's sessions, or a pane's screen as kept here. In the chart
@@ -1061,6 +1067,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `sessions-dir` | *(data directory)*`/sessions` | Where sessions are saved. |
 | `window-size` | `latest` | Whose size a session takes: `latest`, `smallest`, `largest`, `manual`. |
 | `link-fit` | `on` | A window of another machine that is one pane takes this terminal's size while looked at here. |
+| `link-lost-after` | `30` | Seconds a lost connection to another machine is waited for, then its session's clients go to this machine's (0: as long as it takes). |
 | `default-terminal` | `xterm-256color` | `TERM` in panes on Linux and macOS. |
 | `pane-timestamps` | `off` | When each command ran, and how it went, at its line's end. |
 | `kitty-graphics` | `on` | Pictures programs send with kitty's protocol: shown where the terminal can, a label elsewhere. |

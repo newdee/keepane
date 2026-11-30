@@ -7557,3 +7557,26 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 5 | 代码正确性（读 diff）+ 测试 | 只读查询验证失败时走普通路径并记日志（只在伪造目标时发生，可接受）；`cid=None` 下各处理函数可用；远程时每次刷新最多两次往返。测试同上全过。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 878 + console 16 + e2e 208 = 1102（`docs/index.html`）。
+
+## 262. 远程连接断了：先提示，`link-lost-after` 秒后移回本机（1.4.0）
+
+用户 2026-11-30："按推荐来吧"（对 1.2.1 时报告的缺口：远程突然断网或崩溃时副本保留，停在里面的人看到冻住的画面、没有提示，attach 也回到它）。link.md 第 26 条。
+
+- **改动**：副本多记 `down_since`（第一次断开的时刻；重连失败的 `Connecting`/`Down` 不重置；连上才清）和 `moved_off`（这次断开是否已移过人）。第一次断开时给停在那台机器 session 里的客户端发状态栏提示；满 `link-lost-after` 秒（新选项，默认 30，0 一直等）移到本机最近用的 session 并弹框写原因（复用 `move_client`），每次断开只移一次；本机没有 session 时留在原处。`attach_back` 遇到上次所在的副本正断着，进本机并弹框（`mirror_lost`）。
+- **测试设计里的发现**：`b` 执行 `link-disconnect` 不会断开 `a` 对它的复制（第 21 条：断开是单向的），所以模拟"对方突然不答"要用 `link-allow --none`。被拒绝后要 60 秒才重试，端到端测试里恢复时用 `link-mirror` 立即重连；但它会新建副本对象，绕过"重连清标记"的代码，所以这一点改用 lib 测试在同一个副本对象上走真实的 `MirrorNews` 消息。
+- 新 bug 评估：副本被删的路径（1.2.0）不变；连接正常时不经过任何新代码；`link-lost-after 0` 回到原来的"一直等"。
+- 测试：e2e `a_lost_connection_tells_and_then_moves_the_client_here`（提示、移走、关框、切回不再移、attach 不进冻住的副本、恢复后 attach 回去、第二次断开再移）；lib `a_lost_connection_is_timed_from_its_first_drop_and_each_drop_moves_once`；选项范围单元测试。
+- 测试范围：按测试内容 grep（`link-mirror`、`link-allow`、`switch-client`、`attach`、`link-lost-after`）加名字（attach/machine/mirror/remote/lost/bare），27 个，`target/term-probe/scope-262.txt`；Windows lib 全部、console；Linux lib 过滤 `mirror link config optinfo man settings`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性 + 测试 | 选项被 `mirror_lost_due` 读、在设置面板和手册里（文字一致）、不在 `PERSONS`（不扩大 agent 的权限）；两个标记连上即清；提示只在第一次断开。fmt、`clippy exit 0`；Windows lib 878、e2e 27、console 16；Linux lib 211、e2e 27；全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异） | 5 个：不发提示、忽略 `moved_off`、attach 不看断开、选项当 0、连上不清 `moved_off`。前 4 个被杀（第 2 个先因 fmt 换行没找到原文，改脚本后被杀）；**第 5 个存活**：后果是重连后第二次断开不再移人，测试缺"第二次断开"。补进 e2e 后仍存活（`link-mirror` 新建副本对象，绕过了这行），改为 lib 测试走真实消息后被杀。 | 有发现，重新计数 |
+| 3 | 边界 + 测试 | 0（一直等）、本机没有 session、断开期间改选项。测试全过（Windows lib 879、e2e 27；Linux lib 212、e2e 27）。 | 干净（1/3） |
+| 4 | 可复现性（两个系统） | 2 个 e2e + lib：Windows 3 次全过（9.16–9.20 s），Linux 3 次 6/6（8.01–8.02 s）。 | 干净（2/3） |
+| 5 | 代码正确性 | **发现**：本机没有 session 时客户端留在冻住的副本里，手册却说一律移回本机。手册和注释写明"本机没有 session 时留在原处，最后的画面可读"。测试全过。 | 有发现，重新计数 |
+| 6 | 静态一致性（文档对代码）+ 测试 | 手册、两份 README、link.md 第 26 条与代码逐条一致；设置面板与手册同文（optinfo 测试）。测试全过。 | 干净（1/3） |
+| 7 | 机制通路存活（变异） | 最终代码上 5 个变异全部被杀；fmt、clippy 0。 | 干净（2/3） |
+| 8 | 可复现性（两个系统） | 3 个 e2e（含 bare、attach 回去）：Windows 3 次 9/9（9.16–9.23 s），Linux 3 次 9/9（8.02–9.01 s）。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 879 + console 16 + e2e 209 = 1104（`docs/index.html`）。

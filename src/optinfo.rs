@@ -138,6 +138,12 @@ pub const OPTIONS: &[OptInfo] = &[
         Bool,
         "A window of another machine that is one pane takes this terminal's size while looked at here.",
     ),
+    o(
+        "link-lost-after",
+        3,
+        Number(5),
+        "Seconds a lost connection to another machine is waited for, then its session's clients go to this machine's (0: as long as it takes).",
+    ),
     o("pane-timestamps", 3, Bool, "When each command ran, and how it went, at its line's end."),
     o(
         "kitty-graphics",

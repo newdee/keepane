@@ -121,6 +121,11 @@ pub(super) struct Mirror {
     /// The resize a border drag sent last, while it waits for its reply.
     drag: Option<u64>,
     state: State,
+    /// Since when the connection is lost (the first drop since it was
+    /// live; the tries to connect again leave it), and whether this drop
+    /// has moved the clients in its sessions here already (`link-lost-after`).
+    down_since: Option<Instant>,
+    moved_off: bool,
     /// The machine's shape as last told (its sessions are made from it).
     shape: Option<proto::Shape>,
     bytes_in: u64,
@@ -175,6 +180,7 @@ impl Server {
     /// from there. Nothing until this machine has paired with one.
     pub(super) fn mirror_peers(&mut self) {
         self.mirror_asks_due();
+        self.mirror_lost_due();
         if self.link.is_none() && !self.link_dir().join("authorized").exists() {
             return;
         }
@@ -359,6 +365,63 @@ impl Server {
         }
     }
 
+    /// The clients here in a session of machine `key`.
+    fn clients_of_machine(&self, key: &str) -> Vec<super::ClientId> {
+        self.clients
+            .values()
+            .filter(|c| {
+                c.session.and_then(|s| self.session(s)).and_then(|s| s.remote.as_ref()).is_some_and(|r| r.key == key)
+            })
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Why machine `key`'s connection is lost, while it is (its sessions
+    /// here are as last seen).
+    pub(super) fn mirror_lost(&self, key: &str) -> Option<String> {
+        let m = self.mirrors.get(key)?;
+        m.down_since?;
+        Some(match &m.state {
+            State::Down(why, _) => why.clone(),
+            _ => "trying to connect again".to_string(),
+        })
+    }
+
+    /// Connections lost for `link-lost-after` seconds: the clients in those
+    /// machines' sessions go to this machine's session used last, told why,
+    /// once a drop (one that goes back in is left there); with no session of
+    /// this machine's they stay, the last screen there to read.
+    fn mirror_lost_due(&mut self) {
+        let after = self.opts.link_lost_after;
+        if after == 0 {
+            return;
+        }
+        let due: Vec<(String, String)> = self
+            .mirrors
+            .iter_mut()
+            .filter(|(_, m)| {
+                !m.moved_off && m.down_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(u64::from(after)))
+            })
+            .map(|(key, m)| {
+                m.moved_off = true;
+                (key.clone(), m.addr.clone())
+            })
+            .collect();
+        for (key, addr) in due {
+            let why = self.mirror_lost(&key).unwrap_or_default();
+            let Ok(here) = self.resolve_session(None, None) else { continue };
+            for cid in self.clients_of_machine(&key) {
+                let name = self
+                    .clients
+                    .get(&cid)
+                    .and_then(|c| c.session)
+                    .and_then(|s| self.session(s))
+                    .map(|s| s.name.clone());
+                let said = format!("{} is not connected ({after} s): {why}", name.unwrap_or(addr.clone()));
+                self.move_client(cid, here, &said);
+            }
+        }
+    }
     /// Commands sent there and not answered in `REPLY_WAIT`: their askers
     /// are told (what became of them shows in the shape).
     fn mirror_asks_due(&mut self) {
@@ -482,12 +545,28 @@ impl Server {
                 // (`views_of_ended_feeds`), to be asked again.
                 (m.asked, m.asked_by, m.applied) = (None, None, false);
                 m.state = State::Live(Instant::now());
+                (m.down_since, m.moved_off) = (None, false);
             }
             MirrorNews::Down(why) => {
                 if !matches!(&m.state, State::Down(w, _) if *w == why) {
                     log::info!("link mirror {}: {why}", m.addr);
                 }
-                m.state = State::Down(why, Instant::now());
+                // The first drop since it was live: whoever is in its
+                // sessions is told, once (the tries again say nothing).
+                let first = m.down_since.is_none();
+                if first {
+                    m.down_since = Some(Instant::now());
+                }
+                let addr = m.addr.clone();
+                m.state = State::Down(why.clone(), Instant::now());
+                if first {
+                    let said =
+                        format!("{addr}: the connection is lost ({why}); trying again, its sessions as last seen");
+                    for cid in self.clients_of_machine(&key) {
+                        self.message(cid, &said);
+                    }
+                }
+                let Some(m) = self.mirrors.get_mut(&key) else { return };
                 // What was sent and not answered: what became of it shows
                 // when the connection is back (the shape says).
                 let why = format!("the connection to {} dropped: what became of it shows once it is back", m.addr);
@@ -780,6 +859,8 @@ impl Mirror {
             pictures_asked: HashMap::new(),
             drag: None,
             state: State::Connecting,
+            down_since: None,
+            moved_off: false,
             shape: None,
             bytes_in: 0,
             changes: 0,
@@ -1832,6 +1913,55 @@ mod tests {
         }
         let out = run(&mut s, "kill-session -a -t 10.0.0.2:7681/work", None);
         assert!(matches!(&out, Outcome::Error(e) if e.contains("only that machine can be the one session kept")));
+    }
+
+    /// A lost connection, step by step on one copy (it connects again by
+    /// itself): lost since its first drop, not since each try again; moved
+    /// off once `link-lost-after` is past; connected again, both forgotten,
+    /// so a second drop moves the clients again.
+    #[test]
+    fn a_lost_connection_is_timed_from_its_first_drop_and_each_drop_moves_once() {
+        let (mut s, _typed) = copying();
+        s.mirror_apply(KEY, snapshot(10, &[(1, "a", 1)])).unwrap();
+        live(&mut s);
+        s.opts.link_lost_after = 1;
+        let round = s.mirrors[KEY].round;
+        s.mirror_news(round, KEY.into(), MirrorNews::Down("early eof".into()));
+        let since = s.mirrors[KEY].down_since.expect("lost");
+        assert_eq!(s.mirror_lost(KEY).as_deref(), Some("early eof"));
+        // Tried again and refused: still lost since the first drop.
+        s.mirror_news(round, KEY.into(), MirrorNews::Connecting);
+        s.mirror_news(round, KEY.into(), MirrorNews::Down("refused".into()));
+        assert_eq!(s.mirrors[KEY].down_since, Some(since));
+        assert_eq!(s.mirror_lost(KEY).as_deref(), Some("refused"), "why as it is now");
+        // Not yet past: nothing; past: moved off, once.
+        s.mirror_lost_due();
+        assert!(!s.mirrors[KEY].moved_off);
+        s.mirrors.get_mut(KEY).unwrap().down_since = Some(Instant::now() - Duration::from_secs(2));
+        s.mirror_lost_due();
+        assert!(s.mirrors[KEY].moved_off);
+        // Connected again: forgotten; a second drop is timed and moves anew.
+        s.mirror_news(
+            round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: true, views: true, version: "1.3.0".into() },
+        );
+        assert_eq!((s.mirrors[KEY].down_since, s.mirrors[KEY].moved_off, s.mirror_lost(KEY)), (None, false, None));
+        s.mirror_news(round, KEY.into(), MirrorNews::Down("early eof".into()));
+        s.mirrors.get_mut(KEY).unwrap().down_since = Some(Instant::now() - Duration::from_secs(2));
+        s.mirror_lost_due();
+        assert!(s.mirrors[KEY].moved_off, "a second drop moves again");
+        // 0: waited for as long as it takes.
+        s.mirror_news(
+            round,
+            KEY.into(),
+            MirrorNews::Live { commands: true, keys: true, views: true, version: "1.3.0".into() },
+        );
+        s.opts.link_lost_after = 0;
+        s.mirror_news(round, KEY.into(), MirrorNews::Down("early eof".into()));
+        s.mirrors.get_mut(KEY).unwrap().down_since = Some(Instant::now() - Duration::from_secs(3600));
+        s.mirror_lost_due();
+        assert!(!s.mirrors[KEY].moved_off);
     }
 
     /// What the board reads of a pane there (its events, its agent's trace,

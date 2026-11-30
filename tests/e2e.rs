@@ -17785,3 +17785,94 @@ async fn the_board_reads_another_machines_pane_there() {
     b.cli(&["kill-server"]).await;
     let _ = std::fs::remove_dir_all(&there_dir);
 }
+
+/// A connection to another machine lost (that machine stops answering, as
+/// a network that goes away) keeps its copy, as last seen, to come back to:
+/// a client in its session is told at once, and after `link-lost-after`
+/// seconds goes to this machine's session, told why (once a drop: one that
+/// goes back in stays); an attach meanwhile does not go back into it, and
+/// once it is back an attach does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_connection_tells_and_then_moves_the_client_here() {
+    let _dir = link_test_dir();
+    let a = Harness::start("losta").await;
+    let b = Harness::start("lostb").await;
+    let mut c = a.connect().await;
+    c.attach(&["new", "-s", "wa"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    b.cli(&["new", "-d", "-s", "wb"]).await;
+    b.wait_capture("wb:0", "shell prompt", |t| t.contains("keepane>")).await;
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    assert_eq!(a.cli(&["set", "-g", "link-lost-after", "1"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    let there = format!("{addr_b}/wb");
+    a.wait_for_cli("its session here", &["has-session", "-t", &there], |code, _| code == 0).await;
+    let status = |s: &vt100::Screen| s.rows(0, COLS).nth(ROWS as usize - 1).unwrap();
+    let in_wb = |s: &vt100::Screen| status(s).contains(&format!("wb@{addr_b}"));
+    let switch_there = async |c: &mut Conn| {
+        c.prefix(':').await;
+        c.type_str(&format!("switch-client -t {there}")).await;
+        c.enter().await;
+        c.wait_for("in that machine's session", in_wb).await;
+    };
+    switch_there(&mut c).await;
+
+    // That machine stops answering this one (all of it taken back there: the
+    // connection ends, and is refused when tried again): its copy stays, as
+    // last seen.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--none"]).await.0, 0);
+    c.wait_for("told at once", |s| s.contents().contains("the connection is lost")).await;
+    assert_eq!(a.cli(&["has-session", "-t", &there]).await.0, 0, "kept to come back to");
+    // A second later: here, told why; a key puts that away.
+    c.wait_for("moved here, told why", |s| {
+        let t = s.contents();
+        t.contains(&format!("wb@{addr_b} is not connected (1 s)")) && t.contains("This is wa")
+    })
+    .await;
+    c.type_str("x").await;
+    c.wait_for("put away, here", |s| !s.contents().contains("is not connected") && status(s).contains("wa")).await;
+    // Back in by hand: left there (once a drop).
+    switch_there(&mut c).await;
+    let settled = Instant::now() + Duration::from_millis(2500);
+    c.wait_for("a while", |_| Instant::now() > settled).await;
+    assert!(in_wb(c.screen.screen()), "not moved again: {}", c.screen.screen().contents());
+    // An attach meanwhile: here, told why, not into the copy as last seen.
+    c.prefix('d').await;
+    assert_eq!(c.wait_detached().await, "detached");
+    let mut c = a.connect().await;
+    c.attach(&["attach"]).await;
+    c.wait_for("here, told why", |s| {
+        let t = s.contents();
+        t.contains(&format!("wb@{addr_b} is not here now")) && t.contains("This is wa")
+    })
+    .await;
+    c.type_str("x").await;
+    c.wait_for("put away", |s| !s.contents().contains("is not here now")).await;
+    // Back where it was, once the connection is back.
+    switch_there(&mut c).await;
+    // (A refused connection is tried again only now and then: asked at once.)
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    a.wait_for_cli("live again", &["show-mirror"], |_, out| out.contains("live")).await;
+    c.prefix('d').await;
+    assert_eq!(c.wait_detached().await, "detached");
+    let mut c = a.connect().await;
+    c.attach(&["attach"]).await;
+    c.wait_for("back there", in_wb).await;
+    assert!(!c.screen.screen().contents().contains("not here now"));
+    // Lost again, a second drop: told and moved again.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--none"]).await.0, 0);
+    c.wait_for("moved again", |s| s.contents().contains(&format!("wb@{addr_b} is not connected (1 s)"))).await;
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
+}

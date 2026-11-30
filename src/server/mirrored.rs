@@ -383,7 +383,7 @@ impl Server {
     }
 
     /// Client `cid` put in session `to`, `said` shown over it until a key.
-    fn move_client(&mut self, cid: super::ClientId, to: SessionId, said: &str) {
+    pub(super) fn move_client(&mut self, cid: super::ClientId, to: SessionId, said: &str) {
         let name = self.session(to).map(|s| s.name.clone()).unwrap_or_default();
         let Some(c) = self.clients.get_mut(&cid) else { return };
         c.session = Some(to);
@@ -421,12 +421,17 @@ impl Server {
             }
             None => self.sessions.iter().find(|s| s.id == p.sid && s.remote.is_none()),
         };
-        if let Some(s) = now {
+        // There, unless its machine's connection is lost: a copy as last seen
+        // is not where to go back to (said, as for one gone).
+        let lost = p.remote.as_ref().and_then(|(key, _)| self.mirror_lost(key));
+        if let Some(s) = now
+            && lost.is_none()
+        {
             return Ok(s.id);
         }
         let sid = here(self).or_else(|e| self.sessions.first().map(|s| s.id).ok_or(e))?;
         if p.remote.is_some() {
-            let why = p.gone.unwrap_or_else(|| "its machine is not connected".to_string());
+            let why = lost.or(p.gone).unwrap_or_else(|| "its machine is not connected".to_string());
             let name = self.session(sid).map(|s| s.name.clone()).unwrap_or_default();
             self.attach_note =
                 Some((cid, format!("{} is not here now: {why}\nThis is {name}; any key closes this.", p.name)));

@@ -541,7 +541,7 @@ keepane delete-saved old    # 不要了
 keepane save-session -a     # 现在就把每个 session 各存一遍（prefix C-s 也是这样）
 ```
 
-直接运行 `keepane` 也会接着用：有 session 在跑，就回到上次所在的那个（别的机器的 session 也算：在那里按 `C-b d`，回来还在那里；那台机器已经不在了，就进本机最近用的，并弹框说明原因，按任意键关掉）；一个都没在跑，就把存档全恢复出来（手动 kill 掉的除外），进最近存的那个；什么都没有才新开一个（`keepane new` 总是新开）。所以反复打开 keepane 不会攒下一堆空 session，下次恢复时也不会冒出来。
+直接运行 `keepane` 也会接着用：有 session 在跑，就回到上次所在的那个（别的机器的 session 也算：在那里按 `C-b d`，回来还在那里；那台机器已经不在了、或者连接断了，就进本机最近用的，并弹框说明原因，按任意键关掉；正停在这种 session 里时，连接一断先在状态栏提示，`link-lost-after` 秒（默认 30）后还没连上，就移到本机 session）；一个都没在跑，就把存档全恢复出来（手动 kill 掉的除外），进最近存的那个；什么都没有才新开一个（`keepane new` 总是新开）。所以反复打开 keepane 不会攒下一堆空 session，下次恢复时也不会冒出来。
 
 恢复出来的是布局、每个 pane 的启动命令、所在目录，还有每块屏幕上最后 `save-history` 行（默认 500 行；`set -g save-history all` 把整段 scrollback 连颜色一起存下来）的输出。程序当时跑到哪是回不来的，谁也做不到。存档是自动的：布局一变就存，pane 上的文字每 30 秒存一次，Windows 关机、重启、注销时再整个存一遍（server 会把关机拖住那一瞬间）；Linux 和 macOS 上 server 收到 SIGTERM 或 SIGHUP 时也一样。关机时 Windows 可能先结束 pane 里的程序、后通知 keepane：被系统这样结束的 pane 在窗口里留 10 秒，存档里就还有它；10 秒内没有关机就照常关掉。存档的窗口或 pane 和上一次不同时，上一次的存档会留一份（`名字-….json.prev`），`keepane resume --prev work` 能把它找回来（先关掉正在跑的 work）。`kill-session` 会把这个 session 的存档挪到一边：下次启动和直接运行 `keepane` 时它都不会自己回来，`resume` 或 `resume 名字` 仍能找回，`list-saved` 会标出它是被 kill 的。server 一启动就会自己恢复所有保存的 session，不管是怎么启动的（`keepane`、`keepane new -s x`、登录自启动），所以不会在存档旁边另起一个同名的新 session：`work` 有存档时，`keepane new -s work` 会说它已存在（加 `-A` 就进入它）。`set -g restore-on-start off` 改为只在 `resume` 时恢复；不想存就 `set -g autosave off`；`sessions-dir` 可以换目录。
 
