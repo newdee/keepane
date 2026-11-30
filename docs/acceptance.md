@@ -7533,5 +7533,6 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 1 | 静态一致性 + 测试 | 视口偏移只在鼠标处理（3 处）和 `refresh-client` 平移里用；平移只在有视口时有意义，没视口的下一帧清零。fmt、`clippy exit 0`；Windows lib 875、e2e 31、console 16；Linux lib 88、e2e 31（新测试在 Linux 也过）；全过。 | 干净（1/3） |
 | 2 | 机制通路存活（变异）+ 测试 | 最终代码上去掉 `view_y` 清零：新 e2e 失败，被杀。测试同上全过。 | 干净（2/3） |
 | 3 | 可复现性（两个系统） | 新 e2e 与两个副本测试：Windows 3 次 9/9（6.97–7.28 s），Linux 3 次 9/9（6.38–6.58 s）；fmt、clippy 0。 | 干净（3/3），验收通过 |
+| CI | （1.2.1 的提交，Windows）| `an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gone`（1.2.0 加的）在 "its copy gone" 超时；本机加固（先等 `b` 的端口关闭）后第 3 次仍失败。**原因**：连接断开时 `a` 不删副本，标为断开并重连（`mirror_task`，有意的设计）；副本消失只靠 `b` 的 `kill-server` 先发出"session 没了"，和连接断开竞速。测试改用 `link-disconnect`（一定删副本，正是 1.2.0 实现的行为），并断言弹框写出原因（disconnected）、结尾关掉 `b`。两个系统各连跑 3 次 6/6。**暴露的产品缺口**（另记，待用户定）：远程突然断网或崩溃时副本留着，停在里面的人看到冻住的画面、没有弹框，下次 attach 也会回到它。 | 测试修正；缺口待定 |
 
 发版计数：Windows lib 875 + console 16 + e2e 207 = 1098（`docs/index.html`）。

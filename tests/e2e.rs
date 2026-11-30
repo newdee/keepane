@@ -8959,7 +8959,10 @@ async fn an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gon
     switch_there(&mut c).await;
     c.prefix('d').await;
     assert_eq!(c.wait_detached().await, "detached");
-    b.cli(&["kill-server"]).await;
+    // That machine away (disconnected here: its copy goes at once; a
+    // kill-server there races its sessions' end against the connection's,
+    // and a dropped connection keeps the copy to come back to).
+    assert_eq!(a.cli(&["link-disconnect", &addr_b]).await.0, 0);
     a.wait_for_cli("its copy gone", &["has-session", "-t", &there], |code, _| code != 0).await;
     // An attach then: here, and told why it is not back there.
     let mut c = a.connect().await;
@@ -8970,6 +8973,7 @@ async fn an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gon
     })
     .await;
     // Why, as it went (not the word for a machine never heard of).
+    assert!(c.screen.screen().contents().contains("disconnected"), "{}", c.screen.screen().contents());
     let said = c.screen.screen().contents();
     assert!(!said.contains("its machine is not connected"), "the reason it went: {said}");
     c.type_str("x").await;
@@ -8982,6 +8986,7 @@ async fn an_attach_goes_back_to_another_machines_session_and_says_when_it_is_gon
     c.wait_for("here", |s| status(s).contains("wa")).await;
     assert!(!c.screen.screen().contents().contains("not here now"));
     a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
 }
 
 /// A session is of one machine and is under that machine alone
