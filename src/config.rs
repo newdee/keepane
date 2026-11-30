@@ -13,6 +13,10 @@ pub struct Options {
     /// Full command line overriding `default_shell` when non-empty.
     pub default_command: Vec<String>,
     pub mouse: bool,
+    /// `copy-on-release`: a selection dragged with the mouse is copied when
+    /// the button goes up (on), or kept for a right click, Enter or `y` to
+    /// copy, Shift+click or the copy-mode keys to make it longer (off).
+    pub copy_on_release: bool,
     pub history_limit: usize,
     pub status: bool,
     pub status_top: bool,
@@ -550,6 +554,7 @@ pub const SHOWABLE: &[&str] = &[
     "default-shell",
     "default-command",
     "mouse",
+    "copy-on-release",
     "history-limit",
     "status",
     "status-position",
@@ -661,6 +666,7 @@ impl Default for Options {
             default_shell: crate::platform::shell::default_shell(),
             default_command: Vec::new(),
             mouse: true,
+            copy_on_release: true,
             history_limit: 5000,
             status: true,
             status_top: false,
@@ -1005,6 +1011,7 @@ pub const KNOWN: &[&str] = &[
     "monitor-bell",
     "monitor-silence",
     "mouse",
+    "copy-on-release",
     "notify",
     "pane-active-border-style",
     "pane-base-index",
@@ -1094,6 +1101,7 @@ const BOOLEAN: &[&str] = &[
     "pane-timestamps",
     "monitor-bell",
     "mouse",
+    "copy-on-release",
     "prefix-hint",
     "remain-on-exit",
     "restore-on-start",
@@ -1365,6 +1373,7 @@ impl Options {
             "default-shell" => self.default_shell = value.to_string(),
             "default-command" => self.default_command = crate::words::tokenize(value)?,
             "mouse" => self.mouse = parse_bool(value)?,
+            "copy-on-release" => self.copy_on_release = parse_bool(value)?,
             "history-limit" => self.history_limit = value.parse().map_err(|_| format!("bad number '{value}'"))?,
             "status" => {
                 self.status = match value {
@@ -1721,6 +1730,7 @@ impl Options {
             "default-shell" => self.default_shell.clone(),
             "default-command" => self.default_command.join(" "),
             "mouse" => onoff(self.mouse),
+            "copy-on-release" => onoff(self.copy_on_release),
             "history-limit" => self.history_limit.to_string(),
             "status" => onoff(self.status),
             "status-position" => if self.status_top { "top" } else { "bottom" }.into(),

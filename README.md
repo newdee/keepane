@@ -962,7 +962,11 @@ through to programs that ask for mouse events; `send-keys WheelUp` (or
 the normal screen, where the wheel scrolls keepane's own history). Drag to
 select text; it is copied to the Windows clipboard on release, wherever the
 pointer is let go, and a right click pastes the clipboard into the pane, as
-the terminal itself would. Dragged to the pane's top or bottom row, or past
+the terminal itself would. With `set -g copy-on-release off` a selection
+stays when let go, to copy by hand: a right click, Enter or `y` copies it,
+Shift+click (or the copy-mode keys) makes it longer, so a long one can be
+dragged in more than one go, and Esc lets it go; a right click with nothing
+selected still pastes. Dragged to the pane's top or bottom row, or past
 it, the pane scrolls while the pointer stays there, so a selection can take
 more than the screen holds. A selection copies the columns it covers: a
 Chinese character, two columns wide, is copied whole.

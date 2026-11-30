@@ -908,6 +908,92 @@ async fn mouse_selects_pane_and_copy_mode_scrolls() {
     h.cli(&["kill-server"]).await;
 }
 
+/// `copy-on-release off`: a drag let go keeps its selection, copied by
+/// nothing until Enter, `y` or a right click; Shift+click makes it longer
+/// (a selection made in two goes); a right click with nothing selected still
+/// pastes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_kept_is_copied_by_hand_and_made_longer() {
+    let h = Harness::start("dragkeep").await;
+    let mut c = h.connect().await;
+    c.attach(&["new", "-s", "k"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    assert_eq!(h.cli(&["set", "-g", "copy-on-release", "off"]).await.0, 0);
+    c.type_str(&prints("first-part-111")).await;
+    c.enter().await;
+    c.wait_for("the first line", |s| s.contents().matches("first-part-111").count() >= 2).await;
+    c.type_str(&prints("second-part-222")).await;
+    c.enter().await;
+    c.wait_for("the second line", |s| s.contents().matches("second-part-222").count() >= 2).await;
+    h.cli(&["set-buffer", "nothing-yet"]).await;
+    // The printed rows (not the typed ones): the last of each.
+    let at = |c: &Conn, word: &str| -> (u16, u16) {
+        (0..ROWS)
+            .rev()
+            .find_map(|r| {
+                let line: String = c.screen.screen().rows(0, COLS).nth(r as usize).unwrap_or_default();
+                if line.trim_start() != line || !line.starts_with(word) {
+                    return None;
+                }
+                Some((r, 0))
+            })
+            .unwrap_or_else(|| panic!("{word} on screen:\n{}", c.screen.screen().contents()))
+    };
+    let (r1, _) = at(&c, "first-part-111");
+    let (r2, _) = at(&c, "second-part-222");
+    let m = |x: u16, y: u16, buttons: u32, flags: u32, shift: bool| MouseRecord {
+        x: x as i16,
+        y: y as i16,
+        buttons,
+        ctrl: if shift { SHIFT_PRESSED } else { 0 },
+        flags,
+    };
+    let buffer = async || h.cli(&["show-buffer"]).await.1;
+    let lit = |s: &vt100::Screen, row: u16| (0..COLS).any(|x| s.cell(row, x).is_some_and(|cl| cl.inverse()));
+    // A drag over "first-part", let go: kept, lit, not copied.
+    c.send(ClientMsg::Mouse(m(0, r1, 1, 0, false))).await;
+    c.send(ClientMsg::Mouse(m(5, r1, 1, 1, false))).await;
+    c.send(ClientMsg::Mouse(m(9, r1, 1, 1, false))).await;
+    c.send(ClientMsg::Mouse(m(9, r1, 0, 0, false))).await;
+    c.wait_for("told how it is copied", |s| s.contents().contains("right click, Enter or y copies it")).await;
+    let settled = Instant::now() + Duration::from_millis(400);
+    c.wait_for("a moment", |_| Instant::now() > settled).await;
+    assert!(lit(c.screen.screen(), r1), "still lit:\n{}", c.screen.screen().contents());
+    assert_eq!(buffer().await.trim(), "nothing-yet", "not copied on release");
+    // Shift+click on the second line: it goes on to there; Enter copies both.
+    c.send(ClientMsg::Mouse(m(10, r2, 1, 0, true))).await;
+    c.send(ClientMsg::Mouse(m(10, r2, 0, 0, true))).await;
+    c.wait_for("lit to the second line", |s| lit(s, r2)).await;
+    assert_eq!(buffer().await.trim(), "nothing-yet");
+    c.enter().await;
+    h.wait_for_cli("copied by Enter", &["show-buffer"], |_, out| {
+        out.contains("first-part-111") && out.contains("second-part")
+    })
+    .await;
+    c.wait_for("let go", |s| !lit(s, r1)).await;
+    // A right click copies what is selected (and pastes nothing).
+    c.send(ClientMsg::Mouse(m(0, r2, 1, 0, false))).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 1, 1, false))).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 0, 0, false))).await;
+    c.wait_for("lit", |s| lit(s, r2)).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 2, 0, false))).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 0, 0, false))).await;
+    h.wait_for_cli("copied by a right click", &["show-buffer"], |_, out| out.trim() == "second-").await;
+    // y copies too.
+    c.send(ClientMsg::Mouse(m(0, r1, 1, 0, false))).await;
+    c.send(ClientMsg::Mouse(m(4, r1, 1, 1, false))).await;
+    c.send(ClientMsg::Mouse(m(4, r1, 0, 0, false))).await;
+    c.wait_for("lit", |s| lit(s, r1)).await;
+    c.type_str("y").await;
+    h.wait_for_cli("copied by y", &["show-buffer"], |_, out| out.trim() == "first").await;
+    // Nothing selected: a right click pastes, as ever.
+    c.wait_for("let go", |s| !lit(s, r1)).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 2, 0, false))).await;
+    c.send(ClientMsg::Mouse(m(6, r2, 0, 0, false))).await;
+    c.wait_for("pasted at the prompt", |s| s.contents().lines().any(|l| l.contains("keepane>") && l.contains("first")))
+        .await;
+    h.cli(&["kill-server"]).await;
+}
 /// A drag over a shell's text selects it and copies it on release (the
 /// paste buffer gets it); a plain click selects nothing.
 #[tokio::test(flavor = "multi_thread")]

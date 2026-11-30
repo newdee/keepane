@@ -120,6 +120,12 @@ pub const OPTIONS: &[OptInfo] = &[
     o("prefix-hint-delay", 2, Number(100), "Milliseconds before that panel shows (0: at once)."),
     // 4 Windows and panes
     o("mouse", 3, Bool, "Clicks select panes and windows, drag resizes, the wheel scrolls."),
+    o(
+        "copy-on-release",
+        3,
+        Bool,
+        "A selection dragged with the mouse is copied when let go (off: kept for a right click, Enter or y).",
+    ),
     o("history-limit", 3, Number(1000), "Lines of scrollback a pane keeps."),
     o("base-index", 3, Number(1), "The first window's number."),
     o("pane-base-index", 3, Number(1), "The first pane's number."),

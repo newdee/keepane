@@ -1012,6 +1012,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `default-shell` | `pwsh` on Windows, else `$SHELL` (or `/bin/sh`) | What a new pane runs when no program is given. |
 | `default-command` | empty | A whole command line that replaces `default-shell` when set. |
 | `mouse` | `on` | Clicks select panes and windows, drag resizes, the wheel scrolls. |
+| `copy-on-release` | `on` | A selection dragged with the mouse is copied when let go (off: kept for a right click, Enter or y). |
 | `history-limit` | `5000` | Lines of scrollback a pane keeps. |
 | `status` | `on` | The status line. |
 | `status-position` | `bottom` | `top` or `bottom`. |

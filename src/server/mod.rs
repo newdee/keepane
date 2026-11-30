@@ -10137,21 +10137,7 @@ impl Server {
                 self.search_in_copy_mode(cid, pid, &pattern, back, false);
             }
             (KeyCode::Enter, _, _) | (KeyCode::Char('y'), false, false) | (KeyCode::Char('w'), true, _) => {
-                if c.anchor.is_some() {
-                    match copy_selection(p) {
-                        Ok((n, text, clipboard)) => {
-                            // Both places, as tmux with set-clipboard does:
-                            // a new paste buffer and the Windows clipboard.
-                            self.set_buffer(None, &text, false);
-                            let note = clipboard.map(|e| format!(" ({e})")).unwrap_or_default();
-                            self.message(cid, &format!("copied {n} characters{note}"));
-                        }
-                        Err(e) => self.message(cid, &e),
-                    }
-                }
-                if let Some(p) = self.find_pane_mut(pid) {
-                    exit_copy_mode(p);
-                }
+                self.copy_and_leave(cid, pid);
             }
             _ => {}
         }
@@ -10410,10 +10396,15 @@ impl Server {
             }
             return;
         }
-        // Right click pastes the clipboard, as the terminal itself would
-        // were the mouse not ours (Windows Terminal, conhost); copy mode
-        // ends first, the text is for the program, not the scrollback.
+        // Right click copies what is selected (a selection kept: Windows
+        // Terminal's way); with nothing selected it pastes the clipboard, as
+        // the terminal itself would were the mouse not ours; copy mode ends
+        // first, the text is for the program, not the scrollback.
         if pressed & BTN_RIGHT != 0 {
+            if pane.copy.as_ref().is_some_and(|c| c.anchor.is_some() && !c.dragging) {
+                self.copy_and_leave(cid, pid);
+                return;
+            }
             if in_copy {
                 exit_copy_mode(pane);
             }
@@ -10422,6 +10413,17 @@ impl Server {
             {
                 self.message(cid, &e);
             }
+            return;
+        }
+        // Shift+click on a selection kept: it goes on to here (its start
+        // kept), and a drag from here goes on with it.
+        if pressed & BTN_LEFT != 0 && shift && pane.copy.as_ref().is_some_and(|c| c.anchor.is_some()) {
+            let (cols, rows) = (pane.cols, pane.rows);
+            let c = pane.copy.as_mut().unwrap();
+            c.cx = px.min(cols - 1);
+            c.cy = py.min(rows - 1);
+            c.dragging = true;
+            self.clients.get_mut(&cid).unwrap().selecting = Some(Selecting { pane: pid, edge: 0, ticking: false });
             return;
         }
         if pressed & BTN_LEFT != 0 {
@@ -10510,8 +10512,9 @@ impl Server {
     }
 
     /// A drag let go: what it covers is copied (to a paste buffer and the
-    /// clipboard), or, when it covers nothing (a plain click), copy mode
-    /// just ends.
+    /// clipboard; with `copy-on-release` off it stays, for a right click,
+    /// Enter or `y` to copy and Shift+click or the copy-mode keys to make it
+    /// longer), or, when it covers nothing (a plain click), copy mode just ends.
     fn finish_selection(&mut self, cid: ClientId, sid: SessionId, pid: PaneId) {
         let Some(pane) = self.session_mut(sid).and_then(|s| s.window_mut()).and_then(|w| w.pane_mut(pid)) else {
             return;
@@ -10523,15 +10526,29 @@ impl Server {
             exit_copy_mode(pane);
             return;
         }
-        match copy_selection(pane) {
-            Ok((n, text, clipboard)) => {
-                self.set_buffer(None, &text, false);
-                let note = clipboard.map(|e| format!(" ({e})")).unwrap_or_default();
-                self.message(cid, &format!("copied {n} characters{note}"));
-            }
-            Err(e) => self.message(cid, &e),
+        if !self.opts.copy_on_release {
+            self.message(cid, "selected: right click, Enter or y copies it; Shift+click goes on; Esc lets it go");
+            return;
         }
-        if let Some(p) = self.session_mut(sid).and_then(|s| s.window_mut()).and_then(|w| w.pane_mut(pid)) {
+        self.copy_and_leave(cid, pid);
+    }
+
+    /// What pane `pid`'s copy mode has selected, copied (to a paste buffer
+    /// and the clipboard, as tmux with set-clipboard does), and copy mode
+    /// ended; nothing selected: it just ends.
+    fn copy_and_leave(&mut self, cid: ClientId, pid: PaneId) {
+        let Some(p) = self.find_pane_mut(pid) else { return };
+        if p.copy.as_ref().is_some_and(|c| c.anchor.is_some()) {
+            match copy_selection(p) {
+                Ok((n, text, clipboard)) => {
+                    self.set_buffer(None, &text, false);
+                    let note = clipboard.map(|e| format!(" ({e})")).unwrap_or_default();
+                    self.message(cid, &format!("copied {n} characters{note}"));
+                }
+                Err(e) => self.message(cid, &e),
+            }
+        }
+        if let Some(p) = self.find_pane_mut(pid) {
             exit_copy_mode(p);
         }
     }

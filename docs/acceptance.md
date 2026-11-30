@@ -7600,3 +7600,21 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 1 | 静态 + 全量测试（所有产物都重编了） | fmt、`clippy exit 0`；Windows lib 879、console 16、e2e 209，全过。 | 干净（1/3） |
 | 2 | 机制通路存活 + Linux | 临时单元测试抓回溯：每帧带 `at .\src\lib.rs:50` 这样的文件和行号，panic 位置 `src\lib.rs:56:77`；测试代码已撤。Linux 干净编译：fmt、clippy 0，lib 863、e2e 27 全过，`~/keepane-target/debug` 8.0 GB（含 clippy 产物，无基线，只记录）。 | 干净（2/3） |
 | 3 | 可复现性 | 再次清空重编：2.39 GB、2875 个文件、46 s，与第一次一致；lib 879 全过；C 盘可用 577.3 GB。 | 干净（3/3），验收通过 |
+
+## 264. 鼠标选中可以手动复制：`copy-on-release`（1.5.0）
+
+用户 2026-11-30："每次用鼠标选中一段文字，还没按右键，立马选中就消失了，已经复制了"；"有时候我都没有划完，立马就消失了"；"我希望选中之后，等我按完鼠标右键或者按完回车键之后再复制，或者按完Y键再复制"；澄清"划不了那么长，所以想停下来，再继续复制……配置成可选择的，松开即复制，或者说手动触发复制"；"默认 on 吧，改吧"。
+
+- **原因**：松手即复制并退出（`finish_selection`，照搬 tmux），回车和 `y` 本来能复制但轮不到；右键是粘贴。"没划完就消失"不是 bug，是想分几次划。
+- **改动**：新选项 `copy-on-release`（默认 `on`，行为不变）。`off`：松手只结束拖动，选区保留并提示怎么复制；右键、回车、`y` 复制（共用 `copy_and_leave`）；Shift+点击把终点移到点击处、可接着拖（起点不动）；Esc 放弃。右键在有保留选区时只复制不粘贴（两种模式都如此），没有选区照旧粘贴。
+- 新 bug 评估：默认 `on` 时松手走 `copy_and_leave`，步骤与原代码相同；`on` 模式下松手后复制模式已结束，右键照旧粘贴。唯一变化：`on` 模式下用复制模式按键做出的选区，右键现在复制（原来粘贴），写进发版说明。设置面板两个测试的期望随新条目更新（框内顺序、过滤结果）。
+- 测试：e2e `a_selection_kept_is_copied_by_hand_and_made_longer`（松手不复制且高亮、Shift+点击延到第二行、回车复制两行、右键复制、`y` 复制、无选区右键粘贴）；`on` 由原有拖选测试守着；选项与设置面板单元测试。
+- 测试范围：按测试内容 grep（`MouseRecord`、`ClientMsg::Mouse`、`copy-mode`、`show-buffer`、`set-buffer`、`paste-buffer`、`copy-on-release`）加名字（drag/copy/paste/select/mouse/wheel），28 个，`target/term-probe/scope-264.txt`；Windows lib 全部、console；Linux lib 过滤 `config optinfo man settings server::tests`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态一致性 + 测试 | 默认路径与原代码等价；右键只在有保留选区且不在拖动时复制；Shift+点击只在有选区时生效。fmt、`clippy exit 0`；Windows lib 879、e2e 28、console 16；Linux lib 173、e2e 28；全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异） | 4 个：`off` 也松手即复制、`on` 也保留（原有拖选测试失败）、右键不复制、Shift+点击不延伸，4/4 被杀。 | 干净（2/3） |
+| 3 | 可复现性（两个系统） | 3 个拖选 e2e：Windows 3 次 9/9（1.51–2.25 s），Linux 3 次 9/9（1.33–1.63 s）；fmt、clippy 0。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 879 + console 16 + e2e 210 = 1105（`docs/index.html`）。

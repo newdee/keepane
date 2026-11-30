@@ -461,7 +461,7 @@ fn the_boxes_stay_where_they_are() {
     assert_eq!(b.grid(), before, "a filter moves no box");
     let screen = read(&b);
     assert_eq!(screen.matches("no match").count(), 8, "{screen}");
-    assert_eq!(b.items(3).iter().map(|it| b.cells(*it, false).1).collect::<Vec<_>>(), vec!["mouse"]);
+    assert_eq!(b.items(3).iter().map(|it| b.cells(*it, false).1).collect::<Vec<_>>(), vec!["mouse", "copy-on-release"]);
     b.key(special(KeyCode::Escape));
     assert!(b.filter.is_empty(), "Esc clears the filter");
     // Zoom and back: the same option picked.
@@ -510,7 +510,7 @@ fn the_mouse_picks_and_zooms() {
     let (_, r) = b.grid()[3];
     let click = |x: usize, y: usize| MouseRecord { x: x as i16, y: y as i16, buttons: 1, ctrl: 0, flags: 0 };
     b.mouse(&click(r.x + 3, r.y + 2));
-    assert_eq!((b.group, b.picked().unwrap().name), (3, "history-limit"), "the second line of box 4");
+    assert_eq!((b.group, b.picked().unwrap().name), (3, "copy-on-release"), "the second line of box 4");
     b.mouse(&MouseRecord {
         x: r.x as i16 + 3,
         y: r.y as i16 + 2,
@@ -518,7 +518,7 @@ fn the_mouse_picks_and_zooms() {
         ctrl: 0,
         flags: 0x4,
     });
-    assert_eq!(b.picked().unwrap().name, "base-index");
+    assert_eq!(b.picked().unwrap().name, "history-limit", "a line down");
     b.mouse(&click(r.x + 3, r.y));
     assert!(b.zoom);
     b.mouse(&click(5, 1));
