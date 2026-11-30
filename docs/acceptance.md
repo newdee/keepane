@@ -7580,3 +7580,22 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 8 | 可复现性（两个系统） | 3 个 e2e（含 bare、attach 回去）：Windows 3 次 9/9（9.16–9.23 s），Linux 3 次 9/9（8.02–9.01 s）。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 879 + console 16 + e2e 209 = 1104（`docs/index.html`）。
+
+## 263. 调试版只留行号：`debug = "line-tables-only"`，依赖库不留
+
+用户 2026-11-30："cargo toml要不要加上 line-tables-only"；看过建议后："line-tables-only 加上吧"。起因：C 盘被 `target` 占满（`target\debug` 126 GB），清理后一天内又长到 7.8 GB。
+
+- **改动**：`Cargo.toml` 加 `[profile.dev] debug = "line-tables-only"` 和 `[profile.dev.package."*"] debug = false`。测试 profile 继承 dev，CI 一并受益；发布版本来就不带调试信息，不变。程序行为不变，不发版。
+- **代价**：调试器里看不到变量；这个项目排错靠测试和日志，不用调试器。回溯和 panic 位置照旧（下表第 2 项）。
+- **说明**：126 GB 的主因是长期不清理（换依赖、变异测试留下的旧产物），这个设置让每份变小、积累变慢，代替不了定期清理。
+
+| 项 | 完整调试信息（原默认） | line-tables-only |
+|---|---|---|
+| 干净编译后 `target\debug`（`cargo build --all-targets`，Windows） | 4.60 GB（`.pdb` 1.03 GB），2875 个文件 | 2.39 GB（`.pdb` 0.48 GB），2875 个文件，**−48%** |
+| 完整编译耗时 | 53 s | 44 s、46 s（两次），约 −15% |
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 静态 + 全量测试（所有产物都重编了） | fmt、`clippy exit 0`；Windows lib 879、console 16、e2e 209，全过。 | 干净（1/3） |
+| 2 | 机制通路存活 + Linux | 临时单元测试抓回溯：每帧带 `at .\src\lib.rs:50` 这样的文件和行号，panic 位置 `src\lib.rs:56:77`；测试代码已撤。Linux 干净编译：fmt、clippy 0，lib 863、e2e 27 全过，`~/keepane-target/debug` 8.0 GB（含 clippy 产物，无基线，只记录）。 | 干净（2/3） |
+| 3 | 可复现性 | 再次清空重编：2.39 GB、2875 个文件、46 s，与第一次一致；lib 879 全过；C 盘可用 577.3 GB。 | 干净（3/3），验收通过 |

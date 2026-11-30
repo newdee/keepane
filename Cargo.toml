@@ -64,3 +64,13 @@ vt100 = "0.16"
 [patch.crates-io]
 vt100 = { path = "vendor/vt100" }
 
+# Debug builds keep only file:line (panics, backtraces, test failures say
+# where); no variables or types, which nothing here reads (no debugger in
+# the way this is worked on). Dependencies keep none: a backtrace is read
+# for this crate's frames. A smaller target directory and a quicker link;
+# release builds carry no debug information either way.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
