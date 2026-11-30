@@ -1,3 +1,4 @@
+| CI | （提交 fdfe87b）| Windows、Ubuntu 一次过。macOS 第一次失败在 `a_browser_sees_what_is_shared_and_chooses_to_download`：`--once` 链接看过后立刻再请求仍得到页面（200），即待定的 `--once` 竞态，第二次在 CI 上出现（前一次 Ubuntu，1.1.0）；重跑后失败在 `cli_lifecycle`：`openpty` 报 "Device not configured"，是 CI 机器分配不出终端设备；再重跑全过。两次失败与本次编译设置无关（依据：失败点分别是分享时序和系统终端分配，本次只改调试信息）。 | 不是本次改动的问题 |
 # 验收记录（三轮干净）
 
 > 项目在 0.14.0 由 wmux 改名为 keepane（原因见 README「原名 wmux」一节）。第五十一次及以前的记录保留当时的名字 wmux。
