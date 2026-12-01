@@ -6992,17 +6992,29 @@ async fn the_phone_page_shows_and_orders_an_inbox() {
     assert_eq!(v["queued"][1]["text"], "two\nsecond line", "whole, not its first line");
     assert_eq!((v["name"].as_str(), v["current"].is_null()), (Some("agent"), true));
     // To the top; deleted; brought back.
-    assert_eq!(http(addr, "POST", "/api/message?do=top&id=3", "k3y", "").await.0, 200);
+    let act = |q: &str| format!("/api/message?{q}&pane=%25{p}");
+    assert_eq!(http(addr, "POST", &act("do=top&id=3"), "k3y", "").await.0, 200);
     assert_eq!(ids(&inbox().await), [3, 1, 2]);
-    assert_eq!(http(addr, "POST", "/api/message?do=drop&id=1", "k3y", "").await.0, 200);
+    assert_eq!(http(addr, "POST", &act("do=drop&id=1"), "k3y", "").await.0, 200);
     assert_eq!(ids(&inbox().await), [3, 2]);
-    assert_eq!(http(addr, "POST", "/api/message?do=undo", "k3y", "").await.0, 200);
+    assert_eq!(http(addr, "POST", &act("do=undo"), "k3y", "").await.0, 200);
     assert_eq!(ids(&inbox().await), [3, 1, 2]);
     // What is not an action, or not by POST, or no such message.
-    assert_eq!(http(addr, "POST", "/api/message?do=kill&id=1", "k3y", "").await.0, 400);
-    assert_eq!(http(addr, "POST", "/api/message?do=top", "k3y", "").await.0, 400, "no id");
-    assert_eq!(http(addr, "GET", "/api/message?do=drop&id=1", "k3y", "").await.0, 405);
-    assert_eq!(http(addr, "POST", "/api/message?do=drop&id=99", "k3y", "").await.0, 404);
+    assert_eq!(http(addr, "POST", &act("do=kill&id=1"), "k3y", "").await.0, 400);
+    assert_eq!(http(addr, "POST", &act("do=top"), "k3y", "").await.0, 400, "no id");
+    assert_eq!(http(addr, "GET", &act("do=drop&id=1"), "k3y", "").await.0, 405);
+    assert_eq!(http(addr, "POST", &act("do=drop&id=99"), "k3y", "").await.0, 404);
+    // The pane whose inbox, always (a number is its machine's: another
+    // machine's pane is done there): none, or one that is not, refused.
+    assert_eq!(http(addr, "POST", "/api/message?do=top&id=2", "k3y", "").await.0, 400, "no pane");
+    assert_eq!(http(addr, "POST", &act("do=top&id=2"), "k3y", "").await.0, 200);
+    assert_eq!(ids(&inbox().await), [2, 3, 1]);
+    assert_eq!(http(addr, "POST", "/api/message?do=top&id=3&pane=%25999", "k3y", "").await.0, 404);
+    assert_eq!(http(addr, "POST", "/api/message?do=top&id=3&pane=x", "k3y", "").await.0, 400);
+    assert_eq!(http(addr, "POST", &format!("/api/message?do=top&id=3&pane=%25{p}"), "k3y", "").await.0, 200);
+    assert_eq!(ids(&inbox().await), [3, 2, 1]);
+    assert_eq!(http(addr, "POST", &format!("/api/message?do=up&id=1&pane=%25{p}"), "k3y", "").await.0, 200);
+    assert_eq!(ids(&inbox().await), [3, 1, 2]);
     // Its agent takes the first: working on it; then done, and finished.
     h.cli_in(Some(p), &["pane-ready"]).await;
     let v = inbox().await;
@@ -17934,6 +17946,105 @@ async fn the_board_reads_another_machines_pane_there() {
     let _ = std::fs::remove_dir_all(&there_dir);
 }
 
+/// Another machine's pane's inbox and tasks go by that machine's numbers,
+/// so they are read and changed there, over the copy's connection: its
+/// queue as it is there (`list-messages -t`), moved, deleted and brought
+/// back there (`-t` the pane), a message's record and its task asked there;
+/// its work mode, inbox count and numbers there shown here as that machine
+/// says them. Cut off, it says why instead of an empty inbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_machines_inbox_is_read_and_changed_there() {
+    let _dir = link_test_dir();
+    let a = Harness::start("inboxa").await;
+    let b = Harness::start("inboxb").await;
+    a.cli(&["new", "-d", "-s", "wa"]).await;
+    b.cli(&["new", "-d", "-s", "wb"]).await;
+    // On b, a second window first: its numbers differ from the copy's here.
+    b.cli(&["new-window", "-d", "-t", "wb"]).await;
+    let pb = pane_id(&b, "wb:1.0").await;
+    let tb = format!("%{pb}");
+    b.cli(&["set-work-mode", "-t", &tb, "ai"]).await;
+    assert_eq!(b.cli_in(Some(pb), &["pane-status", "compiling"]).await.0, 0);
+    let mut ids = Vec::new();
+    for text in ["one", "two", "three"] {
+        let (_, out, _) = b.cli(&["send-message", "-t", &tb, text]).await;
+        ids.push(msg_id(&out));
+    }
+    let web = async |h: &Harness| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a).await;
+    let (ub, addr_b) = web(&b).await;
+    assert_eq!(a.cli(&["link-add", &ub]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    a.cli(&["link-mirror", &addr_b]).await;
+    let there = format!("{addr_b}/{tb}");
+    a.wait_for_cli("its pane here", &["display", "-p", "-t", &there, "#{pane_id}"], |code, _| code == 0).await;
+    let id = a.cli(&["display", "-p", "-t", &there, "#{pane_id}"]).await.1.trim().to_string();
+    assert_ne!(id, tb, "the copy has its own number here");
+    // What b says of it, shown here: its mode, its queue, its numbers there.
+    let facts = "#{pane_work_mode} #{pane_inbox} #{pane_there_id} #{pane_there_place} #{pane_unheard} #{pane_status}";
+    a.wait_for_cli("b's word on it", &["display", "-p", "-t", &id, facts], |_, out| {
+        out.trim() == format!("ai 3 {tb} 1.0 1 compiling")
+    })
+    .await;
+    assert_eq!(a.cli(&["display", "-p", "-t", "wa", "#{pane_there_id}"]).await.1.trim(), "", "this machine's: none");
+    let ask = async |argv: &[&str]| {
+        let (code, out, err) = a.cli(argv).await;
+        assert_eq!(code, 0, "{argv:?}: {err}");
+        out
+    };
+    let order = |list: &str| -> Vec<String> {
+        list.lines()
+            .filter_map(|l| l.trim().strip_prefix('#'))
+            .map(|l| l.split_whitespace().next().unwrap().to_string())
+            .collect()
+    };
+    // Its queue, as b has it, by b's numbers.
+    let list = ask(&["list-messages", "-t", &id]).await;
+    assert_eq!(order(&list), ids, "{list}");
+    assert!(list.contains("three"), "{list}");
+    // Moved, deleted, brought back: there.
+    ask(&["move-message", "-t", &id, &ids[2], "top"]).await;
+    let on_b = || async { b.cli(&["list-messages", "-t", &tb]).await.1 };
+    assert_eq!(order(&on_b().await), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    ask(&["drop-message", "-t", &id, &ids[0]]).await;
+    assert_eq!(order(&on_b().await), [ids[2].clone(), ids[1].clone()]);
+    a.wait_for_cli("its count here", &["display", "-p", "-t", &id, "#{pane_inbox}"], |_, out| out.trim() == "2").await;
+    ask(&["drop-message", "-t", &id, "-u"]).await;
+    assert_eq!(order(&on_b().await), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    // A message's record and its task, asked there: looks, kept in no
+    // event log there (the board asks every second).
+    let logged = async || b.cli(&["list-events", "-n", "300"]).await.1.lines().count();
+    let before = logged().await;
+    let record: serde_json::Value =
+        serde_json::from_str(&ask(&["trace-message", &ids[1], "-t", &id, "-J"]).await).unwrap();
+    assert_eq!(record["text"], "two", "{record}");
+    let task = ask(&["show-task", &ids[1], "-t", &id, "-J"]).await;
+    assert!(task.contains("two"), "{task}");
+    let tasks = ask(&["list-tasks", "-t", &id]).await;
+    assert!(tasks.contains(&format!("#{}", ids[1])), "{tasks}");
+    ask(&["list-messages", "-t", &id]).await;
+    assert_eq!(logged().await, before, "nothing new in its event log");
+    // Waiting here for another machine's message: refused, never this
+    // machine's message of that number.
+    let (code, _, err) = a.cli(&["trace-message", &ids[1], "-w", "1", "-t", &id]).await;
+    assert!(code != 0 && err.contains("-w waits for this machine's messages only"), "{err}");
+    // Here, -t names a pane that is.
+    let (code, _, err) = b.cli(&["trace-message", &ids[1], "-t", "%999"]).await;
+    assert!(code != 0 && err.contains("can't find pane"), "{err}");
+    // Cut off: why, not an empty inbox.
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--none"]).await.0, 0);
+    a.wait_for_cli("said why", &["list-messages", "-t", &id], |code, out| code != 0 && out.is_empty()).await;
+    let (_, _, err) = a.cli(&["list-messages", "-t", &id]).await;
+    assert!(err.contains("no connection") || err.contains("not copied"), "{err}");
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
+}
 /// A connection to another machine lost (that machine stops answering, as
 /// a network that goes away) keeps its copy, as last seen, to come back to:
 /// a client in its session is told at once, and after `link-lost-after`

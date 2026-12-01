@@ -102,7 +102,8 @@ pub const ACTIONS: &[&str] = &[
 pub fn needs_yes(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
         Some("kill-pane") => true,
-        Some("drop-message") => argv.get(1).is_some_and(|a| a != "-u"),
+        // Deleting asks; bringing back (`-u`, wherever it is) does not.
+        Some("drop-message") => !argv.iter().any(|a| a == "-u"),
         Some("set-work-mode") => argv.last().is_some_and(|m| m == "shell"),
         // A link handed out (a new one, or one more), or one ended.
         Some("share") => !matches!(argv.get(1).map(String::as_str), Some("-l" | "extend")),
@@ -117,7 +118,7 @@ pub fn needs_yes(argv: &[String]) -> bool {
 }
 
 /// `list-panes -F` for the board: one pane a line, tab-separated.
-pub const PANE_FORMAT: &str = "#{pane_address}\t#{session_name}\t#{window_index}.#{pane_index}\t#{pane_id}\t#{pane_name}\t#{pane_work_mode}\t#{pane_idle}\t#{pane_inbox}\t#{pane_status}\t#{pane_current_command}\t#{pane_message}\t#{pane_dead}\t#{pane_current_path}\t#{pane_pid}\t#{pane_start_time}\t#{pane_activity}\t#{pane_width}\t#{pane_height}\t#{pane_dead_status}\t#{pane_unheard}\t#{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_tokens}\t#{agent_context}\t#{agent_cpu}\t#{agent_mem}\t#{agent_tools}\t#{agent_turns}\t#{git_branch}\t#{git_marks}\t#{pane_state}\t#{pane_ssh_host}\t#{pane_machine}\t#{pane_host}\t#{pane_watch}";
+pub const PANE_FORMAT: &str = "#{pane_address}\t#{session_name}\t#{window_index}.#{pane_index}\t#{pane_id}\t#{pane_name}\t#{pane_work_mode}\t#{pane_idle}\t#{pane_inbox}\t#{pane_status}\t#{pane_current_command}\t#{pane_message}\t#{pane_dead}\t#{pane_current_path}\t#{pane_pid}\t#{pane_start_time}\t#{pane_activity}\t#{pane_width}\t#{pane_height}\t#{pane_dead_status}\t#{pane_unheard}\t#{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_tokens}\t#{agent_context}\t#{agent_cpu}\t#{agent_mem}\t#{agent_tools}\t#{agent_turns}\t#{git_branch}\t#{git_marks}\t#{pane_state}\t#{pane_ssh_host}\t#{pane_machine}\t#{pane_host}\t#{pane_watch}\t#{pane_there_id}\t#{pane_there_place}";
 
 /// The agent a pane runs, its figures as the `agent_*` formats write them.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -239,6 +240,11 @@ pub struct PaneRow {
     /// The name of the machine whose pane it is (`#{pane_host}`): this
     /// one's, or the other's once it said it.
     pub host: String,
+    /// Another machine's pane: its id and place there (`#{pane_there_id}`,
+    /// `#{pane_there_place}`); empty for this machine's own, or from a
+    /// server too old to say.
+    pub there_id: String,
+    pub there_place: String,
 }
 
 impl PaneRow {
@@ -284,7 +290,29 @@ impl PaneRow {
             state_word: f.get(31).copied().unwrap_or_default().to_string(),
             machine: f.get(33).copied().unwrap_or_default().to_string(),
             host: f.get(34).copied().unwrap_or_default().to_string(),
+            there_id: f.get(36).copied().unwrap_or_default().to_string(),
+            there_place: f.get(37).copied().unwrap_or_default().to_string(),
         })
+    }
+
+    /// Its id as its own machine gives it (another machine's: that one's).
+    fn id_said(&self) -> &str {
+        if self.there_id.is_empty() { &self.id } else { &self.there_id }
+    }
+
+    /// Its place (`window.pane`) as its own machine gives it.
+    fn place_said(&self) -> &str {
+        if self.there_place.is_empty() { &self.place } else { &self.there_place }
+    }
+
+    /// What names it in a command: another machine's pane as
+    /// `host:port/%7`, the address its messages go to; this one's by its id.
+    fn target(&self) -> String {
+        if self.machine.is_empty() || self.there_id.is_empty() {
+            self.id.clone()
+        } else {
+            format!("{}/{}", self.machine, self.there_id)
+        }
     }
 
     /// What it is up to: the server's word (`Actor::state`), else, from a
@@ -657,6 +685,16 @@ pub struct Board {
     pub tab: Tab,
     pub inbox: Vec<Queued>,
     pub inbox_pick: usize,
+    /// Why the inbox (`[2]`) or the tasks (`[3]`) are not shown, said in
+    /// their place (another machine that cannot be asked, or refuses);
+    /// None: shown.
+    pub inbox_why: Option<String>,
+    pub tasks_why: Option<String>,
+    /// The other machine's pane the inbox and the tasks were read for (see
+    /// `there`), None: this machine's. What is done to them goes there,
+    /// though another pane was chosen since: their numbers are its.
+    inbox_at: Option<String>,
+    tasks_at: Option<String>,
     /// The tasks, and the one picked.
     pub tasks: Vec<TaskRow>,
     pub task_pick: usize,
@@ -973,6 +1011,10 @@ impl Board {
             tab: Tab::Screen,
             inbox: Vec::new(),
             inbox_pick: 0,
+            inbox_why: None,
+            tasks_why: None,
+            inbox_at: None,
+            tasks_at: None,
             tasks: Vec::new(),
             task_pick: 0,
             main: Vec::new(),
@@ -1167,13 +1209,30 @@ impl Board {
 
     /// The chosen pane's inbox, as `list-messages -t` gives it.
     pub fn set_inbox(&mut self, lines: &[String]) {
+        self.inbox_at = self.there();
         self.inbox = lines.iter().filter_map(|l| Queued::parse(l)).collect();
         self.inbox_pick = self.inbox_pick.min(self.inbox.len().saturating_sub(1));
         self.follow();
     }
 
     /// The tasks, as `list-tasks` gives them (its heading left out).
+    /// The answer to `inbox_query`: its messages, or why there are none
+    /// to show (an error: said in the panel, never an empty inbox).
+    pub fn set_inbox_answer(&mut self, (code, out, err): (i32, String, String)) {
+        self.inbox_why = (code != 0).then(|| files::older_or(&err));
+        let lines: Vec<String> = if code == 0 { out.lines().map(String::from).collect() } else { Vec::new() };
+        self.set_inbox(&lines);
+    }
+
+    /// The answer to `tasks_query`, as `set_inbox_answer`.
+    pub fn set_tasks_answer(&mut self, (code, out, err): (i32, String, String)) {
+        self.tasks_why = (code != 0).then(|| files::older_or(&err));
+        let lines: Vec<String> = if code == 0 { out.lines().map(String::from).collect() } else { Vec::new() };
+        self.set_tasks(&lines);
+    }
+
     pub fn set_tasks(&mut self, lines: &[String]) {
+        self.tasks_at = self.there();
         self.tasks = TaskRow::parse_all(lines);
         self.task_pick = self.task_pick.min(self.tasks.len().saturating_sub(1));
         self.follow();
@@ -1354,15 +1413,37 @@ impl Board {
     }
 
     pub fn tasks_query(&self) -> Vec<String> {
-        owned(&["list-tasks"])
+        match self.there() {
+            Some(id) => owned(&["list-tasks", "-t", &id]),
+            None => owned(&["list-tasks"]),
+        }
+    }
+
+    /// The chosen pane when it is another machine's: what names it to ask
+    /// that machine (its inbox, its tasks, a message's record are by that
+    /// machine's numbers). None: this machine's.
+    fn there(&self) -> Option<String> {
+        self.chosen_row().filter(|r| !r.machine.is_empty()).map(|r| r.id.clone())
+    }
+
+    /// `cmd` about a message or a task read for `at` (`inbox_at`,
+    /// `tasks_at`): with `-t` it when it is another machine's pane, then
+    /// `rest`.
+    fn about(at: &Option<String>, cmd: &str, rest: &[&str]) -> Vec<String> {
+        let mut argv = vec![cmd.to_string()];
+        if let Some(id) = at {
+            argv.extend(["-t".to_string(), id.clone()]);
+        }
+        argv.extend(rest.iter().map(|s| s.to_string()));
+        argv
     }
 
     /// What to ask for the main panel's tab.
     pub fn main_query(&self) -> Option<Vec<String>> {
         if self.tab == Tab::Detail {
             return match &self.detail {
-                Some(Detail::Message(m)) => Some(owned(&["trace-message", m, "-J"])),
-                Some(Detail::Task(t)) => Some(owned(&["show-task", t, "-J"])),
+                Some(Detail::Message(m)) => Some(Board::about(&self.inbox_at, "trace-message", &[m, "-J"])),
+                Some(Detail::Task(t)) => Some(Board::about(&self.tasks_at, "show-task", &[t, "-J"])),
                 // Another machine's: read there, as here.
                 Some(Detail::File(path)) if self.files.remote.is_some() => {
                     let (id, _) = self.files.remote.as_ref()?;
@@ -1722,7 +1803,9 @@ impl Board {
 
     fn pane_key(&mut self, code: KeyCode) -> Action {
         let Some(row) = self.chosen_row().cloned() else { return Action::Redraw };
-        let id = row.id.clone();
+        // Another machine's pane by its address there: what its messages
+        // go to, and what that machine calls it.
+        let id = row.target();
         let who = if row.name.is_empty() { id.clone() } else { format!("{id} ({})", row.name) };
         match code {
             KeyCode::Down | KeyCode::Char('j') => self.step_pane(1),
@@ -1742,7 +1825,7 @@ impl Board {
                 self.dialog = Some(Dialog::Mode { to: id, pick });
             }
             KeyCode::Char('R') => return Action::Run(owned(&["pane-ready", "-t", &id])),
-            KeyCode::Char('o') => return Action::Go(owned(&["focus-pane", &id])),
+            KeyCode::Char('o') => return Action::Go(owned(&["focus-pane", &row.id])),
             KeyCode::Char('x') => {
                 return self.act(
                     format!("close {who}? (prefix u within 10s brings it back)"),
@@ -1762,7 +1845,7 @@ impl Board {
             (KeyCode::Up | KeyCode::Char('k'), _) => self.inbox_pick = self.inbox_pick.saturating_sub(1),
             (KeyCode::Home | KeyCode::Char('g'), _) => self.inbox_pick = 0,
             (KeyCode::End | KeyCode::Char('G'), _) => self.inbox_pick = last,
-            (KeyCode::Char('u'), _) => return Action::Run(owned(&["drop-message", "-u"])),
+            (KeyCode::Char('u'), _) => return Action::Run(Board::about(&self.inbox_at, "drop-message", &["-u"])),
             (KeyCode::Enter, Some(m)) => {
                 self.detail = Some(Detail::Message(m.id));
                 self.tab = Tab::Detail;
@@ -1771,20 +1854,20 @@ impl Board {
             }
             (KeyCode::Char('d'), Some(m)) => {
                 let question = format!("delete #{} from {} (\"{}\")? (u brings it back)", m.id, m.from, m.text);
-                return self.act(question, owned(&["drop-message", &m.id]));
+                return self.act(question, Board::about(&self.inbox_at, "drop-message", &[&m.id]));
             }
             // The pick goes with the message it moves.
             (KeyCode::Char('K'), Some(m)) => {
                 self.inbox_pick = self.inbox_pick.saturating_sub(1);
-                return Action::Run(owned(&["move-message", &m.id, "up"]));
+                return Action::Run(Board::about(&self.inbox_at, "move-message", &[&m.id, "up"]));
             }
             (KeyCode::Char('J'), Some(m)) => {
                 self.inbox_pick = (self.inbox_pick + 1).min(last);
-                return Action::Run(owned(&["move-message", &m.id, "down"]));
+                return Action::Run(Board::about(&self.inbox_at, "move-message", &[&m.id, "down"]));
             }
             (KeyCode::Char('t'), Some(m)) => {
                 self.inbox_pick = 0;
-                return Action::Run(owned(&["move-message", &m.id, "top"]));
+                return Action::Run(Board::about(&self.inbox_at, "move-message", &[&m.id, "top"]));
             }
             (KeyCode::Char('d' | 'K' | 'J' | 't') | KeyCode::Enter, None) => {
                 self.note = Some("no queued message".into());
@@ -2311,7 +2394,7 @@ impl Board {
         let col = |head, cells, right, keep| Column { head, cells, right, keep, least: 0, cut: None };
         let mut cols = vec![col(
             "pane",
-            shown.iter().map(|r| format!("{} {}", r.place, paint("2", &r.id))).collect(),
+            shown.iter().map(|r| format!("{} {}", r.place_said(), paint("2", r.id_said()))).collect(),
             false,
             u8::MAX,
         )];
@@ -2536,7 +2619,8 @@ impl Board {
         boxed(&title, "", lines, r, focused)
     }
     fn inbox_box(&self, r: Rect) -> Vec<String> {
-        let who = self.chosen_row().map(|p| if p.name.is_empty() { p.id.clone() } else { format!("%{}", p.name) });
+        let who =
+            self.chosen_row().map(|p| if p.name.is_empty() { p.id_said().to_string() } else { format!("%{}", p.name) });
         let title = format!("[2] Inbox {} · {}", who.unwrap_or_default(), self.inbox.len());
         let focused = self.focus == Panel::Inbox;
         let start = window_start(self.inbox_pick, self.inbox.len(), r.inner_h());
@@ -2563,7 +2647,9 @@ impl Board {
                 row_line(&line, i == self.inbox_pick, focused, r.inner_w())
             })
             .collect();
-        if lines.is_empty() {
+        if let Some(why) = &self.inbox_why {
+            lines = not_shown(why, r.inner_w());
+        } else if lines.is_empty() {
             lines.push("\x1b[2mnothing queued\x1b[0m".into());
         }
         boxed(&title, "", lines, r, focused)
@@ -2580,10 +2666,18 @@ impl Board {
             .take(r.inner_h())
             .map(|(i, t)| row_line(&t.line(), i == self.task_pick, focused, r.inner_w()))
             .collect();
-        if lines.is_empty() {
+        if let Some(why) = &self.tasks_why {
+            lines = not_shown(why, r.inner_w());
+        } else if lines.is_empty() {
             lines.push("\x1b[2mno tasks\x1b[0m".into());
         }
-        boxed(&format!("[3] Tasks · {}", self.tasks.len()), "", lines, r, focused)
+        // Another machine's pane chosen: its session's tasks there, said where.
+        let whose = match self.chosen_row().filter(|p| !p.machine.is_empty()) {
+            Some(p) if !p.host.is_empty() => format!(" · on {}", name_said(&p.host)),
+            Some(p) => format!(" · on {}", p.machine),
+            None => String::new(),
+        };
+        boxed(&format!("[3] Tasks{whose} · {}", self.tasks.len()), "", lines, r, focused)
     }
 
     fn main_box(&self, r: Rect) -> Vec<String> {
@@ -3109,6 +3203,12 @@ fn envelope_fields(line: &str) -> Option<Vec<String>> {
 }
 
 /// A plain line in rows of at most `width` columns.
+/// What a panel says in place of what it cannot show: "not shown", and
+/// why (another machine not reached, or refusing), over its lines.
+fn not_shown(why: &str, width: usize) -> Vec<String> {
+    wrap(&format!("not shown: {why}"), width.max(1)).into_iter().map(|l| paint("33", &l)).collect()
+}
+
 fn wrap(line: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
@@ -3820,10 +3920,10 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
             board.now = chrono::Utc::now().timestamp();
             board.set_rows(out.lines().filter_map(PaneRow::parse).collect());
             match board.inbox_query() {
-                Some(q) => board.set_inbox(&lines(ask(&q))),
-                None => board.set_inbox(&[]),
+                Some(q) => board.set_inbox_answer(ask(&q)),
+                None => board.set_inbox_answer((0, String::new(), String::new())),
             }
-            board.set_tasks(&lines(ask(&board.tasks_query())));
+            board.set_tasks_answer(ask(&board.tasks_query()));
             board.set_web(&ask(&owned(&["web-status"])).1);
             if board.wants_machines() {
                 board.set_machines(&ask(&owned(&["link-list", "-J"])).1);
@@ -3933,7 +4033,7 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                                 out.lines().next().unwrap_or(out).to_string()
                             }
                         } else {
-                            err.trim().to_string()
+                            files::older_or(&err)
                         });
                     }
                     Action::Run(argv) | Action::Go(argv) => {
@@ -4007,6 +4107,64 @@ mod tests {
         b
     }
 
+    /// Another machine's pane: shown by its numbers there, a message to it
+    /// sent to its address there, and its inbox, its tasks, a message's
+    /// record and the inbox's keys asked of that machine (`-t` the pane);
+    /// this machine's pane as ever. What cannot be read there is said in
+    /// the panel, never an empty list.
+    #[test]
+    fn another_machines_pane_is_named_and_asked_there() {
+        let mut b = board();
+        let mut rows = b.rows.clone();
+        rows[0].machine = "10.0.0.2:7681".into();
+        rows[0].host = "mac".into();
+        (rows[0].there_id, rows[0].there_place) = ("%7".into(), "3.1".into());
+        b.set_rows(rows);
+        b.chosen = Some("%1".into());
+        let table: Vec<String> = b.pane_table(30, 120).2.iter().map(|(_, l)| strip(l)).collect();
+        assert!(table.iter().any(|l| l.contains("3.1 %7")), "its numbers there: {table:?}");
+        assert!(!table.iter().any(|l| l.contains("0.0 %1")), "{table:?}");
+        assert!(table.iter().any(|l| l.contains("0.0 %2")), "this machine's own: {table:?}");
+        assert_eq!(b.tasks_query(), owned(&["list-tasks", "-t", "%1"]));
+        b.key(Key::ch('s'));
+        b.key(Key::ch('h'));
+        b.key(Key::ch('i'));
+        assert_eq!(
+            b.key(Key::plain(KeyCode::Enter)),
+            Action::Run(owned(&["send-message", "-t", "10.0.0.2:7681/%7", "--", "hi"]))
+        );
+        b.set_inbox(&["  #5  from user  waiting 3s  two".into(), "  #6  from user  waiting 1s  three".into()]);
+        b.key(Key::ch('2'));
+        assert_eq!(b.main_query().unwrap(), owned(&["trace-message", "-t", "%1", "5", "-J"]));
+        assert_eq!(b.key(Key::ch('t')), Action::Run(owned(&["move-message", "-t", "%1", "5", "top"])));
+        assert_eq!(b.key(Key::ch('d')), Action::Redraw, "a delete asks");
+        assert_eq!(b.key(Key::ch('y')), Action::Run(owned(&["drop-message", "-t", "%1", "5"])));
+        let undo = b.key(Key::ch('u'));
+        assert_eq!(undo, Action::Run(owned(&["drop-message", "-t", "%1", "-u"])));
+        assert!(!needs_yes(&owned(&["drop-message", "-t", "%1", "-u"])), "bringing back asks nothing");
+        assert!(needs_yes(&owned(&["drop-message", "-t", "%1", "5"])));
+        // Not read there: why, in the panel's place.
+        b.set_inbox_answer((1, String::new(), "not a command another machine runs here: list-messages".into()));
+        b.set_tasks_answer((1, String::new(), "no connection to 10.0.0.2:7681 now".into()));
+        let text = screen(&b).join("\n");
+        assert!(text.contains("not shown: that machine's keepane is older"), "{text}");
+        assert!(text.contains("not shown: no connection to") && text.contains("Tasks · on mac"), "{text}");
+        assert!(!text.contains("nothing queued") && !text.contains("no tasks"), "{text}");
+        // Read again: the list, the reason gone.
+        b.set_inbox_answer((0, "  #5  from user  waiting 3s  two\n".into(), String::new()));
+        assert!(b.inbox_why.is_none() && b.inbox.len() == 1);
+        // Another pane chosen before the inbox is read again: what is done
+        // to the message read goes where it was read, its number that machine's.
+        b.chosen = Some("%2".into());
+        b.key(Key::ch('2'));
+        assert_eq!(b.key(Key::ch('t')), Action::Run(owned(&["move-message", "-t", "%1", "5", "top"])));
+        // This machine's pane, read again: asked here, by its own id.
+        b.set_inbox(&["  #5  from user  waiting 3s  two".into()]);
+        b.key(Key::ch('1'));
+        assert_eq!(b.tasks_query(), owned(&["list-tasks"]));
+        b.key(Key::ch('2'));
+        assert_eq!(b.key(Key::ch('t')), Action::Run(owned(&["move-message", "5", "top"])));
+    }
     /// Opened from a pane (prefix v), that pane is the chosen one at once;
     /// one that is gone by then leaves the first.
     #[test]

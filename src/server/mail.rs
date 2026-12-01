@@ -224,6 +224,26 @@ impl Server {
 
     /// Run a pane-message command.
     pub(super) fn exec_mail(&mut self, cmd: Cmd, cid: Option<ClientId>) -> Outcome {
+        // The pane a message or a task is about: here, one that is. Another
+        // machine's went there (`mirrored::there_targets`); one that did
+        // not (`trace-message -w`, which waits here) would find this
+        // machine's message of that number: refused.
+        if let Cmd::TraceMessage { target: Some(t), .. }
+        | Cmd::DropMessage { target: Some(t), .. }
+        | Cmd::MoveMessage { target: Some(t), .. }
+        | Cmd::ShowTask { target: Some(t), .. } = &cmd
+        {
+            match self.resolve(Some(t), cid) {
+                Err(e) => return Outcome::Error(e),
+                Ok((sid, _, _)) if self.session(sid).is_some_and(|s| s.remote.is_some()) => {
+                    return Outcome::Error(format!(
+                        "{}: another machine's pane, whose numbers are its own: -w waits for this machine's messages only (leave it out)",
+                        crate::command::target_string(t)
+                    ));
+                }
+                Ok(_) => {}
+            }
+        }
         let out = match cmd {
             Cmd::SendMessage { target, reply, re, task, wait, text, due } => {
                 self.send_message(cid, target.as_ref(), Answer { reply, re, task }, wait, text, due)
@@ -234,7 +254,8 @@ impl Server {
                 Some(r) => Outcome::Text(super::observe::Store::record_json(r).to_string()),
                 None => Outcome::Error(format!("no message #{id}")),
             },
-            Cmd::TraceMessage { id, wait, json: false } => match self.observe.trace(id, self.opts.message_envelope) {
+            Cmd::TraceMessage { id, wait, json: false, .. } => match self.observe.trace(id, self.opts.message_envelope)
+            {
                 None => Outcome::Error(format!("no message #{id}")),
                 // Handed to another machine: what became of it there, asked.
                 Some(t)
@@ -251,8 +272,8 @@ impl Server {
                     _ => Outcome::Text(t),
                 },
             },
-            Cmd::DropMessage { id, undo } => self.drop_message(cid, id, undo),
-            Cmd::MoveMessage { id, to } => self.move_message(cid, id, to),
+            Cmd::DropMessage { id, undo, .. } => self.drop_message(cid, id, undo),
+            Cmd::MoveMessage { id, to, .. } => self.move_message(cid, id, to),
             Cmd::PaneReady { quiet, target, said } => self.pane_ready(cid, quiet, target.as_ref(), said),
             Cmd::PaneStatus { text } => self.pane_status(cid, text),
             Cmd::SetWorkMode { target, mode } => self.set_work_mode(cid, target.as_ref(), &mode),
@@ -263,7 +284,7 @@ impl Server {
             },
             Cmd::CreatePane(c) => self.create_pane(cid, *c),
             Cmd::ListTasks { target } => self.list_tasks(cid, target.as_ref()),
-            Cmd::ShowTask { id, json } => self.show_task(id, json),
+            Cmd::ShowTask { id, json, .. } => self.show_task(id, json),
             Cmd::ListEvents { target, since, last } => self.list_events(cid, target.as_ref(), since, last),
             other => Outcome::Error(format!("not a message command: {other}")),
         };

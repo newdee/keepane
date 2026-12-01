@@ -538,24 +538,30 @@ pub enum Cmd {
         /// `-J`: as JSON, each message whole (the phone's page).
         json: bool,
     },
-    /// `trace-message id [-w seconds]`: where a message is; -w waits until
-    /// it is done with.
+    /// `trace-message id [-w seconds] [-t pane]`: where a message is; -w
+    /// waits until it is done with. `-t`: the pane it went to, which says
+    /// the machine whose number `id` is (another machine's pane: asked there).
     TraceMessage {
         id: u64,
+        target: Option<Target>,
         wait: Option<u64>,
         /// `-J`: as JSON, the record here (the dashboard's form).
         json: bool,
     },
-    /// `drop-message id` / `drop-message -u`: delete a queued message, or
-    /// bring back the one deleted last.
+    /// `drop-message [-t pane] id` / `drop-message [-t pane] -u`: delete a
+    /// queued message, or bring back the one deleted last. `-t`: the pane
+    /// whose inbox it is in (another machine's pane: done there).
     DropMessage {
         id: Option<u64>,
         undo: bool,
+        target: Option<Target>,
     },
-    /// `move-message id up|down|top`: its place in the queue.
+    /// `move-message [-t pane] id up|down|top`: its place in the queue;
+    /// `-t` as for `drop-message`.
     MoveMessage {
         id: u64,
         to: MoveTo,
+        target: Option<Target>,
     },
     /// `pane-ready [-q] [-t pane] [--session ID] [--transcript PATH]
     /// [--model NAME]`: an agent is free for its next message. Run by its
@@ -612,11 +618,12 @@ pub enum Cmd {
     ListTasks {
         target: Option<Target>,
     },
-    /// `show-task id [-J]`: a task's messages, step by step (-J: as JSON,
-    /// each whole).
+    /// `show-task id [-J] [-t pane]`: a task's messages, step by step (-J:
+    /// as JSON, each whole); `-t` as for `trace-message`.
     ShowTask {
         id: u64,
         json: bool,
+        target: Option<Target>,
     },
     /// `list-events [-t target] [-S duration] [-n lines]`: the event log's
     /// lines; -n takes the last ones from memory, without reading the files.
@@ -1650,8 +1657,9 @@ impl fmt::Display for Cmd {
                 }
                 Ok(())
             }
-            Cmd::TraceMessage { id, wait, json } => {
+            Cmd::TraceMessage { id, wait, json, target } => {
                 write!(f, "trace-message {id}")?;
+                fmt_target(f, target)?;
                 if let Some(w) = wait {
                     write!(f, " -w {w}")?;
                 }
@@ -1660,8 +1668,9 @@ impl fmt::Display for Cmd {
                 }
                 Ok(())
             }
-            Cmd::DropMessage { id, undo } => {
+            Cmd::DropMessage { id, undo, target } => {
                 f.write_str("drop-message")?;
+                fmt_target(f, target)?;
                 if *undo {
                     f.write_str(" -u")?;
                 }
@@ -1670,7 +1679,11 @@ impl fmt::Display for Cmd {
                 }
                 Ok(())
             }
-            Cmd::MoveMessage { id, to } => write!(f, "move-message {id} {}", to.as_str()),
+            Cmd::MoveMessage { id, to, target } => {
+                f.write_str("move-message")?;
+                fmt_target(f, target)?;
+                write!(f, " {id} {}", to.as_str())
+            }
             Cmd::PaneReady { quiet, target, said } => {
                 f.write_str("pane-ready")?;
                 if *quiet {
@@ -1749,7 +1762,11 @@ impl fmt::Display for Cmd {
                 f.write_str("list-tasks")?;
                 fmt_target(f, target)
             }
-            Cmd::ShowTask { id, json } => write!(f, "show-task {id}{}", if *json { " -J" } else { "" }),
+            Cmd::ShowTask { id, json, target } => {
+                write!(f, "show-task {id}")?;
+                fmt_target(f, target)?;
+                f.write_str(if *json { " -J" } else { "" })
+            }
             Cmd::ListEvents { target, since, last } => {
                 f.write_str("list-events")?;
                 fmt_target(f, target)?;
@@ -3492,9 +3509,9 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("send-message", &["-t", "-r", "-w", "--to", "--re", "--task", "--in", "--at"]),
     ("read-message", &["-t", "-w"]),
     ("list-messages", &["-t", "-a", "-J"]),
-    ("trace-message", &["-w", "-J"]),
-    ("drop-message", &["-u"]),
-    ("move-message", &[]),
+    ("trace-message", &["-w", "-J", "-t"]),
+    ("drop-message", &["-u", "-t"]),
+    ("move-message", &["-t"]),
     ("pane-ready", &["-q", "-t", "--session", "--transcript", "--model", "--status", "--agent"]),
     ("pane-busy", &["-q", "--agent"]),
     ("agent-defs", &["-r"]),
@@ -3506,7 +3523,7 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("list-tasks", &["-t"]),
     ("dashboard", &[]),
     ("create-pane", &["-k", "-t", "-s", "-h", "-c", "-n", "-m", "-M"]),
-    ("show-task", &["-J"]),
+    ("show-task", &["-J", "-t"]),
     ("list-events", &["-t", "-S", "-n"]),
     ("list-panes", &["-a", "-s", "-t", "-F"]),
     ("list-plugins", &[]),
@@ -4235,11 +4252,12 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             Cmd::ListMessages { target, all, json }
         }
         "trace-message" => {
-            let (mut id, mut wait, mut json) = (None, None, false);
+            let (mut id, mut wait, mut json, mut target) = (None, None, false, None);
             while a.peek().is_some() {
                 if a.is_flag() {
                     match a.next().unwrap() {
                         "-w" => wait = Some(seconds(n, a.value("-w")?)?),
+                        "-t" => target = Some(Target::parse(a.value("-t")?)),
                         "-J" => json = true,
                         f => return Err(bad_flag(n, f)),
                     }
@@ -4249,13 +4267,14 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                     a.none_left(n)?;
                 }
             }
-            Cmd::TraceMessage { id: id.ok_or_else(|| format!("{n}: message id required"))?, wait, json }
+            Cmd::TraceMessage { id: id.ok_or_else(|| format!("{n}: message id required"))?, wait, json, target }
         }
         "drop-message" => {
-            let mut undo = false;
+            let (mut undo, mut target) = (false, None);
             while a.is_flag() {
                 match a.next().unwrap() {
                     "-u" => undo = true,
+                    "-t" => target = Some(Target::parse(a.value("-t")?)),
                     f => return Err(bad_flag(n, f)),
                 }
             }
@@ -4264,10 +4283,16 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             if undo == id.is_some() {
                 return Err(format!("{n}: a message id, or -u to bring back the one deleted last"));
             }
-            Cmd::DropMessage { id, undo }
+            Cmd::DropMessage { id, undo, target }
         }
         "move-message" => {
-            a.none_flags(n)?;
+            let mut target = None;
+            while a.is_flag() {
+                match a.next().unwrap() {
+                    "-t" => target = Some(Target::parse(a.value("-t")?)),
+                    f => return Err(bad_flag(n, f)),
+                }
+            }
             let id = message_id(n, a.next().ok_or_else(|| format!("{n}: message id required"))?)?;
             let to = match a.next() {
                 Some("up") => MoveTo::Up,
@@ -4276,7 +4301,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                 other => return Err(format!("{n}: where to: up, down or top (not {})", other.unwrap_or("nothing"))),
             };
             a.none_left(n)?;
-            Cmd::MoveMessage { id, to }
+            Cmd::MoveMessage { id, to, target }
         }
         "pane-ready" => {
             let (mut quiet, mut target, mut said) = (false, None, HookSaid::default());
@@ -4425,11 +4450,12 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             Cmd::ListTasks { target }
         }
         "show-task" => {
-            let (mut id, mut json) = (None, false);
+            let (mut id, mut json, mut target) = (None, false, None);
             while a.peek().is_some() {
                 if a.is_flag() {
                     match a.next().unwrap() {
                         "-J" => json = true,
+                        "-t" => target = Some(Target::parse(a.value("-t")?)),
                         f => return Err(bad_flag(n, f)),
                     }
                 } else if id.is_none() {
@@ -4438,7 +4464,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                     a.none_left(n)?;
                 }
             }
-            Cmd::ShowTask { id: id.ok_or_else(|| format!("{n}: task id required"))?, json }
+            Cmd::ShowTask { id: id.ok_or_else(|| format!("{n}: task id required"))?, json, target }
         }
         "list-events" => {
             let (mut target, mut since, mut last) = (None, None, None);
@@ -6266,12 +6292,24 @@ mod tests {
     /// dashboard's form), in any place among the words, and back as written.
     #[test]
     fn records_as_json() {
-        assert_eq!(p("trace-message 5 -J"), Cmd::TraceMessage { id: 5, wait: None, json: true });
-        assert_eq!(p("trace-message -J 5"), Cmd::TraceMessage { id: 5, wait: None, json: true });
-        assert_eq!(p("trace-message 5 -w 3"), Cmd::TraceMessage { id: 5, wait: Some(3), json: false });
-        assert_eq!(p("show-task 12 -J"), Cmd::ShowTask { id: 12, json: true });
-        assert_eq!(p("show-task -J 12"), Cmd::ShowTask { id: 12, json: true });
-        assert_eq!(p("show-task 12"), Cmd::ShowTask { id: 12, json: false });
+        assert_eq!(p("trace-message 5 -J"), Cmd::TraceMessage { id: 5, wait: None, json: true, target: None });
+        assert_eq!(p("trace-message -J 5"), Cmd::TraceMessage { id: 5, wait: None, json: true, target: None });
+        assert_eq!(p("trace-message 5 -w 3"), Cmd::TraceMessage { id: 5, wait: Some(3), json: false, target: None });
+        assert_eq!(p("show-task 12 -J"), Cmd::ShowTask { id: 12, json: true, target: None });
+        assert_eq!(p("show-task -J 12"), Cmd::ShowTask { id: 12, json: true, target: None });
+        assert_eq!(p("show-task 12"), Cmd::ShowTask { id: 12, json: false, target: None });
+        // The pane a message or a task is about (another machine's: asked
+        // there), written back as read so it goes there as it is.
+        for line in [
+            "trace-message 5 -t %3 -J",
+            "show-task 12 -t %3 -J",
+            "drop-message -t %3 7",
+            "drop-message -t %3 -u",
+            "move-message -t %3 7 top",
+        ] {
+            assert_eq!(p(line).to_string(), line);
+        }
+        assert_eq!(p("move-message 7 up"), Cmd::MoveMessage { id: 7, to: MoveTo::Up, target: None });
         assert_eq!(p("list-marks -J -t %3"), Cmd::ListMarks { target: Some(Target::parse("%3")), json: true });
         assert_eq!(p("list-marks"), Cmd::ListMarks { target: None, json: false });
         assert_eq!(

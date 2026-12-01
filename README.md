@@ -343,7 +343,11 @@ marked, or the cursor's line;
 the mouse clicks and scrolls; `?` lists every key. From 150 columns wide, a
 column on the far left holds `[0]` the chosen pane's directory (another
 machine's pane: its directory there, read on that machine, as its file
-preview, Events, Trace and Git tabs are; it takes `--full`) over how the
+preview, Events, Trace and Git tabs, its inbox (`[2]`, its keys done there)
+and its session's tasks (`[3]`) are; it takes `--full`; such a pane is
+shown by its numbers there and its mode, inbox count and state as that
+machine says them, and what cannot be read there is said in the panel's
+place) over how the
 machine is doing, every second: CPU (a bar, its last 24 seconds, each
 core), memory, swap, disk and network a second, temperature, power,
 battery and processes, as far as the system says them. In `[0]`, `j`/`k`
@@ -1515,7 +1519,7 @@ The 26 tools:
 |---|---|
 | `whoami`, `list_panes` | its own pane, and every pane: address, name, mode, free or busy, inbox, program, status |
 | `send_message`, `reply`, `wait_message`, `current_message` | send a message, answer the sender, take the next message within a turn, see the message being worked on as keepane recorded it |
-| `list_messages`, `trace_message`, `drop_message`, `move_message` | the inboxes, and what became of a message (a shell command's output included) |
+| `list_messages`, `trace_message`, `drop_message`, `move_message` | the inboxes, and what became of a message (a shell command's output included); `pane` another machine's: asked and done there |
 | `create_session`, `create_window`, `split_pane`, `rename_pane`, `kill_pane` | make panes (each with a name, a mode and a first message), name any pane, close any pane |
 | `set_status`, `set_work_mode` | say what it is doing (the dashboard shows it); change its own pane's mode |
 | `list_tasks`, `show_task`, `query_events` | chains of messages, and the event log |

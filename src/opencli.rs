@@ -337,11 +337,15 @@ const DOCS: &[Doc] = &[
     d("trace-message", "Show a message's life: queued to done.", &[
         ("-w", "secs", "Wait until it is done with."),
         ("-J", "", "As JSON."),
+        ("-t", "pane", "The pane it went to (its machine's)."),
     ]),
     d("drop-message", "Delete a queued message.", &[
         ("-u", "", "Bring back the one dropped last."),
+        ("-t", "pane", "The pane whose inbox (its machine's)."),
     ]),
-    d("move-message", "Move a queued message up or down.", &[]),
+    d("move-message", "Move a queued message up or down.", &[
+        ("-t", "pane", "The pane whose inbox (its machine's)."),
+    ]),
     d("pane-ready", "Say the pane's agent is free.", &[
         ("-q", "", "Say nothing outside a pane."),
         ("-t", "pane", "The pane."),
@@ -387,6 +391,7 @@ const DOCS: &[Doc] = &[
     ]),
     d("show-task", "Show a task and its messages.", &[
         ("-J", "", "As JSON."),
+        ("-t", "pane", "A pane of it (its machine's)."),
     ]),
     d("list-events", "Print the event log.", &[
         ("-t", TARGET, "Only about this pane or session."),

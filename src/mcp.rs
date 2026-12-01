@@ -143,7 +143,11 @@ fn tools() -> Vec<Value> {
         tool(
             "trace_message",
             "A message's life: queued, delivered, done or failed, with a shell command's output.",
-            json!({ "id": n("Message id"), "wait_seconds": n("Wait until it is done with") }),
+            json!({
+                "id": n("Message id"),
+                "wait_seconds": n("Wait until it is done with"),
+                "pane": s("The pane it went to: another machine's (host:port/%N) is asked there"),
+            }),
             &["id"],
         ),
         tool(
@@ -163,13 +167,17 @@ fn tools() -> Vec<Value> {
         tool(
             "drop_message",
             "Delete a queued message from an inbox you may change.",
-            json!({ "id": n("Message id") }),
+            json!({ "id": n("Message id"), "pane": s("Its inbox's pane: another machine's (host:port/%N) is done there") }),
             &["id"],
         ),
         tool(
             "move_message",
             "Move a queued message in its inbox.",
-            json!({ "id": n("Message id"), "to": { "type": "string", "enum": ["up", "down", "top"] } }),
+            json!({
+                "id": n("Message id"),
+                "to": { "type": "string", "enum": ["up", "down", "top"] },
+                "pane": s("Its inbox's pane: another machine's (host:port/%N) is done there"),
+            }),
             &["id", "to"],
         ),
         tool(
@@ -237,7 +245,12 @@ fn tools() -> Vec<Value> {
             json!({ "session": s("Only this session") }),
             &[],
         ),
-        tool("show_task", "A task's messages step by step.", json!({ "id": n("Task id") }), &["id"]),
+        tool(
+            "show_task",
+            "A task's messages step by step.",
+            json!({ "id": n("Task id"), "pane": s("A pane of it: another machine's (host:port/%N) is asked there") }),
+            &["id"],
+        ),
         tool(
             "list_ssh_hosts",
             "The machines reached with ssh (from the panes, ~/.ssh/config, known_hosts), as JSON, connected \
@@ -321,6 +334,15 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
     let str_of = |k: &str| a[k].as_str().map(String::from);
     let need = |k: &str| str_of(k).ok_or_else(|| format!("{name}: '{k}' is required"));
     let num = |k: &str| a[k].as_u64().map(|n| n.to_string());
+    // A message's or a task's command, with `-t` its pane when one is
+    // given: the number is that pane's machine's (another machine's asked there).
+    let about = |cmd: &str| -> Vec<String> {
+        let mut c = vec![cmd.to_string()];
+        if let Some(p) = str_of("pane") {
+            c.extend(["-t".into(), p]);
+        }
+        c
+    };
     let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let mut argv = match name {
         "whoami" => v(&["whoami"]),
@@ -414,14 +436,23 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
             c
         }
         "trace_message" => {
-            let mut c = vec!["trace-message".into(), num("id").ok_or("trace_message: 'id' is required")?];
+            let mut c = about("trace-message");
+            c.push(num("id").ok_or("trace_message: 'id' is required")?);
             if let Some(w) = num("wait_seconds") {
                 c.extend(["-w".into(), w]);
             }
             c
         }
-        "drop_message" => vec!["drop-message".into(), num("id").ok_or("drop_message: 'id' is required")?],
-        "move_message" => vec!["move-message".into(), num("id").ok_or("move_message: 'id' is required")?, need("to")?],
+        "drop_message" => {
+            let mut c = about("drop-message");
+            c.push(num("id").ok_or("drop_message: 'id' is required")?);
+            c
+        }
+        "move_message" => {
+            let mut c = about("move-message");
+            c.extend([num("id").ok_or("move_message: 'id' is required")?, need("to")?]);
+            c
+        }
         "set_status" => vec!["pane-status".into(), "--".into(), str_of("text").unwrap_or_default()],
         "create_session" | "create_window" | "split_pane" => {
             let kind = match name {
@@ -496,7 +527,11 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
             }
             c
         }
-        "show_task" => vec!["show-task".into(), num("id").ok_or("show_task: 'id' is required")?],
+        "show_task" => {
+            let mut c = about("show-task");
+            c.push(num("id").ok_or("show_task: 'id' is required")?);
+            c
+        }
         "query_events" => {
             let mut c = v(&["list-events"]);
             if let Some(p) = str_of("pane") {
@@ -705,6 +740,13 @@ mod tests {
             ["send-message", "--to", "%b", "--", "-not a flag"]
         );
         assert!(command("send_message", &json!({"to": "%b"})).is_err());
+        // A message's or a task's number is its machine's: the pane says which.
+        let there = json!({"id": 3, "to": "top", "pane": "10.0.0.2:7681/%7"});
+        assert_eq!(command("move_message", &there).unwrap(), ["move-message", "-t", "10.0.0.2:7681/%7", "3", "top"]);
+        assert_eq!(command("drop_message", &there).unwrap(), ["drop-message", "-t", "10.0.0.2:7681/%7", "3"]);
+        assert_eq!(command("show_task", &there).unwrap(), ["show-task", "-t", "10.0.0.2:7681/%7", "3"]);
+        assert_eq!(command("trace_message", &there).unwrap(), ["trace-message", "-t", "10.0.0.2:7681/%7", "3"]);
+        assert_eq!(command("drop_message", &json!({"id": 3})).unwrap(), ["drop-message", "3"], "yours: no -t");
         let later = command("send_message", &json!({"to": "%b", "text": "check", "in": "30m"})).unwrap();
         assert_eq!(later, ["send-message", "--to", "%b", "--in", "30m", "--", "check"]);
         assert!(crate::command::parse(&later).is_ok(), "{later:?}");

@@ -1346,15 +1346,21 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
             }
         }
         // A queued message: to the top, up, down, deleted, or the last one
-        // deleted brought back.
+        // deleted brought back; `pane` (needed), the pane whose inbox: a
+        // message's number is its machine's, another machine's pane done there.
         (false, "/api/message") => {
             let id = req.param("id").filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()));
-            let argv: Vec<String> = match (req.param("do").unwrap_or(""), id) {
+            let mut argv: Vec<String> = match (req.param("do").unwrap_or(""), id) {
                 ("undo", _) => vec!["drop-message".into(), "-u".into()],
                 ("drop", Some(id)) => vec!["drop-message".into(), id.into()],
                 (to @ ("top" | "up" | "down"), Some(id)) => vec!["move-message".into(), id.into(), to.into()],
                 _ => return Response::text(400, "do: top, up, down or drop, with id; or undo"),
             };
+            // Always said: a number alone could name another message here.
+            let Some(pane) = req.param("pane").filter(|p| is_pane_id(p)) else {
+                return Response::text(400, "pane: %N, whose inbox");
+            };
+            argv.splice(1..1, ["-t".to_string(), pane.to_string()]);
             match q(argv).await {
                 Ok((0, out, _)) => Response::text(200, out.trim()),
                 Ok((_, _, err)) => Response::text(404, err.trim()),

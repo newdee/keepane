@@ -115,6 +115,23 @@ pub struct RemotePane {
     pub at: u64,
 }
 
+/// What a pane of another machine is as that machine says it (its shape,
+/// `link_proto::PaneShape`): shown here (`list-panes`, the board, `C-b v`)
+/// in place of this machine's own, which a copy keeps empty (a work mode
+/// here would have messages delivered into it from here). None: a keepane
+/// before 1.7.0 does not say it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct There {
+    pub mode: String,
+    pub index: Option<u32>,
+    pub inbox: Option<u32>,
+    pub idle: Option<bool>,
+    pub state: Option<String>,
+    pub message: Option<u64>,
+    pub status: Option<String>,
+    pub unheard: Option<bool>,
+}
+
 /// vt100 callbacks: collects terminal replies ConPTY expects from a real
 /// terminal, the window title and bells.
 #[derive(Default)]
@@ -764,6 +781,9 @@ pub struct Pane {
     /// comes over the link stream (`link_mirror`), and keys typed into it
     /// go there.
     pub remote: Option<RemotePane>,
+    /// For a pane of another machine: what it is as that machine says it
+    /// (`There`).
+    pub there: There,
     /// For a pane of another machine: where keys typed into it go, as
     /// typed (`press`).
     keys_to: Option<super::mirrored::RemoteKeys>,
@@ -989,6 +1009,15 @@ fn watch(
 }
 
 impl Pane {
+    /// Its work mode as shown: for a pane of another machine, that
+    /// machine's (`There`), never this one's empty copy.
+    pub fn mode_said(&self) -> &str {
+        match &self.remote {
+            Some(_) if !self.there.mode.is_empty() => &self.there.mode,
+            _ => self.actor.mode.as_str(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         id: PaneId,
@@ -1164,6 +1193,7 @@ impl Pane {
             changes: super::journal::PaneChanges::new(cols, rows),
             output_end: None,
             remote: None,
+            there: There::default(),
             keys_to: None,
         };
         // Before anything the program prints: the server reads that only
@@ -1249,6 +1279,7 @@ impl Pane {
             changes: super::journal::PaneChanges::new(cols, rows),
             output_end: None,
             remote: Some(remote),
+            there: There::default(),
             keys_to: Some(keys_to),
         }
     }
@@ -2562,6 +2593,22 @@ impl Drop for Pane {
 mod tests {
     use super::*;
 
+    /// Another machine's pane says its mode as that machine does (`There`),
+    /// whatever this one's empty copy is; one that said none yet (an older
+    /// keepane) the copy's; this machine's pane its own.
+    #[test]
+    fn another_machines_pane_says_its_mode_as_that_machine_does() {
+        let parser = vt100::Parser::new_with_callbacks(24, 80, 0, Callbacks::default());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (keys_tx, _sent) = tokio::sync::mpsc::unbounded_channel();
+        let keys = super::super::mirrored::RemoteKeys { pane: 3, tx: keys_tx };
+        let mut p = Pane::remote(7, RemotePane { id: 3, at: 0 }, parser, Box::new(std::io::sink()), keys, tx);
+        assert_eq!(p.mode_said(), "normal", "nothing said yet: the copy's");
+        p.there.mode = "ai".into();
+        assert_eq!((p.mode_said(), p.actor.mode.as_str()), ("ai", "normal"), "the copy itself stays as it was");
+        p.remote = None;
+        assert_eq!(p.mode_said(), "normal", "this machine's: its own");
+    }
     /// A key typed into a pane of another machine goes as keepane's key, read
     /// here once from the terminal's record: no system's form crosses (a
     /// Mac's record of Enter, no key code in it, reached PSReadLine as `m`,

@@ -7576,13 +7576,28 @@ impl Server {
             ctx.pane_dead_time = p.died_at.map(unix).unwrap_or(0);
             ctx.pane_name = p.actor.name.clone().unwrap_or_default();
             ctx.pane_address = format!("${}:@{}.%{pid}", sess.id, w.id);
-            ctx.pane_work_mode = p.actor.mode.as_str().to_string();
+            ctx.pane_work_mode = p.mode_said().to_string();
             ctx.pane_idle = p.actor.idle();
             ctx.pane_state = p.actor.state(p.exit_code.is_some()).to_string();
             ctx.pane_unheard = p.actor.unheard();
             ctx.pane_inbox = p.actor.inbox.len();
             ctx.pane_status = p.actor.status.as_ref().map(|(s, _)| s.clone()).unwrap_or_default();
             ctx.pane_message = p.actor.current.as_ref().map(|m| m.id.to_string()).unwrap_or_default();
+            // Another machine's pane: what that machine says of it (a copy's
+            // own inbox and agent stay empty), its numbers there.
+            if let Some(r) = p.remote {
+                let t = &p.there;
+                ctx.pane_idle = t.idle.unwrap_or(ctx.pane_idle);
+                ctx.pane_state = t.state.clone().unwrap_or(ctx.pane_state);
+                ctx.pane_inbox = t.inbox.map_or(ctx.pane_inbox, |n| n as usize);
+                ctx.pane_message = t.message.map(|m| m.to_string()).unwrap_or(ctx.pane_message);
+                ctx.pane_status = t.status.clone().unwrap_or(ctx.pane_status);
+                ctx.pane_unheard = t.unheard.unwrap_or(ctx.pane_unheard);
+                ctx.pane_there_id = format!("%{}", r.id);
+                if let (Some(rw), Some(i)) = (&w.remote, t.index) {
+                    ctx.pane_there_place = format!("{}.{i}", rw.index);
+                }
+            }
             ctx.pane_last = w.last_pane == Some(pid);
             ctx.pane_mode = if p.copy.is_some() { "copy-mode".into() } else { String::new() };
             let (cy, cx) = p.parser.screen().cursor_position();
@@ -8689,7 +8704,7 @@ impl Server {
                     let active = if pid == w.active { "*" } else { "" };
                     let name = p.actor.name.as_deref().map(|n| format!(" · %{n}")).unwrap_or_default();
                     let program = truncate(p.display_title(), 40);
-                    let (index, mode) = (n + self.opts.pane_base_index, p.actor.mode.as_str());
+                    let (index, mode) = (n + self.opts.pane_base_index, p.mode_said());
                     let sh = shared(link_share::Spot::Pane(pid));
                     items.push(ChooserItem::Job(s.id, w.id, pid));
                     lines.push(if tree {
@@ -11271,7 +11286,7 @@ impl Server {
                 };
                 let p = w.pane(*id);
                 let name = p.and_then(|p| p.actor.name.as_deref());
-                let mode = p.map_or("", |p| p.actor.mode.as_str());
+                let mode = p.map_or("", |p| p.mode_said());
                 render::draw_pane_number(&mut grid, *rect, n, colour, name, mode);
             }
             cursor = None;

@@ -7639,3 +7639,27 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 6 | 可复现性（两个系统） | 媒体与分享预览 2 个 e2e + `preview`/`share_page` 单元测试：Windows 3 次 2/2、6/6（e2e 0.23–0.29 s），Linux 3 次 2/2、11/11（0.08–0.09 s）。第一次 Windows 单元测试命令写错（`cargo test --lib` 只收一个过滤词，输出为空），是检查命令的错，改后只重跑这一项。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 879 + console 16 + e2e 211 = 1106（`docs/index.html`）。
+
+## 266. 另一台机器的 pane：收件箱、任务在那台机器上读和改，按那台机器的编号显示（1.7.0）
+
+用户 2026-12-01："新版的keepane是否远程支持查看c-b里的更多东西？比如收件箱？还有我看pane的编号和本地好像不太一样"；定"都按推荐来，删除移动也一起做，改吧。还有，如果远程的不允许操作或者不允许查看，那边要列一下：无法查看，说清楚，而不是显示空白。"
+
+- **根源**：同一个 pane 有两套编号、两份状态。副本在本机另起 `%N`；副本自己的 actor（模式、收件箱、空闲、状态、当前消息、状态文字）一直是空的；消息和任务的编号只在消息所在的机器上有效。所以板子的 `[2]` 永远空、`[3]` 只有本机、inbox 列是 0、mode 列是 normal（`C-b v`、`C-b q` 的模式同样），发消息给 `%N` 报错。
+- **改动**：(1) `list-messages -t`、`list-tasks -t`（它所在 session 的任务，`-t` 只有一个意思）、`pane-ready -t` 进 `there_targets`；`trace-message`、`show-task`、`drop-message`、`move-message` 加 `-t`（本机只要求 pane 存在），读的四个算 `is_look`。(2) `PaneShape` 加标签 13–19（index、inbox、idle、state、message、status、unheard），旧版不发就照旧；副本存进 `Pane::there`，格式变量和 `C-b v`/`C-b q` 的模式用那台机器的（`Pane::mode_said`）；新格式 `#{pane_there_id}`、`#{pane_there_place}`。(3) 看板按那台机器的编号显示，发消息用 `host:port/%7`，收件箱的键带 `-t`；读不到时面板写 `not shown: 原因`（连不上、那边版本旧：`older_or`）。(4) 共性问题：手机网页的消息操作原来按编号不带 pane，远程 pane 会按本机编号删错消息；`/api/message` 必须带 `pane`（不带 400），网页带上。
+- 新 bug 评估：本机 pane 的命令不带 `-t` 时行为不变（不路由）；`drop-message -u` 的确认判断改成"参数里有 `-u`"，原来 `argv[1]` 的判断遇到 `-t` 会误问；形状多了字段，收件箱、空闲变化会推一次形状（每批最多一次）；`#{window_index}` 等定位用的格式不变，只新增 `there` 两个，脚本里的目标不受影响。
+- 测试：e2e `another_machines_inbox_is_read_and_changed_there`（形状带来的模式、条数、编号、状态文字、unheard；读、移、删、恢复都在 b 上；记录、任务；本机 `-t` 不存在报错；断开后说明原因）；`the_phone_page_shows_and_orders_an_inbox` 加 `pane` 参数；看板单元测试 `another_machines_pane_is_named_and_asked_there`；`mode_said` 单元测试；命令解析往返。
+- 测试范围：按测试内容 grep（消息命令、`link-mirror`、`link-allow`、`choose-tree`、`display-panes`、相关格式变量、`api/message`、`api/inbox`）加名字（mirror/another_machine/inbox/message/task/link），53 个，`target/term-probe/scope-266.txt`；Windows lib 全部、console、网页 `ui.e2e.ts`；Linux lib 过滤 `command mail mirrored dashboard journal link format pane opencli man web`。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 代码正确性（同类遗漏）+ 测试 | 测试全过：fmt、`clippy exit 0`；Windows lib 881、e2e 53、console 16、网页 3；Linux lib 383、e2e 53。review 发现：副本的状态文字（`#{pane_status}`）和 unheard 也读本机那份空的，同一类没修全。修：标签 18、19，e2e 断言 `1 compiling`。另：一次改三处时单对替换被 PowerShell 拍平没生效（未改坏文件，编译通过），用 `,@()` 重做。 | 有问题，修掉，重新计数 |
+| 2 | 机制通路存活（变异）+ 测试 | 测试全过：fmt、`clippy exit 0`；Windows lib 881、e2e 53、console 16、网页 3；Linux lib 383、e2e 53。变异 10 个：路由去掉 `list-messages`、形状不带条数、`mode_said` 失效、状态文字不传、本机 `-t` 不检查、看板不带 `-t`、读不到不说原因、`-u` 确认判断回退、网页不传 pane，9/10 被杀；**存活**：`is_look` 去掉 `list-messages`（测试没查"不记事件日志"）。另看出：网页 `Sheets.tsx` 不带 pane 时没有测试能发现（本机 pane 带不带一样），契约太松。修：e2e 断言这些查看不进 b 的事件日志；`/api/message` 必须带 pane（不带 400），手机网页测试全带 pane 并加"不带 400"；复测 M2、M11（网页不传 pane，`ui.e2e.ts`）都被杀。`mirrored.rs` 一度被别的进程映射打开，M1、M2 第一次没写进去，单独重跑。 | 有问题，修掉，重新计数 |
+| 3 | 边界与退化输入（复查） | 逐项看：旧版对端（新字段 None：照旧显示本机那份，模式本来就发）、空模式串、对端发来的长串（`printable` 截断）、旧版对端时 `there_place` 为空（看板退回本机位置）、断开时（`mirror_send` 说明原因，面板显示）。**发现**：`trace-message -w -t <别的机器的 pane>` 不转发（只转发不等待的），落到本机按本机编号等一条无关消息，不报错。修：这四个命令带 `-t` 在本机执行时目标是副本，就报错说明 `-w` 只等本机消息；e2e 加断言；手册补一句。 | 有问题，修掉，重新计数 |
+| 4 | 静态一致性（文档对代码、死字段）+ 测试 | `There` 8 个字段、`RemoteWindow.index`、协议 7 个新字段在读的一侧各有读者（rg 计数 1–2）；`PANE_FORMAT` 带两个新格式；手册、README 两份、设计 27 的说法逐条对到代码（路由表、`is_look`、格式、看板的三处）。fmt、`clippy exit 0`；Windows lib 881、e2e 53、console 16、网页 3；Linux lib 383、e2e 53；全过。 | 干净（1/3） |
+| 5 | 逻辑正确与不变量（全部入口） | 不变量：按消息、任务编号做的操作送到编号所属的机器。逐个入口核对：命令行（`-t` 路由）、看板（`about`）、手机网页（`pane` 必填）、**MCP 工具**：`list_messages` 能指别的机器的 pane（现在转发，给出那边的编号），`drop_message`、`move_message`、`trace_message`、`show_task` 却只收编号，在本机执行，**违反**。修：四个工具加可选 `pane`（转成 `-t`），单元测试；README 两份的工具表补一句。飞书接入不按编号操作消息（rg 无）。 | 有问题，修掉，重新计数 |
+| 6 | 代码正确性（错误路径、时序） | 错误路径：连不上立刻报（`mirror_send`），旧版对端立刻报（`older_or`），无应答走已有的 `REPLY_WAIT`（1.3.0 的查看同样）。**发现**：看板按键时用"当前选中的 pane"决定 `-t`，而按键是成批处理的（`rx.try_iter()`）：换了 pane、列表还没重读时删除或移动，编号是旧列表那台机器的，`-t` 却是新 pane 的机器，会删错机器（本机内编号唯一，原来没有这个问题）。修：记下列表是为哪个 pane 读的（`inbox_at`、`tasks_at`），按键和详情都用它；单元测试换 pane 后仍带原来的 `-t`。 | 有问题，修掉，重新计数 |
+| 7 | 机制通路存活（变异第 3–6 轮的修改）+ 测试 | 测试全过：fmt、`clippy exit 0`；Windows lib 881、e2e 53、console 16、网页 3；Linux lib 383、e2e 53。变异 5 个：`-w` 拒绝失效、MCP 不加 `-t`、`inbox_at` 不记、消息详情不带 `-t`、`/api/message` 不带 pane 也放行，5/5 被杀；源码哈希复原一致。 | 干净（1/3） |
+| 8 | 机制通路存活（真实二进制，真实看板） | 两个临时服务器（各自 `-L` 和目录），b 的 pane 排 3 条，a 镜像后在 a 的 pane 里跑 `keepane dashboard`，按 `G` 选 b 的 pane，截屏：行显示 `1.0 %4`（a 本机编号 `%12`）、mode `ai`、inbox `3`；`[2] Inbox %4 · 3` 三条全在；`[3] Tasks · on DFINE` 三个任务；b `link-allow --none` 后 `[2]`、`[3]` 都显示 `not shown: no connection to … now`。第一次探针没配对上（我的脚本只截了地址前半），是脚本的错，改后重跑。 | 干净（2/3） |
+| 9 | 可复现性（两个系统） | 3 个 e2e（本条、手机收件箱、1.3.0 的远程查看）+ 单元测试（看板 2、MCP 2、命令解析 30）：Windows 3 次全过（e2e 0.42–1.03 s），Linux 3 次全过（e2e 0.21–0.22 s，lib 34）。 | 干净（3/3），验收通过 |
+
+发版计数：Windows lib 881 + console 16 + e2e 212 = 1109（`docs/index.html`）。

@@ -324,6 +324,24 @@ pub struct PaneShape {
     pub exited: Option<u32>,
     #[prost(uint32, tag = "12")]
     pub generation: u32,
+    /// What the machine copying it shows as this one says it (none from a
+    /// keepane before 1.7.0): its `#{pane_index}`, its inbox's messages,
+    /// its agent free, its state, the message it works on, its status text,
+    /// its agent never said free.
+    #[prost(uint32, optional, tag = "13")]
+    pub index: Option<u32>,
+    #[prost(uint32, optional, tag = "14")]
+    pub inbox: Option<u32>,
+    #[prost(bool, optional, tag = "15")]
+    pub idle: Option<bool>,
+    #[prost(string, optional, tag = "16")]
+    pub state: Option<String>,
+    #[prost(uint64, optional, tag = "17")]
+    pub message: Option<u64>,
+    #[prost(string, optional, tag = "18")]
+    pub status: Option<String>,
+    #[prost(bool, optional, tag = "19")]
+    pub unheard: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -575,6 +593,13 @@ impl From<&journal::Shape> for Shape {
                                     mode: p.mode.to_string(),
                                     exited: p.exited,
                                     generation: p.generation,
+                                    index: Some(p.index),
+                                    inbox: Some(p.inbox),
+                                    idle: Some(p.idle),
+                                    state: Some(p.state.to_string()),
+                                    message: p.message,
+                                    status: Some(p.status.clone()),
+                                    unheard: Some(p.unheard),
                                 })
                                 .collect(),
                         })

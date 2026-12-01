@@ -229,6 +229,17 @@ pub struct PaneShape {
     pub exited: Option<u32>,
     /// Bumped when it is started again (`respawn-pane`).
     pub generation: u32,
+    /// What a machine copying it shows of it as this one says it: its place
+    /// in its window (`#{pane_index}`), the messages waiting in its inbox,
+    /// whether its agent is free, its state, the message it works on, its
+    /// status text (`pane-status`), whether its agent never said it is free.
+    pub index: u32,
+    pub inbox: u32,
+    pub idle: bool,
+    pub state: &'static str,
+    pub message: Option<u64>,
+    pub status: String,
+    pub unheard: bool,
 }
 
 impl Shape {
@@ -465,7 +476,7 @@ impl Server {
     /// Every session's shape now: this machine's own (not those of other
     /// machines copied here, `mirrored`, which are theirs to tell).
     pub(super) fn journal_shape(&self) -> Shape {
-        let base = self.opts.base_index;
+        let (base, pane_base) = (self.opts.base_index, self.opts.pane_base_index);
         Shape {
             sessions: self
                 .sessions
@@ -492,7 +503,8 @@ impl Server {
                                 .layout
                                 .panes()
                                 .into_iter()
-                                .filter_map(|id| {
+                                .enumerate()
+                                .filter_map(|(n, id)| {
                                     let p = w.panes.iter().find(|p| p.id == id)?;
                                     let r = w.rects.iter().find(|(pid, _)| *pid == id).map(|(_, r)| *r);
                                     // A pane zoomed out of sight has no place.
@@ -510,6 +522,13 @@ impl Server {
                                         mode: p.actor.mode.as_str(),
                                         exited: p.exit_code,
                                         generation: p.generation,
+                                        index: (n + pane_base) as u32,
+                                        inbox: p.actor.inbox.len() as u32,
+                                        idle: p.actor.idle(),
+                                        state: p.actor.state(p.exit_code.is_some()),
+                                        message: p.actor.current.as_ref().map(|m| m.id),
+                                        status: p.actor.status.as_ref().map(|(s, _)| s.clone()).unwrap_or_default(),
+                                        unheard: p.actor.unheard(),
                                     })
                                 })
                                 .collect(),
@@ -733,6 +752,13 @@ mod tests {
                             mode: "normal",
                             exited: None,
                             generation,
+                            index: 0,
+                            inbox: 0,
+                            idle: true,
+                            state: "idle",
+                            message: None,
+                            status: String::new(),
+                            unheard: false,
                         })
                         .collect(),
                 }],

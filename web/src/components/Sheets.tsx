@@ -228,9 +228,10 @@ export function InboxSheet({
     return () => clearTimeout(timer.current);
   }, [load]);
   const act = async (what: string, id?: number) => {
-    if (bounced("msg " + what + (id ?? ""))) return;
+    if (!pane || bounced("msg " + what + (id ?? ""))) return;
     try {
-      await post(`/api/message?do=${what}${id ? `&id=${id}` : ""}`);
+      // The pane too: a message's number is its machine's (another machine's pane: done there).
+      await post(`/api/message?do=${what}&pane=${q(pane)}${id ? `&id=${id}` : ""}`);
       setDropped(what === "drop" ? String(id) : null);
     } catch (e) {
       toast.danger((e as Error).message);

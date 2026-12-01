@@ -61,9 +61,9 @@ Panes that talk (a name, a work mode, an inbox; docs/design/mailbox.md):
   rename-pane [-t pane] name   (then -t %name finds it; a full address $1:@3.%7 works too)   whoami
   set-work-mode [-t pane] normal|shell|ai   (shell: runs what it gets; ai: its agent says pane-ready; from a pane, only that pane)
   send-message [--to pane] [-r | --re id] [--task id] [-w secs | --in 30m | --at 14:30] text   read-message [-w secs]   list-messages [-t pane] [-a]
-  trace-message id [-w secs] [-J]   drop-message id | -u   move-message id up|down|top   pane-status [text]
+  trace-message id [-w secs] [-J] [-t pane]   drop-message [-t pane] id | -u   move-message [-t pane] id up|down|top   pane-status [text]
   pane-wait [-q] [-t pane] [text]   (the pane waits for you: done-events wait; an agent's hook gives it on standard input)
-  list-tasks [-t session]   show-task id [-J]   list-events [-t target] [-S 1h] [-n lines]   (the event log, 30 days)
+  list-tasks [-t session]   show-task id [-J] [-t pane]   list-events [-t target] [-S 1h] [-n lines]   (the event log, 30 days)
   create-pane   (what agents use: agent-commands, agent-pane-limit)   mcp   (MCP for an agent)
   list-agents [-J]   (the panes' Claude Code, Codex, pi and Cursor CLI: model, cost, tokens, context, CPU, memory; agent-cost)
   trace-pane [-J] [-t pane]   (what the pane's agent did, step by step; the dashboard's Trace tab)

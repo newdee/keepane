@@ -21,7 +21,7 @@ use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::layout::{self, Node, Rect};
-use super::pane::{Callbacks, Pane, RemotePane};
+use super::pane::{Callbacks, Pane, RemotePane, There};
 use super::{Chrome, PaneId, Server, Session, SessionId, Window, WindowId};
 use crate::command::{Cmd, Target};
 use crate::link_proto::{self as proto, ToServer, to_server};
@@ -63,6 +63,8 @@ pub(super) struct RemoteWindow {
     /// window area or what the panes give up around them changes here
     /// (`Window::relayout`).
     pub placed: Vec<Placed>,
+    /// Its `#{window_index}` there (its own base-index).
+    pub index: u64,
 }
 
 /// A pane of another machine's window where it is there (its id here).
@@ -257,6 +259,16 @@ impl Server {
                     // machine's: one here would have messages delivered into
                     // it from here.
                     p.actor.name = rp.name.clone().filter(|n| super::actor::check_name(n).is_ok());
+                    p.there = There {
+                        mode: super::link_tree::printable(&rp.mode, 32),
+                        index: rp.index,
+                        inbox: rp.inbox,
+                        idle: rp.idle,
+                        state: rp.state.as_deref().map(|s| super::link_tree::printable(s, 32)),
+                        message: rp.message,
+                        status: rp.status.as_deref().map(|s| super::link_tree::printable(s, 256)),
+                        unheard: rp.unheard,
+                    };
                     ids.push(p.id);
                     w.panes.push(p);
                 }
@@ -283,7 +295,8 @@ impl Server {
                         rows: dim(p.rows).unwrap_or(1),
                     })
                     .collect();
-                w.remote = Some(Box::new(RemoteWindow { id: rw.id, zoomed: rw.zoomed, zoomed_pane, placed }));
+                w.remote =
+                    Some(Box::new(RemoteWindow { id: rw.id, zoomed: rw.zoomed, zoomed_pane, placed, index: rw.index }));
                 let mut node = layout::parse_layout(&rw.layout)
                     .ok()
                     .filter(|n| n.panes().len() == ids.len())
@@ -642,6 +655,16 @@ fn there_targets(cmd: &mut Cmd) -> Option<Vec<(&mut Option<Target>, Level)>> {
         | Cmd::ListDir { target, .. }
         | Cmd::PreviewFile { target, .. }
         | Cmd::GitView { target, .. } => vec![(target, Optional)],
+        // Its inbox and what is in it (a message's record, its place in the
+        // queue, deleted or brought back), its agent's being ready, a task,
+        // its session's tasks: by that machine's numbers, so asked there.
+        Cmd::ListMessages { target, all: false, .. }
+        | Cmd::TraceMessage { target, wait: None, .. }
+        | Cmd::DropMessage { target, .. }
+        | Cmd::MoveMessage { target, .. }
+        | Cmd::ShowTask { target, .. }
+        | Cmd::PaneReady { target, .. } => vec![(target, Optional)],
+        Cmd::ListTasks { target } => vec![(target, Session)],
         _ => return None,
     })
 }
@@ -657,6 +680,10 @@ pub(super) fn is_look(cmd: &Cmd) -> bool {
             | Cmd::ListDir { .. }
             | Cmd::PreviewFile { .. }
             | Cmd::GitView { .. }
+            | Cmd::ListMessages { all: false, .. }
+            | Cmd::TraceMessage { wait: None, .. }
+            | Cmd::ShowTask { .. }
+            | Cmd::ListTasks { .. }
     )
 }
 
@@ -768,7 +795,13 @@ fn new_window(id: WindowId, remote: u32) -> Window {
         alert_mail: false,
         last_output: Instant::now(),
         anim: None,
-        remote: Some(Box::new(RemoteWindow { id: remote, zoomed: false, zoomed_pane: None, placed: Vec::new() })),
+        remote: Some(Box::new(RemoteWindow {
+            id: remote,
+            zoomed: false,
+            zoomed_pane: None,
+            placed: Vec::new(),
+            index: 0,
+        })),
     }
 }
 

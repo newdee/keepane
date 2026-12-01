@@ -578,7 +578,21 @@ zoom moved there included) changes it only when it is gone. A
 pane never moves between machines; pipe-pane, record, set-work-mode,
 set-cwd and save-session of one run on that machine (refused up to
 1.0.5), and so does closing any of its panes (up to 1.0.5 only one this
-machine made). Looking at it never resizes it there. When the connection
+machine made). Its inbox and what is in it go by that machine's numbers,
+so they are asked of it (1.7.0 or later there; before, said so):
+`list-messages -t`, and `trace-message`, `show-task`, `drop-message`
+and `move-message` with `-t` the pane (here `-t` only has to name a
+pane; `trace-message -w` waits for this machine's messages only), `pane-ready -t`, `list-tasks -t` (its session's tasks there). Its work mode, whether its agent is free, its
+state, its inbox's count, the message it works on, its status text and whether
+its agent never said it is free (`#{pane_work_mode}`, `#{pane_idle}`,
+`#{pane_state}`, `#{pane_inbox}`, `#{pane_message}`, `#{pane_status}`,
+`#{pane_unheard}`) are that machine's, and so are its numbers there,
+`#{pane_there_id}` (`%7`, what `host:port/%7` names) and
+`#{pane_there_place}` (`window.pane` by its indexes); `#{pane_id}` is
+its id here. The board (`C-b v`) shows another machine's pane by its
+numbers there, sends a message to `host:port/%7`, reads its inbox and
+its session's tasks there, and says in place of a list why it cannot
+show it (no connection, an older keepane there). Looking at it never resizes it there. When the connection
 to that machine is lost, its sessions stay here as last seen while it is
 tried again: a client in one is told at once, and after `link-lost-after`
 seconds (30; 0 waits as long as it takes) goes to this machine's session
@@ -1156,6 +1170,7 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
 | `pane_last_line` | The last line its last command printed. |
 | `pane_ssh_host` | The machine its `ssh` is on, when it runs one. |
 | `pane_machine`, `pane_host`, `pane_watch` | Another machine's pane: its `host:port`, its name, the watch's label. |
+| `pane_there_id`, `pane_there_place` | Another machine's pane: its id (`%7`) and its place (`window.pane`) there; empty for this machine's own. |
 | `agent`, `agent_model`, `agent_cost`, `agent_tokens`, `agent_context` | The agent it runs, its model, cost, tokens, context used. |
 | `agent_limit`, `agent_cpu`, `agent_mem`, `agent_tools`, `agent_turns` | Its plan's limits used (Codex), CPU, memory, tools called, replies. |
 | `client_name`, `client_session`, `client_width`, `client_height` | The client: its name, its session, its size. |

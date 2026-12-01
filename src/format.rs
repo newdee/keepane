@@ -192,6 +192,12 @@ pub struct Context {
     /// What the pane's `keepane link watch` shows (`raqs@macbook`), empty
     /// when it runs none.
     pub pane_watch: String,
+    /// For a pane of another machine: its id there (`%7`), the one its
+    /// messages go to as `host:port/%7`; empty for this machine's own.
+    pub pane_there_id: String,
+    /// For a pane of another machine: its place there (`window.pane` by
+    /// that machine's indexes); empty for this machine's own.
+    pub pane_there_place: String,
 }
 
 /// A count as people read it: `950`, `1.2k`, `123k`, `4.5M`, `1.2G`.
@@ -410,6 +416,8 @@ impl Context {
             "pane_machine" => self.pane_machine.clone(),
             "pane_host" => self.pane_host.clone(),
             "pane_watch" => self.pane_watch.clone(),
+            "pane_there_id" => self.pane_there_id.clone(),
+            "pane_there_place" => self.pane_there_place.clone(),
             "version" => env!("CARGO_PKG_VERSION").to_string(),
             "pid" => std::process::id().to_string(),
             _ => return None,
