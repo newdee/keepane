@@ -2,6 +2,7 @@
 
 pub mod clipboard;
 pub mod console;
+pub mod firewall;
 pub mod ipc;
 pub mod keys;
 pub mod netif;

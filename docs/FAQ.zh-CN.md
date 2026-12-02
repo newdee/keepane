@@ -151,7 +151,7 @@ keepane link allow 192.168.1.20:7681 --full    # 走 Tailscale；--full --lan �
 ## 手机打不开页面
 
 - 手机和电脑要在同一个网络里，或者都连着 Tailscale。`keepane web status` 能看到正在服务的地址和谁连着。
-- Windows 第一次会问是否允许 keepane 访问网络：选允许专用网络。
+- Windows 第一次会问是否允许 keepane 访问网络：要勾上专用网络（Tailscale 就是专用网络）。没勾的网络会被阻止；按版本分文件夹安装的 keepane（Scoop 开了 `no_junction`）每次更新后都会再问一次。网页服务运行时 keepane 会读防火墙规则：如果它在这台机器连着的网络上被阻止，状态栏会提示，`keepane web status` 会给出解除的命令（要以管理员身份运行）。
 - 每次启动 `keepane web`，二维码都会换新（除非加了 `--keep-key`）：要扫新的。
 - 用的是普通 HTTP，在家里的网络没问题；在外面用，中间接一层 Tailscale 之类的私有网络，不要直接把端口开到公网上。
 

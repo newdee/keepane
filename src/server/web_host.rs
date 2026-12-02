@@ -27,6 +27,12 @@ const REFUSED_KEPT: usize = 16;
 /// on them (`--bind` not given), and a start on restore that could not be
 /// made is tried again: at logon the network may come up after keepane.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
+/// When the firewall's rules are read after the page starts serving: the
+/// question Windows asks of a new program is answered a few seconds after
+/// it listens (3 s on 2026-12-02), and may be later; then every
+/// `FIREWALL_EVERY`.
+const FIREWALL_AFTER: [Duration; 3] = [Duration::from_secs(3), Duration::from_secs(15), Duration::from_secs(60)];
+const FIREWALL_EVERY: Duration = Duration::from_secs(600);
 
 pub(super) struct WebHost {
     /// Which start this is: a request still under way when an earlier one
@@ -52,6 +58,13 @@ pub(super) struct WebHost {
     refused: Vec<IpAddr>,
     /// The count the status line was last drawn with.
     drawn: usize,
+    /// The firewall blocking this program, as said (the line, and the
+    /// command that lifts it); None: not, or not known yet.
+    firewall: Option<(String, String)>,
+    /// The firewall's rules: how many times read, when next, one read under way.
+    firewall_reads: usize,
+    firewall_next: Instant,
+    firewall_reading: bool,
 }
 
 impl Drop for WebHost {
@@ -177,6 +190,10 @@ impl WebHost {
         if !self.refused.is_empty() {
             let who: Vec<String> = self.refused.iter().map(IpAddr::to_string).collect();
             lines.push(format!("refused (no key or a wrong one): {}", who.join(", ")));
+        }
+        if let Some((line, fix)) = &self.firewall {
+            lines.push(format!("firewall: {line}"));
+            lines.push(format!("  to allow it, run as administrator in PowerShell: {fix}"));
         }
         lines.join("\n")
     }
@@ -315,6 +332,10 @@ impl Server {
             peers: Vec::new(),
             refused: Vec::new(),
             drawn: 0,
+            firewall: None,
+            firewall_reads: 0,
+            firewall_next: Instant::now() + FIREWALL_AFTER[0],
+            firewall_reading: false,
         });
         self.web_redraw();
         Outcome::Text(self.web.as_ref().map(WebHost::status).unwrap_or_default())
@@ -506,6 +527,68 @@ impl Server {
             w.drawn = n;
             self.web_redraw();
         }
+        self.web_firewall_due(crate::logger::uses_real_dirs());
+    }
+
+    /// The firewall's rules read when due, on a thread of their own (COM),
+    /// when `real`: not under a test's own directories (`web_tick`), where
+    /// the program is a test's.
+    fn web_firewall_due(&mut self, real: bool) {
+        let Some(w) = self.web.as_mut() else { return };
+        if !real || w.firewall_reading || Instant::now() < w.firewall_next {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        w.firewall_reading = true;
+        w.firewall_reads += 1;
+        w.firewall_next = Instant::now() + FIREWALL_AFTER.get(w.firewall_reads).copied().unwrap_or(FIREWALL_EVERY);
+        let (generation, events) = (w.generation, self.events.clone());
+        let spawned = std::thread::Builder::new().name("keepane-firewall".into()).spawn(move || {
+            let _ = events.send(Event::WebFirewall(generation, crate::platform::firewall::check(&exe)));
+        });
+        if spawned.is_err() {
+            w.firewall_reading = false;
+        }
+    }
+
+    /// What the firewall's rules say of this program, for the page's start
+    /// `generation`: a block said once when it comes (the log, the status
+    /// line, `web-status` with the command that lifts it), and once when it
+    /// goes; rules that could not be read, logged.
+    pub(super) fn web_firewall(
+        &mut self,
+        generation: u64,
+        found: Result<Option<crate::platform::firewall::Blocked>, String>,
+    ) {
+        let Some(w) = self.web.as_mut().filter(|w| w.generation == generation) else { return };
+        w.firewall_reading = false;
+        let found = match found {
+            Ok(f) => f,
+            Err(e) => {
+                log::info!("web: {e}");
+                return;
+            }
+        };
+        let now = found.map(|b| crate::platform::firewall::said(&b));
+        if now == w.firewall {
+            return;
+        }
+        let say = match &now {
+            Some((line, fix)) => {
+                log::warn!("web: {line}; to allow it, run as administrator in PowerShell: {fix}");
+                format!("web: {line} (`keepane web-status` says how to allow it)")
+            }
+            None => {
+                log::info!("web: Windows Firewall no longer blocks keepane");
+                "web: Windows Firewall no longer blocks keepane".to_string()
+            }
+        };
+        w.firewall = now;
+        self.note_message(&say);
+        let at = Instant::now();
+        for c in self.clients.values_mut().filter(|c| c.session.is_some()) {
+            c.message = Some((say.clone(), at));
+        }
     }
 
     /// `web-tails N`: `{"%3": [...], ...}`, each pane's last `n` lines with
@@ -584,6 +667,77 @@ mod tests {
         assert!(text(s.web_start(Options { read_only: true, ..here() })).contains(" · read-only · "));
     }
 
+    /// The firewall blocking this program, once read: said once (the
+    /// messages, `web-status` with the command that lifts it), not again
+    /// for the same; once it no longer does, said so and gone from the
+    /// status; what a page started before says, and rules not read, nothing.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_firewall_block_is_said_once_with_how_to_lift_it() {
+        use crate::platform::firewall::{Blocked, PRIVATE};
+        let mut s = server();
+        text(s.web_start(here()));
+        let generation = s.web.as_ref().unwrap().generation;
+        let said = |s: &Server| s.messages.iter().filter(|m| m.contains("Windows Firewall")).count();
+        let blocked = || {
+            let programs = vec![r"C:\keepane\keepane.exe".to_string()];
+            Ok(Some(Blocked { profiles: PRIVATE, networks: vec!["Tailscale".into()], programs }))
+        };
+        s.web_firewall(generation + 1, blocked());
+        assert_eq!((said(&s), s.web_status().contains("firewall:")), (0, false), "an older page's: nothing");
+        s.web_firewall(generation, Err("reading the firewall's rules: no".into()));
+        assert_eq!(said(&s), 0, "not read: logged only");
+        s.web_firewall(generation, blocked());
+        let status = s.web_status();
+        assert!(
+            status.contains("firewall: Windows Firewall blocks keepane on Private networks (here: Tailscale)"),
+            "{status}"
+        );
+        assert!(
+            status.contains("run as administrator in PowerShell: Get-NetFirewallRule -Direction Inbound -Action Block"),
+            "{status}"
+        );
+        assert!(crate::web::status_url(&status).is_some(), "the first line is still the address: {status}");
+        assert!(s.messages.back().unwrap().contains("`keepane web-status` says how to allow it"));
+        s.web_firewall(generation, blocked());
+        assert_eq!(said(&s), 1, "the same block: said once");
+        s.web_firewall(generation, Ok(None));
+        assert!(
+            s.messages.back().unwrap().contains("no longer blocks keepane") && !s.web_status().contains("firewall:")
+        );
+        assert_eq!(said(&s), 2);
+        // Read again when due: soon after the start, then less often.
+        assert_eq!(FIREWALL_AFTER.map(|d| d.as_secs()), [3, 15, 60]);
+        assert!(!s.web.as_ref().unwrap().firewall_reading);
+    }
+    /// When due, the rules are read on a thread and the answer comes back
+    /// as an event for this start; one read at a time, the next later; not
+    /// read at all when not asked to (a test's own directories).
+    #[tokio::test]
+    async fn the_rules_are_read_when_due_and_come_back() {
+        let (pane_tx, _p) = std::sync::mpsc::channel::<super::super::PaneEvent>();
+        let (events, mut got) = tokio::sync::mpsc::unbounded_channel::<Event>();
+        let mut s = Server::new(pane_tx, "t".into(), events);
+        text(s.web_start(here()));
+        let generation = s.web.as_ref().unwrap().generation;
+        s.web.as_mut().unwrap().firewall_next = Instant::now();
+        s.web_firewall_due(false);
+        assert!(!s.web.as_ref().unwrap().firewall_reading, "not asked: nothing read");
+        s.web_firewall_due(true);
+        let w = s.web.as_ref().unwrap();
+        // The next read the second of `FIREWALL_AFTER` later (15 s), not the
+        // ten minutes after those.
+        let next = w.firewall_next.saturating_duration_since(Instant::now());
+        assert!(w.firewall_reading && w.firewall_reads == 1, "reading");
+        assert!(next > Duration::from_secs(10) && next <= Duration::from_secs(15), "{next:?}");
+        s.web_firewall_due(true);
+        assert_eq!(s.web.as_ref().unwrap().firewall_reads, 1, "one read at a time");
+        let answer = tokio::time::timeout(Duration::from_secs(10), got.recv()).await.expect("an answer").unwrap();
+        let Event::WebFirewall(g, found) = answer else { panic!("not the firewall's answer") };
+        assert!(g == generation && found.is_ok(), "{found:?}");
+        s.web_firewall(g, found);
+        assert!(!s.web.as_ref().unwrap().firewall_reading, "read again when next due");
+    }
     /// Served from `web-start` to `web-stop`: a server after it (the
     /// sessions restored) serves it the same way again; stopped, not.
     #[tokio::test]

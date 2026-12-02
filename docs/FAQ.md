@@ -237,7 +237,12 @@ closes it. Both machines need 0.58; an older one is named in the window.
   Tailscale. `keepane web status` shows the address being served and who is
   connected.
 - Windows asks the first time whether keepane may use the network: allow it
-  for private networks.
+  for private networks (Tailscale is one). What is not ticked there is
+  blocked, and a keepane kept in a folder per version (Scoop with
+  `no_junction`) is asked about again after each update. keepane reads the
+  firewall's rules while the page serves: a block of it on a network this
+  machine is on is said on the status line, and `keepane web status` gives
+  the command that lifts it (run as administrator).
 - The code changes each time `keepane web` starts (unless `--keep-key`):
   scan the new one.
 - It is plain HTTP, fine at home; from outside, go through Tailscale or a

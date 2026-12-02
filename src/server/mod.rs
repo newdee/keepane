@@ -193,6 +193,9 @@ enum Event {
     Web(u64, crate::web::Seen),
     /// `web-stop`'s task has ended: answer the client that asked.
     WebStopped(ClientId),
+    /// What the firewall's rules say of this program, read for the page's
+    /// start `u64` (`web_host::web_firewall`).
+    WebFirewall(u64, Result<Option<crate::platform::firewall::Blocked>, String>),
     /// Another machine answered a request of ours, or could not (`link_out`).
     LinkAnswer(Box<link_out::LinkAnswer>),
     /// A `clone` or `push` of ours ended (`link_git`).
@@ -3089,6 +3092,7 @@ impl Server {
             Event::StreamImage(key, hash) => self.stream_image(&key, &hash),
             Event::Mirror(round, key, news) => self.mirror_news(round, key, news),
             Event::WebStopped(cid) => self.reply(cid, Outcome::Ok),
+            Event::WebFirewall(generation, found) => self.web_firewall(generation, found),
             Event::LinkAnswer(a) => self.link_answered(*a),
             Event::LinkGitDone(d) => self.link_git_done(*d),
             Event::LinkLater(l) => self.link_later(*l),

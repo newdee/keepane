@@ -406,7 +406,12 @@ From `web-start` to `web-stop` the server keeps how it is served (the file
 `restore-on-start on`) it is served the same way again, and `web-resume`
 (which `restart-server` sends) does the same at once; what cannot be
 served yet (an address not up so soon after logon) is tried again every
-10 seconds, `web-status` saying why meanwhile. Without `--bind`, this
+10 seconds, `web-status` saying why meanwhile. On Windows, the firewall's
+rules are read a few seconds after it starts serving, again later, then
+every 10 minutes: a block of keepane on a network this machine is on (what
+the firewall's question left unticked, Tailscale being Private) is said on
+the status line and in the log, and `web-status` gives the PowerShell
+command that lifts it, run as administrator. Without `--bind`, this
 machine's addresses are looked at again every 10 seconds while it serves:
 it is served on those that came and no longer on those gone. `#{web_url}`
 is its
