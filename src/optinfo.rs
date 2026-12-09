@@ -210,7 +210,7 @@ pub const OPTIONS: &[OptInfo] = &[
         "web-asr-bin",
         7,
         Text,
-        "The speech-to-text program the phone page's microphone uses (empty: `keepane web voice`'s).",
+        "The speech-to-text program the microphones use, the phone page's and Right Ctrl's (empty: `keepane web voice`'s).",
     ),
     o("web-asr-model", 7, Text, "Its model file (empty: `keepane web voice`'s)."),
     o("web-tls", 7, Bool, "The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`)."),

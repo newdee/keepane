@@ -83,7 +83,8 @@ the config file take. `keepane list-commands` lists them, and
 `passthrough` (`[-t pane] [on|off]`: every key typed in the pane goes to
 it, the prefix too; see KEYS),
 `undo-kill` (the pane or window killed in the last `undo-kill-time`
-seconds comes back).
+seconds comes back), `voice` (speak into the current pane: begins
+recording, or ends it and types the words; see Speaking into a pane).
 
 ### Copy mode and buffers
 
@@ -446,10 +447,33 @@ SHA-256 checked) into the data directory, or `web-asr-bin` and
 first recording (under a second), at most 2 recordings at once of at most
 120 seconds each (`/api/transcribe?lang=zh|en|auto`, a 16 kHz mono WAV the
 page makes), and stops it after 10 idle minutes and with the server. The
-text goes into the box (sent at once when the pane's box sends as you
-type). A read-only page has no microphone. Where the browser does not
-record (a page on plain HTTP), the microphone opens the phone's own
-recorder and the page sends what it gives.
+microphone records while it is held and sends when let go (let go within
+half a second, it is a slip and nothing is sent; slid off it, cancelled);
+tapped, it records until tapped again. The text goes into the box (sent at
+once when the pane's box sends as you type). A read-only page has no
+microphone. Where the browser does not record (a page on plain HTTP), the
+microphone opens the phone's own recorder and the page sends what it gives.
+
+### Speaking into a pane
+
+On Windows, hold Right Ctrl and speak: this computer's microphone records,
+and when you let go the words are typed into the pane that had the keys
+when you pressed it, as a paste, without Enter. A box over that pane shows
+the sound as it comes and for how long; the status line says it too (`●
+0:03 → %2`), then `to text…` while it is turned into text, then where the
+words went. Tapped (let go within 0.3 seconds), Right Ctrl records until
+it is tapped again. Held less than half a second of sound is a slip, and
+nothing is sent. Esc cancels, and the pane does not get it. Right Ctrl
+with another key (Right Ctrl+C) is that key, as before: what it began to
+record is dropped without a word. A recording stops and is sent at 118
+seconds. The speech to text is the phone page's (`keepane web voice`,
+`web-asr-bin`); the language is its guess.
+
+Terminals on macOS and Linux do not report Right Ctrl alone. There, bind
+`voice` to a key (`bind-key -n F8 voice`): pressed, it begins recording;
+pressed again, it sends. It works on Windows too. The microphone is
+recorded through WASAPI on Windows, Core Audio on macOS, and `arecord`
+(alsa-utils) on Linux. Nothing is recorded until the key is pressed.
 
 The page answers HTTPS on its own port too (`web-tls`, on), with a
 certificate of keepane's own local CA (`web-tls/ca.crt` in the data
@@ -467,7 +491,8 @@ machine's tailnet name (`tailscale cert`, then each day), which every
 browser takes with nothing installed; the page moves to it the same way.
 It is off unless turned on: Let's Encrypt puts the name in public
 Certificate Transparency logs. `web status` says how each went (the
-tailnet's HTTPS certificates turned off, say).
+tailnet's HTTPS certificates turned off, say); while it serves, its line is
+the whole address the phone opens, port and key included.
 
 The page's list shown as a grid asks for each pane's last lines with it
 (`/api/panes?tail=4`, 1 to 8), which the server gives as `web-tails` (with
@@ -508,7 +533,10 @@ deletes, stops and extends nothing (403).
 `keepane share PATH [--for TIME] [--once]` (the server command `share`)
 gives out a file or a folder by a link on the phone page's address and port,
 `http://host:port/s/TOKEN`, and prints it with a QR code: one link a
-machine address, the code for the first. The path is the command's
+machine address, the code for the first. While Tailscale's certificate is
+served (`web-tls-tailscale`), one more comes last, `https://NAME:port/s/TOKEN`
+by this machine's tailnet name: every device takes it, nothing to install.
+The path is the command's
 (relative to where it ran, `~` home). The token is 128 random bits of its
 own, not the page's key; whoever has the link can download that one thing.
 `--for` takes `90s`, `30m`, `2h`, `7d` (365d at most), `0` for no end; 24
@@ -1173,7 +1201,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `link-agents-limit` | `1G` | The largest `send-agents` pack. |
 | `web-upload-dir` | `keepane-uploads` | Where a file sent from the phone goes (under the pane's directory). |
 | `web-upload-max` | `2G` | The largest file the phone page takes. |
-| `web-asr-bin` | empty | The speech-to-text program the phone page's microphone uses (empty: `keepane web voice`'s). |
+| `web-asr-bin` | empty | The speech-to-text program the microphones use, the phone page's and Right Ctrl's (empty: `keepane web voice`'s). |
 | `web-asr-model` | empty | Its model file (empty: `keepane web voice`'s). |
 | `web-tls` | `on` | The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`). |
 | `web-tls-tailscale` | `off` | HTTPS by this machine's Tailscale name (`tailscale cert`; the name goes into public certificate logs). |
@@ -1288,6 +1316,10 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
 `KEEPANE_LINK_DIR`
 : Where the link keys, the paired machines and the Feishu accounts are
   kept (a folder a socket under it).
+
+`KEEPANE_MIC_FILE`
+: A WAV recording (16-bit PCM) that `voice` and Right Ctrl record
+  instead of the microphone, played in real time (for tests).
 
 `KEEPANE_NO_TOAST`
 : Set, no desktop notification is raised.

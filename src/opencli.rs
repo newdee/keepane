@@ -668,6 +668,7 @@ const DOCS: &[Doc] = &[
     ]),
     d("undo-kill", "Bring back the pane or window just killed.", &[]),
     d("version", "Print this keepane's version and the server's.", &[]),
+    d("voice", "Speak into the pane: record, or stop and type the words.", &[]),
     d("wait-for", "Wait for, or signal, a channel.", &[
         ("-L", "", "Lock the channel."),
         ("-U", "", "Unlock the channel."),

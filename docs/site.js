@@ -246,9 +246,11 @@ document.getElementById("theme").addEventListener("click", () => {
 
 // The brand: the prompt ">_" turns into k and "eepane" comes in. ">"
 // turns a quarter clockwise onto "_" (a k lying down), then the whole k
-// turns a quarter clockwise and stands up. Plays on every visit; the
-// plain "keepane." stays for a browser without scripts, and a visitor who
-// asked for less motion gets the last frame.
+// turns a quarter clockwise and stands up. It loops: the word stays 4 s
+// with its cursor blinking, runs back to ">_" in 1.6 s and plays again,
+// and waits while the tab is hidden. The plain "keepane." stays for a
+// browser without scripts, and a visitor who asked for less motion gets
+// the last frame.
 function brandMark() {
   const a = document.querySelector("a.brand");
   if (!a) return;
@@ -258,6 +260,12 @@ function brandMark() {
   // ms: the cursor after the word comes on at 4.3 s, blinks three times
   // (off at 4.8, 5.8 and 6.8 s, 0.5 s each) and then stays on.
   const STOP = 7300;
+  const HOLD = 4000; // the finished word stays
+  const BACK = 1600; // and runs back to ">_"
+  const CYCLE = STOP + HOLD + BACK;
+  // ms: the last letter is in (3300 + 5 * 70 + 650); from here until it runs
+  // back only the cursor changes, on the half seconds from 4.3 s.
+  const STILL = 4300;
   const CURSOR = 0.86; // the cursor after the word, in cells
 
   // The mono font's metrics, so the drawn k matches the letters beside it
@@ -357,7 +365,8 @@ function brandMark() {
   const lerp = (x, y, u) => x + (y - x) * u;
   const place = (el, s, deg) => el.setAttribute("transform", `translate(${s.x.toFixed(2)} ${s.y.toFixed(2)}) rotate(${deg.toFixed(2)})`);
 
-  function draw(t) {
+  // blink: ms into the cursor's own blinking, once the word is there.
+  function draw(t, blink) {
     let s, c, sd, cd, len;
     if (t < 2300) {
       const u = inOut(span(t, 1200, 2100)); // ">" turns onto "_"
@@ -385,8 +394,9 @@ function brandMark() {
       l.el.setAttribute("x", lerp(l.x + cell * (i + 1) * 0.9 + 60, l.x, u).toFixed(2));
       l.el.style.opacity = u.toFixed(3);
     });
-    // Blinks after the word, then stays.
-    cursor.style.opacity = t >= STOP || (t >= 4300 && Math.floor((t - 4300) / 500) % 2 === 0) ? 1 : 0;
+    // Blinks after the word, then stays (or keeps blinking while it waits).
+    const on = blink == null ? t >= STOP || (t >= 4300 && Math.floor((t - 4300) / 500) % 2 === 0) : Math.floor(blink / 500) % 2 === 0;
+    cursor.style.opacity = on ? 1 : 0;
   }
 
   a.replaceChildren(svg);
@@ -396,11 +406,29 @@ function brandMark() {
     return;
   }
   draw(0);
-  const start = performance.now();
+  // The clock stops while the tab is hidden, so the loop goes on where it was.
+  let start = performance.now();
+  let hiddenAt = null;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = performance.now();
+    else if (hiddenAt != null) {
+      start += performance.now() - hiddenAt;
+      hiddenAt = null;
+    }
+  });
   const frame = (now) => {
-    const t = now - start;
-    draw(Math.min(t, STOP));
-    if (t < STOP) requestAnimationFrame(frame);
+    let wait = 0;
+    if (hiddenAt == null) {
+      const t = (now - start) % CYCLE;
+      if (t < STOP) draw(t);
+      else if (t < STOP + HOLD) draw(STOP, t - STOP);
+      else draw(4100 * (1 - inOut(span(t, STOP + HOLD, CYCLE)))); // its cursor goes off first
+      // Still: nothing to draw until the cursor's next half second (or the
+      // run back), so the page can rest rather than draw the same frame.
+      if (t >= STILL && t < STOP + HOLD) wait = Math.min(STILL + 500 * (Math.floor((t - STILL) / 500) + 1), STOP + HOLD) - t;
+    }
+    if (wait > 0) setTimeout(() => requestAnimationFrame(frame), wait);
+    else requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
 }

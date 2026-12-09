@@ -393,7 +393,21 @@ pub struct Tls {
     signed: Mutex<HashMap<IpAddr, Served>>,
     tailnet: Mutex<Option<Tailnet>>,
     /// How the Tailscale certificate went, for `web status`.
-    tailnet_note: Mutex<Option<String>>,
+    tailnet_note: Mutex<Option<TailnetState>>,
+}
+
+/// How asking Tailscale for this machine's certificate went. The address
+/// it serves at is said by `web status`, which knows the port and the key.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TailnetState {
+    Asking,
+    /// Served by this name; why the last daily ask failed (None: it worked;
+    /// the one it had still serves, 90 days).
+    Serving {
+        name: String,
+        failed: Option<String>,
+    },
+    Failed(String),
 }
 
 impl Tls {
@@ -410,33 +424,26 @@ impl Tls {
     /// thread of its own, for as long as this serves (`web-tls-tailscale`).
     pub fn keep_tailnet(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        if let Ok(mut n) = self.tailnet_note.lock() {
-            *n = Some("asking tailscale for a certificate…".into());
-        }
+        self.note(TailnetState::Asking);
         std::thread::spawn(move || {
             loop {
                 let got = fetch_tailnet();
                 let Some(tls) = weak.upgrade() else { return };
-                let note = match got.and_then(|g| {
+                let state = match got.and_then(|g| {
                     let name = g.0.clone();
                     tls.set_tailnet(Some(g)).map_err(|e| format!("{e:#}"))?;
                     Ok(name)
                 }) {
-                    Ok(name) => format!("https://{name} by Tailscale's certificate, asked again daily"),
+                    Ok(name) => TailnetState::Serving { name, failed: None },
                     Err(e) => {
                         log::info!("web: no Tailscale certificate: {e}");
                         match tls.tailnet_name() {
-                            // The one it had still serves (90 days; asked daily).
-                            Some(name) => {
-                                format!("https://{name} by Tailscale's certificate; asking again failed: {e}")
-                            }
-                            None => format!("no Tailscale certificate: {e}"),
+                            Some(name) => TailnetState::Serving { name, failed: Some(e) },
+                            None => TailnetState::Failed(e),
                         }
                     }
                 };
-                if let Ok(mut n) = tls.tailnet_note.lock() {
-                    *n = Some(note);
-                }
+                tls.note(state);
                 drop(tls);
                 // A day, looking each minute whether the page still serves.
                 for _ in 0..24 * 60 {
@@ -449,17 +456,32 @@ impl Tls {
         });
     }
 
-    /// `web status`'s lines about HTTPS.
-    pub fn status(&self) -> Vec<String> {
+    pub(crate) fn note(&self, state: TailnetState) {
+        if let Ok(mut n) = self.tailnet_note.lock() {
+            *n = Some(state);
+        }
+    }
+
+    /// `web status`'s lines about HTTPS; `address` is the page's whole
+    /// address at a host name (its port and key), as the phone opens it.
+    pub fn status(&self, address: impl Fn(&str) -> String) -> Vec<String> {
         let mut out = Vec::new();
         if self.ca().is_some() {
             out.push(
                 "https: on the same port, by keepane's local CA (`keepane web ca` to install it on a phone)".into(),
             );
         }
-        if let Some(n) = self.tailnet_note.lock().ok().and_then(|n| n.clone()) {
-            out.push(format!("https: {n}"));
-        }
+        let state = self.tailnet_note.lock().ok().and_then(|n| n.clone());
+        out.extend(state.map(|s| match s {
+            TailnetState::Asking => "https: asking tailscale for a certificate…".to_string(),
+            TailnetState::Serving { name, failed: None } => {
+                format!("https: {} by Tailscale's certificate, asked again daily", address(&name))
+            }
+            TailnetState::Serving { name, failed: Some(e) } => {
+                format!("https: {} by Tailscale's certificate; asking again failed: {e}", address(&name))
+            }
+            TailnetState::Failed(e) => format!("https: no Tailscale certificate: {e}"),
+        }));
         out
     }
 

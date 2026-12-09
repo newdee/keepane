@@ -1674,12 +1674,20 @@ keepane web voice
 
 It downloads CrispASR and its speech model (about 500 MB, a fixed version,
 its SHA-256 checked) into keepane's data directory; `web-asr-bin` and
-`web-asr-model` point at ones you have. Tap the microphone, speak, tap it
-again: the words go into the box (a pane whose box sends as you type gets
-them at once), in the page's language. The computer starts the model on
-the first recording (under a second) and stops it after 10 idle minutes.
-A recording is at most 120 seconds. Over plain HTTP a browser does not
-record: the microphone then opens the phone's own recorder.
+`web-asr-model` point at ones you have. Hold the microphone while you
+speak and let go, or tap it, speak, and tap it again: the words go into the
+box (a pane whose box sends as you type gets them at once), in the page's
+language. The computer starts the model on the first recording (under a
+second) and stops it after 10 idle minutes. A recording is at most 120
+seconds. Over plain HTTP a browser does not record: the microphone then
+opens the phone's own recorder.
+
+In the terminal on Windows, hold Right Ctrl and speak: when you let go, the
+words are typed into the pane you are in, without Enter. A box over the
+pane shows the sound while it records. Tap Right Ctrl to record until you
+tap it again; Esc cancels. On macOS and Linux, whose terminals do not
+report Right Ctrl alone, bind a key to `voice` (`keepane bind-key -n F8
+voice`).
 
 The same page works in a computer's browser: on a wide screen the places run
 down the left, Now or the list stays beside them and the pane fills the

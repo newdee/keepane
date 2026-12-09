@@ -854,7 +854,7 @@ impl Server {
             );
         }
         let typed = feishu::typed(keys);
-        let Some(p) = self.find_pane_mut(pid) else { return (format!("{who} is gone."), None) };
+        let Some(p) = self.live_pane_mut(pid) else { return (format!("{who} is gone."), None) };
         if p.exit_code.is_some() {
             return (format!("{who} has exited."), None);
         }

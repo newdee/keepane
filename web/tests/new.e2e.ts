@@ -121,6 +121,7 @@ test("read-only full screen: the ways out float over the screen", async ({ app, 
     const finger = await phone(browser);
     await expect(browser.locator("#fullscreen")).toBeVisible();
     await expect(browser.locator("#text")).toHaveCount(0);
+    await expect(browser.locator("[data-voice]")).toHaveCount(0);
     await finger.tap(browser.locator("#fullscreen"));
     await expect(browser.locator("#fullscreen-exit")).toBeVisible();
     await expect(browser.locator("#fullscreen-switch")).toBeVisible();

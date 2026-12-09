@@ -51,6 +51,7 @@ mod share_host;
 mod shellhist;
 mod sshhosts;
 pub mod trace;
+mod voice;
 mod web_fit;
 mod web_host;
 
@@ -213,6 +214,8 @@ enum Event {
     EnterDue(PaneId),
     /// The Feishu app's connection or sender heard something (`feishu`).
     Feishu(Box<feishu::FromChat>),
+    /// The speech to text heard recording `u64` (`voice`): its words, or why not.
+    VoiceHeard(u64, Result<String, String>),
 }
 
 /// Runs `ask` on a thread of its own and sends its answer as `answer`. A
@@ -1346,6 +1349,12 @@ pub struct Server {
     /// `wait-for` channels, by name.
     waits: HashMap<String, WaitChannel>,
     events: mpsc::UnboundedSender<Event>,
+    /// Speaking into a pane (`voice`): the recording under way or being
+    /// heard, Right Ctrl held (each client its own), and the number of the
+    /// last one begun.
+    voice: Option<voice::Voice>,
+    voice_press: HashMap<ClientId, voice::Press>,
+    voice_generation: u64,
     /// JSON of every session as last autosaved, to detect structural change.
     last_saved: HashMap<String, String>,
     /// Sessions that ended by themselves (their last program exited) and
@@ -1885,6 +1894,9 @@ impl Server {
             env_state: envvars::EnvState::default(),
             waits: HashMap::new(),
             events,
+            voice: None,
+            voice_press: HashMap::new(),
+            voice_generation: 0,
             last_saved: HashMap::new(),
             forget_after: Vec::new(),
             system_ended: Vec::new(),
@@ -3025,7 +3037,11 @@ impl Server {
                 }
             }
             Event::Connected(id, tx) => self.client_connected(id, tx),
-            Event::Gone(id) => self.client_gone(id),
+            Event::Gone(id) => {
+                self.voice_client_gone(id);
+                self.client_gone(id);
+            }
+            Event::VoiceHeard(generation, said) => self.voice_heard(generation, said),
             Event::Msg(id, msg) => self.handle_msg(id, msg),
             Event::ShellDone { cid, output, code } => {
                 let text = output.trim_end().to_string();
@@ -3535,6 +3551,14 @@ impl Server {
     /// A pane in some window, by id.
     fn find_pane(&self, id: PaneId) -> Option<&Pane> {
         self.sessions.iter().flat_map(|s| s.windows.iter()).find_map(|w| w.pane(id))
+    }
+
+    /// A pane in some window, by id, to type into: not one killed and kept
+    /// for undo-kill, nor a popup's (`find_pane_mut` finds those too, for
+    /// their output). What was meant for a pane killed meanwhile must not
+    /// go into it unseen and be told it went in.
+    fn live_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.sessions.iter_mut().flat_map(|s| s.windows.iter_mut()).find_map(|w| w.pane_mut(id))
     }
 
     fn find_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
@@ -6350,6 +6374,7 @@ impl Server {
                 self.copy_key(cid, pid, key);
                 Outcome::Ok
             }
+            Cmd::Voice => cid.ok_or_else(String::new).and_then(|cid| self.voice_toggle(cid)).into(),
             Cmd::ClockMode { target } => {
                 let (_, _, pid) = match self.resolve(target.as_ref(), cid) {
                     Ok(r) => r,
@@ -7783,6 +7808,11 @@ impl Server {
         if !rec.down && c.swallow_up.remove(&rec.vk) {
             return;
         }
+        // Right Ctrl to speak, Esc to cancel it (`voice`).
+        if self.voice_key(cid, &rec) {
+            return;
+        }
+        let Some(c) = self.clients.get_mut(&cid) else { return };
         let key = key_from_record(&rec);
         if key.is_some() && self.opts.display_time_ms == 0 {
             c.message = None;
@@ -9756,7 +9786,7 @@ impl Server {
     /// `choose-marks`, `r`: command `r` again in its pane, typed at its
     /// shell's prompt; not while the shell is at something else.
     fn rerun(&mut self, cid: ClientId, r: &Ran) {
-        let Some(p) = self.find_pane_mut(r.pane) else { return self.message(cid, "its pane is gone") };
+        let Some(p) = self.live_pane_mut(r.pane) else { return self.message(cid, "its pane is gone") };
         if !p.actor.shell_waiting() {
             return self.message(cid, &format!("%{} is not at its prompt: not run", r.pane));
         }
@@ -10662,6 +10692,7 @@ impl Server {
         let now = Instant::now();
         self.sweep_alerts();
         let clocks = self.clock_step(now);
+        let voice = self.voice_step();
         // display-time 0 means "until the next key press" (see handle_key).
         if self.opts.display_time_ms > 0 {
             let ttl = Duration::from_millis(self.opts.display_time_ms);
@@ -10679,7 +10710,7 @@ impl Server {
             self.render_client(cid);
         }
         let focus = self.animating().then_some(FRAME);
-        focus.into_iter().chain(clocks).min()
+        focus.into_iter().chain(clocks).chain(voice).min()
     }
 
     /// The panes with a clock on some attached client's screen, and how
@@ -10970,6 +11001,8 @@ impl Server {
         let notice = (!opts_status).then(|| (prompt.clone(), message.clone()));
         let status_line = if opts_status {
             let (left, windows, right) = self.status_parts(spos, Some(cid), None);
+            // Speaking into a pane: how long, in place of the right side.
+            let right = self.voice_status(cid).unwrap_or(right);
             let alerts = self.sessions[spos]
                 .windows
                 .iter()
@@ -11309,6 +11342,8 @@ impl Server {
             }
             cursor = None;
         }
+        // Speaking into a pane: the box with its waveform over that pane.
+        self.voice_draw(cid, &mut grid, &pane_rects);
         let area = self.window_area(cols, rows);
         // The view: clamp it to the window, follow the active pane's cursor
         // unless it was panned by hand, and cut that part out of the whole.

@@ -49,8 +49,12 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// for a browser that takes it.
 const PAGE: &str = include_str!("../web/dist/index.html");
 const PAGE_GZ: &[u8] = include_bytes!("../web/dist/index.html.gz");
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1a1b26"/><rect x="10" y="12" width="44" height="40" rx="5" fill="none" stroke="#7aa2f7" stroke-width="4"/><path d="M32 12v40M32 32h22" stroke="#7aa2f7" stroke-width="4"/><path d="M16 22l6 5-6 5" fill="none" stroke="#9ece6a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-const MANIFEST: &str = r##"{"name":"keepane","short_name":"keepane","start_url":"/","display":"standalone","background_color":"#1a1b26","theme_color":"#16161e","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
+/// The icon: k and a cursor, cinnabar on black (the site's brand).
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#121212"/><path d="M15 14V49M34 25.5L17.5 37.25L34 49" fill="none" stroke="#dd625e" stroke-width="6.4" stroke-miterlimit="8"/><rect x="38" y="42.6" width="15" height="6.4" fill="#dd625e"/></svg>"##;
+/// The same as a 180 px PNG, square: an iPhone's home screen takes no SVG
+/// and rounds the corners itself.
+const TOUCH_ICON: &[u8] = include_bytes!("web/apple-touch-icon.png");
+const MANIFEST: &str = r##"{"name":"keepane","short_name":"keepane","start_url":"/","display":"standalone","background_color":"#121212","theme_color":"#16161e","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
 
 /// Named keys the page's buttons send; anything else is typed as text.
 const KEYS: &[&str] = &[
@@ -1171,6 +1175,7 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
             return r;
         }
         (true, "/icon.svg") => return Response::new(200, "image/svg+xml", ICON),
+        (true, "/apple-touch-icon.png") => return Response::new(200, "image/png", TOUCH_ICON),
         (true, "/manifest.webmanifest") => return Response::new(200, "application/manifest+json", MANIFEST),
         // keepane's local CA, to install on a phone (`web-tls`): public, no
         // key; the certificate, or an iPhone's profile holding it.
@@ -2582,6 +2587,24 @@ mod tests {
         assert!(read_request(&mut typed.as_bytes()).await.is_err());
     }
 
+    /// Every file the page's head names (`<link href="/...">`: the icons,
+    /// the manifest) is served without the key, and the home screen's icon
+    /// is the PNG (an iPhone takes no SVG there).
+    #[tokio::test]
+    async fn what_the_page_head_names_is_served() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let s = State::new("keepane-web-test-no-server", "sekrit", false);
+        let links: Vec<&str> = PAGE.split("<link ").skip(1).map(|l| l.split('>').next().unwrap_or("")).collect();
+        let href = |l: &str| l.split("href=\"").nth(1).and_then(|h| h.split('"').next()).unwrap_or("").to_string();
+        let local: Vec<String> = links.iter().map(|l| href(l)).filter(|h| h.starts_with('/')).collect();
+        assert!(local.len() >= 3, "icon, home screen icon, manifest: {local:?}");
+        for path in &local {
+            assert_eq!(handle(&req("GET", path, None), ip, &s).await.status, 200, "{path}");
+        }
+        let touch = links.iter().find(|l| l.contains("rel=\"apple-touch-icon\"")).map(|l| href(l));
+        assert_eq!(touch.as_deref(), Some("/apple-touch-icon.png"));
+    }
+
     #[tokio::test]
     async fn the_key_guards_everything_but_the_page() {
         let ip: IpAddr = "127.0.0.1".parse().unwrap();
@@ -2590,6 +2613,9 @@ mod tests {
         let s = State::new("keepane-web-test-no-server", "sekrit", false);
         assert_eq!(handle(&req("GET", "/", None), ip, &s).await.status, 200);
         assert_eq!(handle(&req("GET", "/icon.svg", None), ip, &s).await.status, 200);
+        let touch = handle(&req("GET", "/apple-touch-icon.png", None), ip, &s).await;
+        assert_eq!((touch.status, touch.content_type), (200, "image/png"));
+        assert!(touch.body.starts_with(b"\x89PNG"));
         assert_eq!(handle(&req("GET", "/manifest.webmanifest", None), ip, &s).await.status, 200);
         assert_eq!(handle(&req("GET", "/nope", None), ip, &s).await.status, 404);
         for path in ["/api/info", "/api/panes", "/api/screen", "/api/send", "/api/action"] {

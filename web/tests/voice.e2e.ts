@@ -11,6 +11,7 @@ import { expect } from "e2e";
 import { afterEach } from "@e2e-dev/web";
 import { test } from "../e2e/fixtures.ts";
 import { DIR, kp, page, paneNumber, portOf, token, withOption } from "../e2e/keepane.ts";
+import { phone } from "../e2e/phone.ts";
 
 const FAKE = path.resolve("tests/fixtures/fake-asr.mjs");
 type Heard = { language: string | null; rate: number; channels: number; bits: number; seconds: number };
@@ -112,7 +113,7 @@ test("said into the chat box's microphone, it comes back as words in the box", a
   await browser.locator("#nav-panes").click();
 });
 
-test("where the page may not record, the phone's recorder gives the sound; without speech to text, no microphone", async ({ app, browser }) => {
+test("where the page may not record, the phone's recorder gives the sound; not installed, the microphone says how", async ({ app, browser }) => {
   const { bin, model } = standIn();
   const n = paneNumber("work:0.1");
   const sound = path.join(dir, "memo.wav");
@@ -140,10 +141,155 @@ test("where the page may not record, the phone's recorder gives the sound; witho
       await browser.locator("#text").fill("");
     }),
   );
-  // No program there: no microphone (asked again on load).
+  // No program there: the microphone is there, and says how to install it.
+  const mic = browser.locator("[data-voice]");
   await withOption("web-asr-bin", path.join(dir, "missing"), async () => {
     await browser.reload();
     await expect(browser.locator("#text")).toBeVisible();
-    await expect(browser.locator("[data-voice]")).toHaveCount(0);
+    await expect(mic).toHaveAttribute("data-voice", "off");
+    await expect(mic).toHaveAttribute("aria-label", "说话输入（还没装）");
+    await mic.click();
+    // Said beside the microphone, which stays free to press again.
+    const help = browser.locator("[data-voice-help]");
+    await expect(help).toContainText("语音还没装");
+    await expect(help).toContainText("keepane web voice");
+    expect(heard().length).toBe(1);
   });
+  // Installed meanwhile: the next press asks again and finds it, no reload.
+  await withOption("web-asr-bin", bin, () =>
+    withOption("web-asr-model", model, async () => {
+      await mic.click();
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      await expect(mic).toHaveAttribute("aria-label", "说话输入");
+      await expect(browser.locator("[data-voice-help]")).toHaveCount(0);
+    }),
+  );
+});
+
+test("a pane left while its microphone opens lets the microphone go, recording nothing", async ({ app, browser }) => {
+  const { bin, model } = standIn();
+  const n = paneNumber("work:0.1");
+  await withOption("web-asr-bin", bin, () =>
+    withOption("web-asr-model", model, async () => {
+      await app.open(page(portOf(app.baseUrl), n));
+      const mic = browser.locator("[data-voice]");
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      // The microphone takes its time to open (as while its permission is
+      // asked); what it gives and every recording begun are kept to look at.
+      await browser.evaluate(() => {
+        const w = window as unknown as { kpStreams: MediaStream[]; kpStarts: number };
+        w.kpStreams = [];
+        w.kpStarts = 0;
+        const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (c) => {
+          const s = await open(c);
+          w.kpStreams.push(s);
+          await new Promise((r) => setTimeout(r, 1500));
+          return s;
+        };
+        const start = MediaRecorder.prototype.start;
+        MediaRecorder.prototype.start = function (this: MediaRecorder, ...a: [number?]) {
+          w.kpStarts++;
+          return start.apply(this, a);
+        };
+        return null;
+      });
+      await mic.click();
+      await expect(mic).toHaveAttribute("data-voice", "opening");
+      // Another place: the pane, its box and its microphone are gone.
+      await browser.locator("#nav-chat").click();
+      await expect(browser.locator("#text")).toHaveCount(0);
+      // Once it opens: let go at once, nothing recorded, nothing sent.
+      await expect
+        .poll(() => browser.evaluate(() => (window as unknown as { kpStreams: MediaStream[] }).kpStreams.flatMap((s) => s.getTracks().map((t) => t.readyState)).join(",")))
+        .toBe("ended");
+      expect(await browser.evaluate(() => (window as unknown as { kpStarts: number }).kpStarts)).toBe(0);
+      expect(heard().length).toBe(0);
+    }),
+  );
+  await browser.locator("#nav-panes").click();
+});
+/** The middle of the microphone, for a pointer kept down on it. */
+async function middleOf(mic: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }) {
+  const b = await mic.boundingBox();
+  if (!b) throw new Error("no microphone to hold");
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+test("held, the microphone records until let go; slid off, or let go at once, nothing is sent", async ({ app, browser }) => {
+  const { bin, model } = standIn();
+  const n = paneNumber("work:0.1");
+  await withOption("web-asr-bin", bin, () =>
+    withOption("web-asr-model", model, async () => {
+      await app.open(page(portOf(app.baseUrl), n));
+      const mic = browser.locator("[data-voice]");
+      const hint = browser.locator("[data-voice-hint]");
+      // Read once it is there (a box is read at once, not waited for).
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      const at = await middleOf(mic);
+      // Held: the hint says how it ends; let go, the words come.
+      await browser.mouse.move(at.x, at.y);
+      await browser.mouse.down();
+      await expect(mic).toHaveAttribute("data-voice", "rec");
+      await expect(hint).toContainText("松开发送");
+      await expect(mic).toHaveAttribute("aria-label", /（[1-9]\d* 秒）/);
+      await browser.mouse.up();
+      await expect(browser.locator("#text")).toHaveValue(/heard \d+\.\d s in zh/);
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      await expect(hint).toHaveCount(0);
+      expect(heard().length).toBe(1);
+      expect(heard()[0].seconds).toBeGreaterThan(0.8);
+      await browser.locator("#text").fill("");
+      // Slid off the button and let go: cancelled.
+      await browser.mouse.down();
+      await expect(hint).toBeVisible();
+      await browser.mouse.move(at.x, at.y - 120);
+      await expect(mic).toHaveAttribute("data-off", "true");
+      await expect(hint).toHaveText("松开取消");
+      await browser.mouse.up();
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      const note = browser.locator("[data-voice-note]");
+      await expect(note).toHaveText("已取消");
+      // A slip: held past a tap, let go before half a second of sound.
+      await browser.mouse.move(at.x, at.y);
+      await browser.mouse.down();
+      await expect(mic).toHaveAttribute("data-held", "true");
+      await browser.mouse.up();
+      await expect(mic).toHaveAttribute("data-voice", "idle");
+      await expect(note).toContainText("太短了");
+      expect(heard().length).toBe(1);
+      await expect(browser.locator("#text")).toHaveValue("");
+    }),
+  );
+});
+
+test("on a touch screen, a finger held on the microphone talks; a tap still records until tapped again", async ({ app, browser }) => {
+  const { bin, model } = standIn();
+  const n = paneNumber("work:0.1");
+  await withOption("web-asr-bin", bin, () =>
+    withOption("web-asr-model", model, async () => {
+      await app.open(page(portOf(app.baseUrl), n));
+      const finger = await phone(browser);
+      try {
+        const mic = browser.locator("[data-voice]");
+        // A long press is the gesture itself: talking for its length.
+        await finger.longPress(mic, 1500);
+        await expect(browser.locator("#text")).toHaveValue(/heard \d+\.\d s in zh/);
+        expect(heard().length).toBe(1);
+        expect(heard()[0].seconds).toBeGreaterThan(0.8);
+        await browser.locator("#text").fill("");
+        // A tap: it records on its own until the next tap.
+        await finger.tap(mic);
+        await expect(mic).toHaveAttribute("data-voice", "rec");
+        await expect(mic).toHaveAttribute("aria-label", /停止并转成文字（[1-9]\d* 秒）/);
+        expect(await mic.getAttribute("data-held")).toBeNull();
+        await finger.tap(mic);
+        await expect(browser.locator("#text")).toHaveValue(/heard \d+\.\d s in zh/);
+        expect(heard().length).toBe(2);
+        await browser.locator("#text").fill("");
+      } finally {
+        await finger.close();
+      }
+    }),
+  );
 });

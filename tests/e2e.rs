@@ -202,6 +202,14 @@ fn toy_agent() -> std::path::PathBuf {
     };
     if !to.exists() {
         std::fs::copy(&from, &to).unwrap();
+        // macOS 27 kills a copy of a system program that still carries
+        // Apple's signature as it starts ("Killed: 9"); signed again ad hoc,
+        // it runs, under its own name (a symlink would be named bash).
+        #[cfg(target_os = "macos")]
+        {
+            let signed = std::process::Command::new("codesign").args(["--force", "-s", "-"]).arg(&to).status();
+            assert!(signed.as_ref().is_ok_and(|s| s.success()), "codesign the toy agent: {signed:?}");
+        }
     }
     to
 }
@@ -535,6 +543,21 @@ impl Conn {
                 Ok(Ok(None)) => panic!("server closed"),
                 Ok(Err(e)) => panic!("{e}"),
                 Err(_) => {}
+            }
+        }
+    }
+
+    /// Read what the server draws for `d`, so that a check of what is not
+    /// on the screen looks at the screen as it is now, not as last read.
+    async fn pump_for(&mut self, d: Duration) {
+        let until = Instant::now() + d;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            match tokio::time::timeout(left, read_frame::<_, ServerMsg>(&mut self.rd)).await {
+                Ok(Ok(Some(ServerMsg::Output(b)))) => self.screen.process(&b),
+                Ok(Ok(Some(_))) => {}
+                Ok(Ok(None)) => panic!("server closed"),
+                Ok(Err(e)) => panic!("{e}"),
+                Err(_) => break,
             }
         }
     }
@@ -14319,7 +14342,7 @@ async fn an_agent_from_a_definition_file_is_known_busy_free_and_waiting() {
     // Waited for as `wait_for_cli` does, saying what the pane shows when it
     // is not seen (did the program start at all?).
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut tried_again = false;
+    let mut refused = 0;
     loop {
         let (_, out, _) = h.cli(&["list-agents"]).await;
         if out.contains(&format!("%{p} d:0.0 toy ")) {
@@ -14327,13 +14350,13 @@ async fn an_agent_from_a_definition_file_is_known_busy_free_and_waiting() {
         }
         // Linux: the copy just written can still be open for writing in a
         // child another test's thread forked at that moment, and the shell
-        // is refused ("Text file busy"); once more, then it is not.
-        if !tried_again {
-            let (_, screen, _) = h.cli(&["capture-pane", "-p", "-t", &t]).await;
-            if screen.contains("Text file busy") {
-                tried_again = true;
-                h.cli(&["send-keys", "-t", &t, &toy.display().to_string(), "Enter"]).await;
-            }
+        // is refused ("Text file busy"; 2026-12-09 twice in a row): again,
+        // each time it is, until the deadline.
+        let (_, screen, _) = h.cli(&["capture-pane", "-p", "-t", &t]).await;
+        let busy = screen.matches("Text file busy").count();
+        if busy > refused {
+            refused = busy;
+            h.cli(&["send-keys", "-t", &t, &toy.display().to_string(), "Enter"]).await;
         }
         if Instant::now() > deadline {
             let (_, screen, _) = h.cli(&["capture-pane", "-p", "-t", &t]).await;
@@ -18247,4 +18270,354 @@ async fn a_lost_connection_tells_and_then_moves_the_client_here() {
     c.wait_for("moved again", |s| s.contents().contains(&format!("wb@{addr_b} is not connected (1 s)"))).await;
     a.cli(&["kill-server"]).await;
     b.cli(&["kill-server"]).await;
+}
+
+/// A stand-in for CrispASR's server, answered here: the program
+/// `web-asr-bin` names only writes down the arguments it was started with
+/// and waits; this answers on the port they name, `/health` and
+/// `/v1/audio/transcriptions` ("heard N s in LANG"), and keeps what each
+/// request sent (its language field, the WAV's rate, channels, bits and
+/// seconds). Nothing but this process and a shell: no other program needed.
+struct FakeAsr {
+    bin: std::path::PathBuf,
+    heard: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    /// How long it takes to answer a recording, in ms (a slow one).
+    delay: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl FakeAsr {
+    fn start(dir: &std::path::Path) -> FakeAsr {
+        let args = dir.join("asr-args.txt");
+        #[cfg(windows)]
+        let bin = {
+            let b = dir.join("crispasr.cmd");
+            let body = format!("@echo %* > \"{}\"\r\n@ping -n 600 127.0.0.1 > nul\r\n", args.display());
+            std::fs::write(&b, body).unwrap();
+            b
+        };
+        #[cfg(unix)]
+        let bin = {
+            use std::os::unix::fs::PermissionsExt;
+            let b = dir.join("crispasr");
+            std::fs::write(&b, format!("#!/bin/sh\necho \"$@\" > '{}'\nexec sleep 600\n", args.display())).unwrap();
+            std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o755)).unwrap();
+            b
+        };
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = heard.clone();
+        let delay = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let slow = delay.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let port = loop {
+                let line = std::fs::read_to_string(&args).unwrap_or_default();
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if let Some(p) = words.iter().position(|w| *w == "--port").and_then(|i| words.get(i + 1)) {
+                    break p.parse::<u16>().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 65536];
+                let (head_end, length) = loop {
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break (0, 0);
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&req[..end]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                        break (end + 4, length);
+                    }
+                };
+                while req.len() < head_end + length {
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let body = if req.starts_with(b"GET /health") {
+                    "{\"status\":\"ok\"}".to_string()
+                } else {
+                    let b = &req[head_end.min(req.len())..];
+                    let text = String::from_utf8_lossy(b);
+                    let language = text
+                        .split("name=\"language\"\r\n\r\n")
+                        .nth(1)
+                        .and_then(|t| t.split("\r\n").next())
+                        .map(str::to_string);
+                    let at = b.windows(4).position(|w| w == b"RIFF").unwrap();
+                    let w = &b[at..];
+                    let u16_at = |i: usize| u16::from_le_bytes([w[i], w[i + 1]]);
+                    let u32_at = |i: usize| u32::from_le_bytes([w[i], w[i + 1], w[i + 2], w[i + 3]]);
+                    let (channels, rate, bits, data) = (u16_at(22), u32_at(24), u16_at(34), u32_at(40));
+                    let seconds = f64::from(data) / f64::from(rate * u32::from(channels) * u32::from(bits / 8));
+                    // A line break in it, as a long recording may bring:
+                    // typed into a pane, it must not be Enter.
+                    let said = format!(" heard {seconds:.1} s\nin {} ", language.as_deref().unwrap_or("auto"));
+                    kept.lock().unwrap().push(serde_json::json!({
+                        "language": language, "rate": rate, "channels": channels, "bits": bits, "seconds": seconds,
+                    }));
+                    let ms = slow.load(std::sync::atomic::Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    serde_json::json!({ "text": said }).to_string()
+                };
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(answer.as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        FakeAsr { bin, heard, delay }
+    }
+
+    fn heard(&self) -> Vec<serde_json::Value> {
+        self.heard.lock().unwrap().clone()
+    }
+}
+
+/// Speaking into a pane (docs/design/voice-terminal.md), with a recording
+/// for the microphone (`KEEPANE_MIC_FILE`) and a stand-in for CrispASR
+/// (`FakeAsr`): Right Ctrl held records into the pane
+/// that had the keys, let go the words are typed there without Enter; a
+/// chord (Right Ctrl+C) sends nothing and says nothing; let go at once is a
+/// tap that records until the next; held a moment only is a slip; Esc
+/// cancels and never reaches the pane; not installed, it says how.
+#[tokio::test(flavor = "multi_thread")]
+async fn right_ctrl_held_speaks_into_the_pane() {
+    const VK_CONTROL: u16 = 0x11;
+    // Right Ctrl: Ctrl marked as the enhanced key, and down.
+    const RIGHT_CTRL: u32 = 0x0100 | 0x0004;
+    let h = Harness::start("voice").await;
+    let dir = std::env::temp_dir().join(format!("keepane-voice-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The microphone: a tone, then silence (as long as it is held).
+    let tone: Vec<i16> = (0..16_000 * 4).map(|i| ((i as f32 / 8.0).sin() * 12_000.0) as i16).collect();
+    std::fs::write(dir.join("mic.wav"), keepane::mic::wav_of(&tone)).unwrap();
+    unsafe { std::env::set_var("KEEPANE_MIC_FILE", dir.join("mic.wav")) };
+    let model = dir.join("model.gguf");
+    std::fs::write(&model, "not a model").unwrap();
+    let asr = FakeAsr::start(&dir);
+    let bin = asr.bin.clone();
+    let heard = || asr.heard();
+    let set = |name: &'static str, value: String| {
+        let h = &h;
+        async move { assert_eq!(h.cli(&["set", "-g", name, &value]).await.0, 0) }
+    };
+    set("web-asr-bin", bin.display().to_string()).await;
+    set("web-asr-model", model.display().to_string()).await;
+    set("display-time", "60000".into()).await;
+
+    let mut c = h.connect().await;
+    c.attach(&["new", "-s", "v"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    let (_, pane, _) = h.cli(&["display-message", "-p", "-t", "v", "#{pane_id}"]).await;
+    let pane = pane.trim().to_string();
+    let rctrl = |down: bool| KeyRecord { down, repeat: 1, vk: VK_CONTROL, sc: 0x1D, ch: 0, ctrl: RIGHT_CTRL };
+    let last = |s: &vt100::Screen| s.rows(0, COLS).nth(ROWS as usize - 1).unwrap();
+
+    // Held: the box and the status line say it records into this pane.
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    c.wait_for("recording a second", |s| {
+        let t = s.contents();
+        t.contains("● recording 0:01") && t.contains(&format!("→ {pane}")) && t.contains("let go: to text")
+    })
+    .await;
+    assert!(last(c.screen.screen()).contains(&format!("→ {pane}")), "the status line says where");
+
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    c.wait_for("typed, not sent", |s| s.contents().contains("keepane>heard 1.")).await;
+    c.wait_for("told where", |s| last(s).contains(&format!("✓ into {pane} (Enter sends it)"))).await;
+    let t = c.text();
+    assert!(!t.contains("recording"), "the box is gone: {t}");
+    assert_eq!(t.matches("keepane>").count(), 1, "no Enter: {t}");
+    let first = heard();
+    assert_eq!(first.len(), 1, "{first:?}");
+    let r = &first[0];
+    assert_eq!((r["rate"].as_u64(), r["channels"].as_u64(), r["bits"].as_u64()), (Some(16_000), Some(1), Some(16)));
+    assert!(r["language"].is_null(), "CrispASR guesses the language: {r}");
+    let secs = r["seconds"].as_f64().unwrap();
+    assert!((1.0..6.0).contains(&secs), "about as long as held: {secs}");
+    assert!(t.contains(&format!("heard {secs:.1} s in auto")), "its words, as said: {t}");
+
+    // Esc while recording: cancelled, and the pane never had it (cmd would
+    // clear the line, sh would show it).
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("tapped on", |s| s.contents().contains("Right Ctrl again: to text")).await;
+    c.key(VK_ESCAPE, '\x1b', 0).await;
+    c.wait_for("cancelled", |s| last(s).contains("cancelled")).await;
+    assert!(c.text().contains("keepane>heard 1."), "Esc stayed with keepane: {}", c.text());
+    assert!(!c.text().contains("^["));
+
+    // A chord: Right Ctrl+C is not speech; nothing sent, nothing said, and
+    // the shell gets its Ctrl+C (a new prompt). (Not Ctrl+X: bash, macOS's
+    // sh, waits for a second key after it and would eat the next letter.)
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    c.key(b'C' as u16, '\x03', RIGHT_CTRL).await;
+    c.wait_for("the shell had Ctrl+C", |s| s.contents().matches("keepane>").count() == 2).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    c.pump_for(Duration::from_millis(800)).await;
+    assert!(!c.text().contains("● recording"), "the chord dropped it: {}", c.text());
+    let cancelled = |log: &str| log.lines().filter(|l| l.ends_with("cancelled")).count();
+    assert_eq!(cancelled(&h.cli(&["show-messages"]).await.1), 1, "the chord said nothing");
+
+    // Esc with Right Ctrl still held: cancelled, as the box says (not a
+    // chord); letting go then sends nothing.
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    c.wait_for("held again", |s| s.contents().contains("let go: to text")).await;
+    c.key(VK_ESCAPE, '\x1b', RIGHT_CTRL).await;
+    c.wait_for("the box gone", |s| !s.contents().contains("let go: to text")).await;
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    assert_eq!(cancelled(&h.cli(&["show-messages"]).await.1), 2, "Esc said so");
+
+    // Held a moment only: a slip (longer than a tap's 300 ms, shorter than
+    // the 500 ms a recording needs: the middle, so a busy machine's delay
+    // either way still lands in it).
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    c.wait_for("too short", |s| last(s).contains("too short: hold Right Ctrl")).await;
+
+    // Tapped on, tapped off: sent.
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("a second tapped", |s| s.contents().contains("● recording 0:01")).await;
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("the second words", |s| s.contents().matches("heard ").count() == 2).await;
+    assert_eq!(heard().len(), 2, "the chord, the slip and Esc sent nothing: {:?}", heard());
+
+    // Two clients: Right Ctrl on the other one while this one holds it
+    // changes nothing of this one's (each its own press).
+    let mut other = h.connect().await;
+    other.attach(&["attach", "-t", "v"]).await;
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    c.wait_for("held, the other attached", |s| s.contents().contains("● recording 0:01")).await;
+    other.send(ClientMsg::Key(rctrl(true))).await;
+    other.send(ClientMsg::Key(rctrl(false))).await;
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    c.wait_for("this one's words", |s| s.contents().matches("heard ").count() == 3).await;
+    assert_eq!(heard().len(), 3);
+    drop(other);
+
+    // A slow answer: Esc while it is turned into text drops it; what comes
+    // back after is not typed (the recording it was is gone).
+    asr.delay.store(1500, std::sync::atomic::Ordering::SeqCst);
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("tapped, slow", |s| s.contents().contains("● recording 0:01")).await;
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("being heard", |s| s.contents().contains("turning into text") && last(s).contains("to text…")).await;
+    c.key(VK_ESCAPE, '\x1b', 0).await;
+    c.wait_for("dropped", |s| !s.contents().contains("turning into text")).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while heard().len() < 4 {
+        assert!(Instant::now() < deadline, "the recording was sent");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // A new one begun before the dropped one's words come: they neither
+    // end it nor are typed (each recording its own number).
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("a new one", |s| s.contents().contains("Right Ctrl again: to text")).await;
+    c.pump_for(Duration::from_millis(2500)).await;
+    let t = c.text();
+    assert!(t.contains("Right Ctrl again: to text"), "the new one goes on: {t}");
+    assert_eq!(t.matches("heard ").count(), 3, "nothing typed: {t}");
+    c.key(VK_ESCAPE, '\x1b', 0).await;
+    c.wait_for("the new one dropped", |s| !s.contents().contains("Right Ctrl again")).await;
+
+    // Its pane gone before the words come: they wait in the paste buffer.
+    assert_eq!(h.cli(&["split-window", "-t", "v"]).await.0, 0);
+    let (_, split, _) = h.cli(&["display-message", "-p", "-t", "v", "#{pane_id}"]).await;
+    let split = split.trim().to_string();
+    assert_ne!(split, pane);
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("into the split", |s| s.contents().contains(&format!("→ {split}"))).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("being heard again", |s| s.contents().contains("turning into text")).await;
+    assert_eq!(h.cli(&["kill-pane", "-t", &split]).await.0, 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let log = h.cli(&["show-messages"]).await.1;
+        if log.contains("the words are in the paste buffer") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not told: {log}\n{}", c.text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (_, buffer, _) = h.cli(&["show-buffer"]).await;
+    // Its words as one line (how long it was depends on how busy the machine is).
+    let words = buffer.trim_end();
+    assert!(words.starts_with("heard ") && words.ends_with(" s in auto"), "its words: {buffer:?}");
+    assert!(!words.contains('\n'), "one line, no break: {buffer:?}");
+    asr.delay.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    // From a shell: there is no screen to speak into.
+    let (code, _, err) = h.cli(&["voice"]).await;
+    assert!(code != 0 && err.contains("bind it to a key"), "{err}");
+    // The command, as a key would run it: tapped on.
+    assert_eq!(h.cli(&["bind", "-n", "F8", "voice"]).await.0, 0);
+    c.key(0x77, '\0', 0).await;
+    c.wait_for("voice from F8", |s| s.contents().contains("Right Ctrl again: to text")).await;
+    c.key(VK_ESCAPE, '\x1b', 0).await;
+    c.wait_for("cancelled again", |s| !s.contents().contains("Right Ctrl again")).await;
+
+    // A microphone that fails (here a recording it cannot read): says why.
+    unsafe { std::env::set_var("KEEPANE_MIC_FILE", &model) };
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("cannot record", |s| last(s).contains("cannot record:")).await;
+    assert!(!c.text().contains("recording"));
+    let log = h.cli(&["show-messages"]).await.1;
+    assert!(log.lines().any(|l| l.contains("cannot record:") && l.ends_with("not a 16-bit PCM WAV")), "{log}");
+    unsafe { std::env::set_var("KEEPANE_MIC_FILE", dir.join("mic.wav")) };
+
+    // Not installed: says how, records nothing.
+    set("web-asr-bin", dir.join("missing").display().to_string()).await;
+    c.key(VK_CONTROL, '\0', RIGHT_CTRL).await;
+    c.wait_for("how to install", |s| last(s).contains("keepane web voice")).await;
+    assert!(!c.text().contains("recording"));
+
+    h.cli(&["kill-server"]).await;
+    unsafe { std::env::remove_var("KEEPANE_MIC_FILE") };
+    // The stand-in's waiting program goes with CrispASR's handle.
+    keepane::asr::stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The real CrispASR (`keepane web voice`'s) on a real recording of speech,
+/// by hand: `KEEPANE_TEST_SPEECH` names a 16-bit WAV, `KEEPANE_TEST_SAYS`
+/// what it says (a part of it is enough). Right Ctrl is held as long as the
+/// recording and a moment more; what it says is typed into the pane.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn right_ctrl_held_with_the_real_speech_to_text() {
+    let speech = std::env::var("KEEPANE_TEST_SPEECH").expect("KEEPANE_TEST_SPEECH: a WAV of speech");
+    let says = std::env::var("KEEPANE_TEST_SAYS").expect("KEEPANE_TEST_SAYS: what it says");
+    assert!(keepane::asr::paths("", "").is_some(), "run `keepane web voice` first");
+    let seconds = (std::fs::metadata(&speech).unwrap().len() as f64 / 32_000.0).ceil() as u64;
+    let h = Harness::start("voicereal").await;
+    unsafe { std::env::set_var("KEEPANE_MIC_FILE", &speech) };
+    let mut c = h.connect().await;
+    c.attach(&["new", "-s", "v"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    let rctrl = |down: bool| KeyRecord { down, repeat: 1, vk: 0x11, sc: 0x1D, ch: 0, ctrl: 0x0104 };
+    c.send(ClientMsg::Key(rctrl(true))).await;
+    c.wait_for("recording", |s| s.contents().contains("● recording")).await;
+    tokio::time::sleep(Duration::from_millis(seconds * 1000 + 500)).await;
+    let began = Instant::now();
+    c.send(ClientMsg::Key(rctrl(false))).await;
+    c.wait_for("what it says", |s| s.contents().contains(&says)).await;
+    eprintln!("heard in {} ms:\n{}", began.elapsed().as_millis(), c.text().lines().next().unwrap_or(""));
+    h.cli(&["kill-server"]).await;
+    unsafe { std::env::remove_var("KEEPANE_MIC_FILE") };
+    keepane::asr::stop();
 }

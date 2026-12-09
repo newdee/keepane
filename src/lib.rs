@@ -21,6 +21,7 @@ pub mod link_watch;
 pub mod logger;
 pub mod man;
 pub mod mcp;
+pub mod mic;
 pub mod opencli;
 pub mod optinfo;
 pub mod pager;

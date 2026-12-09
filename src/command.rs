@@ -808,6 +808,10 @@ pub enum Cmd {
     ClockMode {
         target: Option<Target>,
     },
+    /// `voice`: record from this machine's microphone into the current
+    /// pane, or end the recording under way and turn it into text (what
+    /// Right Ctrl does on Windows; a key of one's own elsewhere).
+    Voice,
     /// `if-shell [-b] [-F] condition command [command]`
     IfShell {
         /// `-F`: the condition is a format string, not a shell command.
@@ -2049,6 +2053,7 @@ impl fmt::Display for Cmd {
                 fmt_target(f, target)
             }
             Cmd::DisplayPanes => f.write_str("display-panes"),
+            Cmd::Voice => f.write_str("voice"),
             Cmd::ClockMode { target } => {
                 f.write_str("clock-mode")?;
                 fmt_target(f, target)
@@ -3404,6 +3409,7 @@ pub const COMMANDS: &[&str] = &[
     "unbind-key",
     "undo-kill",
     "version",
+    "voice",
     "wait-for",
     "wait-output",
     "web-fit",
@@ -3585,6 +3591,7 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("unbind-key", &["-n", "-T"]),
     ("undo-kill", &[]),
     ("version", &[]),
+    ("voice", &[]),
     ("wait-for", &["-L", "-U", "-S"]),
     ("wait-output", &["-a", "-i", "-t", "-w"]),
     ("web-fit", &["-t", "-x", "-y", "-u"]),
@@ -6143,6 +6150,10 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             let path = a.next().ok_or("source-file: path required")?.to_string();
             a.none_left(n)?;
             Cmd::SourceFile { path }
+        }
+        "voice" => {
+            a.none_left(n)?;
+            Cmd::Voice
         }
         "version" => {
             a.none_left(n)?;

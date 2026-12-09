@@ -212,6 +212,14 @@ input {
   border-radius: 15px;
   left: calc(25% * var(--i) + 12.5% - 30px);
 }
+/* The microphone is held to talk: a long press there is not the phone's
+   (no menu, no text picked, no scrolling or zooming from it). */
+.mic-button {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 /* The microphone while it records: a ring that breathes. */
 .mic-rec {
   animation: mic-ring 1.4s ease-out infinite;

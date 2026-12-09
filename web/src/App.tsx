@@ -1,5 +1,5 @@
 import { Button, Chip, Dropdown, Header, Label, Separator, Toast, toast } from "@heroui/react";
-import { setAsr } from "./components/Voice";
+import { setVoice, voiceOf } from "./components/Voice";
 import { HttpsSheet, httpsOffered, useHttpsUpgrade } from "./components/Https";
 import { Check, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, ShieldCheck, Sun, SwatchBook } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -188,7 +188,7 @@ export default function App() {
       try {
         const i = await getJson<Info>("/api/info");
         setInfo(i);
-        setAsr(!!i.asr);
+        setVoice(voiceOf(i));
         document.title = `keepane · ${i.host}`;
         if (keptPane) setCurrent(keptPane);
         else history.replaceState({}, "");

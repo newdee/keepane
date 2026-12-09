@@ -104,7 +104,12 @@ fn same_addrs(a: &[IpAddr], b: &[IpAddr]) -> bool {
 }
 
 fn scanned(ip: IpAddr, port: u16, key: &str) -> String {
-    format!("http://{}/#k={key}", crate::link::hostport(ip, port))
+    page_address("http", &crate::link::hostport(ip, port), key)
+}
+
+/// The page's whole address, as the phone opens it: `host:port` and the key.
+fn page_address(scheme: &str, hostport: &str, key: &str) -> String {
+    format!("{scheme}://{hostport}/#k={key}")
 }
 
 struct Peer {
@@ -140,6 +145,22 @@ impl WebHost {
     /// The addresses served on, the one scanned first.
     pub(super) fn addrs(&self) -> Vec<IpAddr> {
         self.served.iter().map(|(ip, _)| *ip).collect()
+    }
+
+    /// Where `path` (`/s/TOKEN`) is reached: over http on each address
+    /// served, the one scanned first; then over https by this machine's
+    /// Tailscale name while its certificate serves (trusted by every device,
+    /// no CA to install). The one builder of these links.
+    pub(super) fn links(&self, path: &str) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .served
+            .iter()
+            .map(|(ip, _)| format!("http://{}{path}", crate::link::hostport(*ip, self.port)))
+            .collect();
+        if let Some(name) = self.state.tls.as_ref().and_then(|t| t.tailnet_name()) {
+            v.push(format!("https://{name}:{}{path}", self.port));
+        }
+        v
     }
 
     /// The port served on: what another machine's keepane answers to.
@@ -179,7 +200,7 @@ impl WebHost {
         }
         // How it answers HTTPS, beside where it is served.
         if let Some(tls) = &self.state.tls {
-            lines.extend(tls.status());
+            lines.extend(tls.status(|name| page_address("https", &format!("{name}:{}", self.port), &self.key)));
         }
         if let Some(why) = &self.tls_off {
             lines.push(format!("https: off: {why}"));
@@ -703,6 +724,43 @@ mod tests {
         s.web.as_mut().unwrap().tls_off = Some("ca.crt is damaged".into());
         let said = s.web_status();
         assert!(said.lines().any(|l| l == "https: off: ca.crt is damaged"), "{said}");
+        // The Tailscale name's line is the whole address the phone opens:
+        // its port and key, as the `serving` line has them.
+        let (port, key) = s.web.as_ref().map(|w| (w.port, w.key.clone())).unwrap();
+        let tls = s.web.as_ref().and_then(|w| w.state.tls.clone()).expect("web-tls is on");
+        let full = format!("https://desk.tail12ab.ts.net:{port}/#k={key}");
+        for (state, line) in [
+            (crate::web::tls::TailnetState::Asking, "https: asking tailscale for a certificate…".to_string()),
+            (
+                crate::web::tls::TailnetState::Serving { name: "desk.tail12ab.ts.net".into(), failed: None },
+                format!("https: {full} by Tailscale's certificate, asked again daily"),
+            ),
+            (
+                crate::web::tls::TailnetState::Serving {
+                    name: "desk.tail12ab.ts.net".into(),
+                    failed: Some("timed out".into()),
+                },
+                format!("https: {full} by Tailscale's certificate; asking again failed: timed out"),
+            ),
+            (
+                crate::web::tls::TailnetState::Failed("certificates are off".into()),
+                "https: no Tailscale certificate: certificates are off".to_string(),
+            ),
+        ] {
+            tls.note(state);
+            let said = s.web_status();
+            assert!(said.lines().any(|l| l == line), "{line}\n{said}");
+        }
+        // A link (a share's) over http on each address; with Tailscale's
+        // certificate served, over https by its name too, last.
+        let http = format!("http://127.0.0.1:{port}/s/abc");
+        assert_eq!(s.web.as_ref().unwrap().links("/s/abc"), vec![http.clone()]);
+        let ck = rcgen::generate_simple_self_signed(vec!["desk.tail12ab.ts.net".into()]).unwrap();
+        tls.set_tailnet(Some(("desk.tail12ab.ts.net".into(), ck.cert.pem(), ck.signing_key.serialize_pem()))).unwrap();
+        assert_eq!(
+            s.web.as_ref().unwrap().links("/s/abc"),
+            vec![http, format!("https://desk.tail12ab.ts.net:{port}/s/abc")]
+        );
         assert_eq!(text(s.web_stop(None)), "ok");
         assert!(s.web.is_none());
         assert_eq!(text(s.web_stop(None)), "error: web: not running");

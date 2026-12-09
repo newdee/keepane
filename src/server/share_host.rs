@@ -364,8 +364,7 @@ impl Server {
         }
         let w = self.web.as_ref().expect("served");
         let token = crate::web::new_key().map_err(|e| format!("{e:#}"))?;
-        let urls: Vec<String> =
-            w.addrs().iter().map(|ip| format!("http://{}/s/{token}", crate::link::hostport(*ip, w.port()))).collect();
+        let urls = w.links(&format!("/s/{token}"));
         let port = w.port();
         let for_ = match for_secs {
             None => Some(crate::share::DEFAULT_FOR),
@@ -454,16 +453,13 @@ impl Server {
     /// each with its state, its links as served now, and whether its port
     /// is not the one its link was given on.
     fn shares_json(&self) -> String {
-        let served = self.web.as_ref().map(|w| (w.addrs(), w.port()));
+        let web = self.web.as_ref();
         let one = |s: &Share| {
-            let links: Vec<String> = match (&served, s.ended) {
-                (Some((addrs, port)), None) => addrs
-                    .iter()
-                    .map(|ip| format!("http://{}/s/{}", crate::link::hostport(*ip, *port), s.token))
-                    .collect(),
+            let links: Vec<String> = match (web, s.ended) {
+                (Some(w), None) => w.links(&format!("/s/{}", s.token)),
                 _ => Vec::new(),
             };
-            let moved = served.as_ref().is_some_and(|(_, port)| s.port != 0 && *port != s.port);
+            let moved = web.is_some_and(|w| s.port != 0 && w.port() != s.port);
             serde_json::json!({
                 "id": s.id, "state": s.state(), "kind": s.what(), "name": s.name, "path": s.path.to_string_lossy(),
                 "created": s.created, "until": s.until, "once": s.once, "sent": s.sent, "seen": s.seen,
@@ -472,7 +468,7 @@ impl Server {
             })
         };
         let all: Vec<serde_json::Value> = self.shares.list.iter().chain(self.shares.ended.iter()).map(one).collect();
-        serde_json::json!({ "served": served.is_some(), "shares": all }).to_string()
+        serde_json::json!({ "served": web.is_some(), "shares": all }).to_string()
     }
 
     /// `web-share-open`: what the link shares, as JSON, for the page to send.
