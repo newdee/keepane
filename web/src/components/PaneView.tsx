@@ -39,11 +39,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getJson, post, q, type Pane, type Renamed, type Theme } from "../api";
 import { ansiToHtml, blank } from "../ansi";
 import { bounced, headOf, keyBounced, stampDetail, stampText, under, where } from "../format";
-import { useScreen, useStatusLine, useStored, useVisible } from "../hooks";
+import { useMedia, useScreen, useStatusLine, useStored, useVisible } from "../hooks";
 import { t } from "../i18n";
 import { copyText, outputOf, plain } from "../copy";
 import { draftOf, keepDraft } from "../draft";
 import { ContextMenu, type MenuAt } from "./ContextMenu";
+import { answersOf } from "../answers";
+import { Answers, answer } from "./Now";
 import { ConfirmClose, History, type Sent } from "./Sheets";
 import { StatusBar, StatusFit, StatusPanel } from "./StatusBar";
 import { useUploads } from "./Upload";
@@ -74,6 +76,10 @@ const MODS: Record<string, string> = { "@ctrl": "C", "@alt": "M", "@shift": "S" 
 // The keys kept in view at the end of the row (the others scroll).
 const PINNED = ["C-c", "Enter"];
 const HISTORY_MAX = 50;
+// A box losing its focus this soon after a tap on its row: the tap took it.
+const KEEP_KEYS_MS = 600;
+/** A touch starting this near the left edge, in px, is an edge swipe (App's). */
+export const EDGE = 32;
 // The left column of command times, in characters.
 const GUTTER = 6;
 // A pane too wide to read at this width wraps at a size that reads (the
@@ -233,6 +239,28 @@ export function PaneView(props: Props) {
     while (l.length && blank(l[l.length - 1])) l.pop();
     return l;
   }, [screen.text]);
+  // Its agent waits on the person: the answers the screen offers, as
+  // buttons over the box (and, on a wide screen, their keys).
+  const waiting = p && p.waiting != null && !p.dead ? p.waiting : null;
+  const answers = useMemo(
+    () => (waiting !== null ? answersOf(lines, t("Yes", "是"), t("No", "否")) : []),
+    [waiting, lines],
+  );
+  const { wide, reloadPanes } = props;
+  useEffect(() => {
+    if (!wide || readOnly || !answers.length) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && el.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      const a = answers.find((x) => x.key === e.key.toLowerCase());
+      if (!a || bounced("answer " + id)) return;
+      e.preventDefault();
+      answer(id, a).then((ok) => void (ok && reloadPanes()));
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, [wide, readOnly, answers, id, reloadPanes]);
   const hits = useMemo(() => {
     const w = find?.trim().toLowerCase();
     if (!w) return [];
@@ -372,14 +400,7 @@ export function PaneView(props: Props) {
   // before (to the right), in the list's order; not while the screen itself
   // can still scroll that way.
   const swipe = useRef<{ x: number; y: number; at: number; left: number; room: number } | null>(null);
-  // Still on screen (an edge swipe waits to see whether the system went back).
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+
   const onTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return void (swipe.current = null);
     const m = mainRef.current!;
@@ -392,18 +413,9 @@ export function PaneView(props: Props) {
     const dx = e.changedTouches[0].clientX - s.x;
     const dy = e.changedTouches[0].clientY - s.y;
     if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
-    // From the left edge: not to the next pane. On a phone it goes back to
-    // the list, unless the system's own edge gesture already did (it goes
-    // back in the history too; twice would leave the page). On a wide screen
-    // the page itself opens the list (App).
-    if (s.x < 32) {
-      if (dx > 0 && !props.wide) {
-        window.setTimeout(() => {
-          if (alive.current) props.onBack();
-        }, 350);
-      }
-      return;
-    }
+    // From the left edge: not to the next pane. The page itself goes back
+    // to the list on a phone, opens it on a wide screen (App).
+    if (s.x < EDGE) return;
     if (dx < 0 && s.room > 1 && s.left < s.room - 1) return;
     if (dx > 0 && s.room > 1 && s.left > 1) return;
     const ids = panes.map((x) => x.id);
@@ -755,8 +767,18 @@ export function PaneView(props: Props) {
         />
       ) : null}
 
+      {waiting !== null && !props.focus ? (
+        <div id="waiting" className="arrive border-t border-separator px-3 pt-2.5 pb-1 sm:px-4">
+          <div className="mb-2 flex items-center gap-2 text-[13px] text-warning-soft-foreground">
+            <span className="st st-wait" />
+            <span className="min-w-0 flex-1 truncate">{waiting}</span>
+          </div>
+          <Answers id={id} answers={answers} readOnly={readOnly} onAnswered={() => props.reloadPanes()} />
+        </div>
+      ) : null}
       {readOnly ? null : (
         <Composer
+          wide={props.wide}
           id={id}
           onSent={() => !screen.streaming && setTimeout(screen.poll, 120)}
           mode={inputMode}
@@ -827,6 +849,7 @@ function Item({
  *  with it. Ctrl, Alt and Shift stay down for the next key. */
 function Composer({
   id,
+  wide,
   onSent,
   exit,
   mode,
@@ -834,6 +857,8 @@ function Composer({
   tellTo,
 }: {
   id: string;
+  /** A wide screen: the keys come with their button only, never with the box's focus. */
+  wide: boolean;
   onSent: () => void;
   exit?: ReactNode;
   /** Live, or typed on Enter, or typed and run on Enter. */
@@ -861,6 +886,14 @@ function Composer({
   // Files from this device into the pane's folder.
   const uploads = useUploads(id);
   const [more, setMore] = useStored<boolean | number>("keepane-more-keys", false);
+  // The row of keys: out of the way until asked for (its button), or, on a
+  // touch screen, while the box has the focus (the phone's keyboard is up).
+  const [keysOn, setKeysOn] = useStored<boolean | number>("keepane-keys", false);
+  const [typing, setTyping] = useState(false);
+  const coarse = useMedia("(pointer: coarse)");
+  const showKeys = !!keysOn || (typing && coarse && !wide);
+  // When a finger last came down on the box's row (a key, a button).
+  const heldAt = useRef(0);
   const [sent, setSentState] = useStored<Sent[]>("keepane-sent", []);
   const [histOpen, setHistOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -1021,16 +1054,21 @@ function Composer({
   );
 
   return (
-    <div className="border-t border-separator bg-background/80 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] backdrop-blur sm:px-3">
+    <div
+      className="border-t border-separator bg-background/80 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] backdrop-blur sm:px-3"
+      onPointerDownCapture={() => (heldAt.current = Date.now())}
+    >
       {title ? (
         <div className="truncate px-1 pb-1.5 text-xs text-muted">{t(`Typing into ${title}`, `输入到 ${title}`)}</div>
       ) : null}
       {/* The keys; ^C and ⏎ stay in view at the end, the rest scroll. */}
-      <div className="flex gap-1 pb-1.5">
-        <div className="no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto">{KEYS.filter(([, k]) => !PINNED.includes(k)).map(keyBtn)}</div>
-        <div className="flex shrink-0 gap-1">{KEYS.filter(([, k]) => PINNED.includes(k)).map(keyBtn)}</div>
-      </div>
-      {more ? <div className="flex flex-wrap gap-1 pb-1.5">{MORE_KEYS.map(keyBtn)}</div> : null}
+      {showKeys ? (
+        <div id="keys" className="enter-place flex gap-1 pb-1.5">
+          <div className="no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto">{KEYS.filter(([, k]) => !PINNED.includes(k)).map(keyBtn)}</div>
+          <div className="flex shrink-0 gap-1">{KEYS.filter(([, k]) => PINNED.includes(k)).map(keyBtn)}</div>
+        </div>
+      ) : null}
+      {more && showKeys ? <div className="flex flex-wrap gap-1 pb-1.5">{MORE_KEYS.map(keyBtn)}</div> : null}
       {uploads.panel}
       <div className="flex items-end gap-1.5">
         {exit}
@@ -1039,10 +1077,16 @@ function Composer({
           <HistoryIcon className="size-4.5" />
         </Button>
         {uploads.button}
-        <Button isIconOnly variant={more ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11" aria-label={t("More keys", "更多按键")}
-          onPress={() => setMore(!more)}>
-          <Ellipsis className="size-4.5" />
+        <Button id="keys-toggle" isIconOnly variant={keysOn ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
+          aria-label={t("Keys (Ctrl, Esc, arrows…)", "按键（Ctrl、Esc、方向键…）")} aria-pressed={!!keysOn} onPress={() => setKeysOn(!keysOn)}>
+          <Keyboard className="size-4.5" />
         </Button>
+        {showKeys ? (
+          <Button isIconOnly variant={more ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11" aria-label={t("More keys", "更多按键")}
+            onPress={() => setMore(!more)}>
+            <Ellipsis className="size-4.5" />
+          </Button>
+        ) : null}
         {tellTo ? (
           <Button id="tell" isIconOnly variant={tell ? "primary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
             aria-label={t(`As a message to ${tellTo} (into its inbox)`, `作为消息发给 ${tellTo}（进收件箱排队）`)} aria-pressed={tell}
@@ -1110,6 +1154,9 @@ function Composer({
             else toast(t("Ctrl goes with a letter, Alt with a letter or digit", "Ctrl 只能配字母，Alt 只能配字母或数字"));
           }}
           onCompositionEnd={(e) => live && later(e.currentTarget.value)}
+          onFocus={() => setTyping(true)}
+          // A tap on a key takes the focus from the box: the keys stay for it.
+          onBlur={() => Date.now() - heldAt.current > KEEP_KEYS_MS && setTyping(false)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

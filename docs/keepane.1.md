@@ -430,6 +430,14 @@ put away), when no phone has shown the pane for 10 seconds, when `keepane
 web` stops, or when the session is sized by hand (`resize-window`); the
 session gets its size back.
 
+The page's Now, and the panes waiting on you first in its list, read each
+pane's `waiting` and `waited` in `/api/panes`: what its agent waits on
+you for (`#{pane_waiting}`) and for how many seconds, both null when
+nothing. The answers on its buttons are read from the bottom of the pane's
+screen (a menu of numbered choices, one of them pointed at, `❯ 1. Yes`; else
+`y`/`n` for a `[y/n]` question on the last line written) and typed
+into the pane as keys (`/api/send`; Enter after `y`/`n`).
+
 The page's list shown as a grid asks for each pane's last lines with it
 (`/api/panes?tail=4`, 1 to 8), which the server gives as `web-tails` (with
 N): `{"%3": [...]}`, the last N lines each pane printed, oldest first,
@@ -452,8 +460,7 @@ go and how big one may be. The server is told each with `web-uploaded`
 The page's chat shows a file sent with a line, and its 📎 button the
 channel's group files (`GET /api/chat/group-files?c=ID`, as
 `chat-group-files -J`), each seen, saved or deleted (`POST
-/api/chat/group-file-rm?c=ID&f=FILE`). Its shares view (the header's 🔗 on
-a wide screen, the Appearance menu on a phone) lists `share -l -J` (`GET
+/api/chat/group-file-rm?c=ID&f=FILE`). Its Shares place lists `share -l -J` (`GET
 /api/shares`), live ones first, each group newest first; Show opens a
 live share's link (its preview page), and one for once or ended is seen
 here (`GET /api/share/file?id=N`, only one `share -l` lists), a share stopped or given more time (`POST
@@ -1165,6 +1172,7 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
 | `pane_current_path`, `pane_current_path_short` | Its directory; the same, shortened. |
 | `pane_work_mode`, `pane_state`, `pane_idle`, `pane_unheard` | Its work mode; `idle`, `busy`, `typing`, `no-agent`, `unknown`, `exited` or `-`; idle; its agent never said it is free. |
 | `pane_inbox`, `pane_message`, `pane_status` | Messages waiting; the one it works on; what it said it does (`pane-status`). |
+| `pane_waiting`, `pane_waiting_since` | What its agent waits on you for (its own words, else `waits for you`; empty when nothing); since when (a unix time, 0 when nothing). |
 | `pane_width`, `pane_height`, `pane_top`, `pane_left`, `pane_bottom`, `pane_right` | Its size and where its edges are. |
 | `pane_at_top`, `pane_at_bottom`, `pane_at_left`, `pane_at_right` | Flags: at the window's edge. |
 | `pane_active`, `pane_last`, `pane_dead`, `pane_in_mode`, `pane_synchronized`, `pane_passthrough` | Flags: active, the last one, its program exited, in copy mode, keys go to all, passthrough allowed. |

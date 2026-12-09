@@ -181,7 +181,7 @@ export function useChatUnread(enabled: boolean) {
  *  keeps it now (`chat-pick`), the same for every board and page. */
 const OLD_KEPT = "keepane-chat-channel";
 
-export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly: boolean; onClose: () => void }) {
+export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly: boolean; onClose?: () => void }) {
   const { channels: listed, error, reload } = useChannels(true);
   // As a chat app lists them: the one last said in first, those where
   // nothing was said yet after them, by name.
@@ -245,9 +245,11 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
           <div className="flex items-center gap-2 px-4 pt-3 pb-2">
             <MessagesSquare className="size-4.5 text-muted" />
             <h2 className="flex-1 text-[15px] font-semibold">{t("Group chat", "群聊")}</h2>
-            <Button isIconOnly variant="ghost" size="sm" aria-label={t("Back to the panes", "回到 pane 列表")} onPress={onClose}>
-              <X className="size-4.5" />
-            </Button>
+            {onClose ? (
+              <Button isIconOnly variant="ghost" size="sm" aria-label={t("Back to the panes", "回到 pane 列表")} onPress={onClose}>
+                <X className="size-4.5" />
+              </Button>
+            ) : null}
           </div>
           {error ? <p className="mx-4 rounded-xl bg-danger-soft p-3 text-sm text-danger-soft-foreground">{error}</p> : null}
           {channels && channels.length === 0 ? (

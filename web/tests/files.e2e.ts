@@ -75,7 +75,7 @@ test("a channel's group files are listed newest first, shown by what they are, a
   expect(listed.map((f) => f.name)).toEqual([`voice-${tok}.mp3`, `blob-${tok}.bin`, `dot-${tok}.png`, `pic-${tok}.svg`, `notes-${tok}.md`]);
 
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "群聊").click();
+  await browser.locator("#nav-chat").click();
   await screen.getByRole("complementary", "频道").getByRole("button", `#${chan}`).click();
   const talk = screen.getByRole("region", `#${chan}`);
   await talk.getByRole("button", "群文件").click();
@@ -152,7 +152,7 @@ test("a channel's group files are listed newest first, shown by what they are, a
   kp("chat-group-file-rm", chan, blob.file);
   await expect(panel.getByRole("button", `查看 ${blob.name}`)).toHaveCount(0, { timeout: 15_000 });
 
-  await screen.getByRole("button", "回到 pane 列表").first().click();
+  await browser.locator("#nav-panes").click();
 });
 
 test("what this machine shares is listed newest first, shown, given more time and stopped after a yes", async ({ app, screen, browser }) => {
@@ -173,7 +173,7 @@ test("what this machine shares is listed newest first, shown, given more time an
   expect(asked.status).toBe(415);
 
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "分享").click();
+  await browser.locator("#nav-shares").click();
   const list = screen.getByRole("region", "分享");
   const row = list.getByRole("listitem", `#${share.id} ${share.name}`);
   await expect(row.getByText("分享中")).toBeVisible();
@@ -219,22 +219,20 @@ test("what this machine shares is listed newest first, shown, given more time an
   await expect(row).toBeHidden();
   await list.getByRole("button", /^已结束/).click();
   await expect(list.getByRole("listitem", `#${share.id} ${share.name}`).getByText("已停止")).toBeVisible();
-  await screen.getByRole("button", "回到 pane 列表").first().click();
+  await browser.locator("#nav-panes").click();
 
-  // A phone: no room in the header; the menu opens it.
+  // A phone: the tabs along the bottom open it.
   await browser.setViewport({ width: 390, height: 844 });
   try {
-    await expect(screen.getByRole("button", "分享")).toHaveCount(0);
-    await screen.getByRole("button", "外观").click();
-    await screen.getByRole("menuitem", "分享").click();
+    await browser.locator("#tabs #nav-shares").click();
     await expect(screen.getByRole("region", "分享")).toBeVisible();
-    await screen.getByRole("button", "回到 pane 列表").first().click();
+    await browser.locator("#tabs #nav-panes").click();
   } finally {
     await browser.setViewport({ width: 1280, height: 860 });
   }
 });
 
-test("a read-only page shows group files and shares but deletes, stops and extends nothing", async ({ app, screen }) => {
+test("a read-only page shows group files and shares but deletes, stops and extends nothing", async ({ app, screen, browser }) => {
   const file = path.join(dir, `ro-${tok}.txt`);
   writeFileSync(file, `ro ${tok}\n`);
   kp("share", file, "--for", "1h");
@@ -245,14 +243,14 @@ test("a read-only page shows group files and shares but deletes, stops and exten
   try {
     kp("web", "-r", "-b", "127.0.0.1", "-p", port);
     await app.open(page(port));
-    await screen.getByRole("button", "群聊").click();
+    await browser.locator("#nav-chat").click();
     await screen.getByRole("complementary", "频道").getByRole("button", `#${chan}`).click();
     await screen.getByRole("region", `#${chan}`).getByRole("button", "群文件").click();
     const panel = screen.getByRole("complementary", "群文件");
     const notes = groupFiles().find((f) => f.name.startsWith("notes-"))!;
     await expect(panel.getByRole("button", `查看 ${notes.name}`)).toBeVisible();
     await expect(panel.getByRole("button", `删除 ${notes.name}`)).toHaveCount(0);
-    await screen.getByRole("button", "分享").click();
+    await browser.locator("#nav-shares").click();
     const row = screen.getByRole("region", "分享").getByRole("listitem", `#${share.id} ${share.name}`);
     await expect(row.getByRole("link", `查看 ${share.name}`)).toBeVisible();
     await expect(row.getByRole("button", `停止 #${share.id}`)).toHaveCount(0);
@@ -260,7 +258,7 @@ test("a read-only page shows group files and shares but deletes, stops and exten
     // Nothing changed on the server.
     expect(groupFiles().map((f) => f.file)).toContain(notes.file);
     expect(shares().find((s) => s.id === share.id)!.state).toBe("active");
-    await screen.getByRole("button", "回到 pane 列表").first().click();
+    await browser.locator("#nav-panes").click();
   } finally {
     kp("web", "stop");
     kp("web", "-b", "127.0.0.1", "-p", port);

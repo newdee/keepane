@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "e2e";
 import { afterAll, beforeAll } from "@e2e-dev/web";
-import { stays, test } from "../e2e/fixtures.ts";
+import { showKeys, stays, test } from "../e2e/fixtures.ts";
 import { DIR, kp, page, paneNumber, portOf, show } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 
@@ -24,8 +24,9 @@ afterAll(() => {
   if (/^\d+: esc\b/m.test(kp("list-windows", "-t", "work"))) kp("kill-window", "-t", "work:esc");
 });
 
-test("each click on Esc is one Escape for the program", async ({ app, screen }) => {
+test("each click on Esc is one Escape for the program", async ({ app, browser, screen }) => {
   await app.open(page(portOf(app.baseUrl), paneNumber("work:esc")));
+  await showKeys(browser);
   const esc = screen.getByRole("button", "Esc");
   await expect(esc).toBeVisible();
   const before = escapes();
@@ -42,6 +43,7 @@ test("each click on Esc is one Escape for the program", async ({ app, screen }) 
 test("on a touch screen a bouncing tap is one Escape, two quick taps are two", async ({ app, browser, screen }) => {
   await app.open(page(portOf(app.baseUrl), paneNumber("work:esc")));
   const finger = await phone(browser);
+  await showKeys(browser);
   const esc = screen.getByRole("button", "Esc");
   await expect(esc).toBeVisible();
   const before = escapes();

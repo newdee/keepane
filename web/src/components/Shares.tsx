@@ -64,7 +64,7 @@ const STATE: Record<Share["state"], { en: string; zh: string; color: "success" |
   used: { en: "used", zh: "已用过", color: "default" },
 };
 
-export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnly: boolean; onClose: () => void }) {
+export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnly: boolean; onClose?: () => void }) {
   const visible = useVisible();
   const [shares, setShares] = useState<Share[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,9 +119,11 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
             {t(`Ended (${endedCount})`, `已结束（${endedCount}）`)}
           </Button>
         ) : null}
-        <Button isIconOnly variant="ghost" size="sm" aria-label={t("Back to the panes", "回到 pane 列表")} onPress={onClose}>
-          <X className="size-4.5" />
-        </Button>
+        {onClose ? (
+          <Button isIconOnly variant="ghost" size="sm" aria-label={t("Back to the panes", "回到 pane 列表")} onPress={onClose}>
+            <X className="size-4.5" />
+          </Button>
+        ) : null}
       </div>
       <div className={"w-full px-2 pb-4 " + (wide ? "mx-auto max-w-3xl" : "")}>
         {error ? <p className="mx-2 rounded-xl bg-danger-soft p-3 text-sm text-danger-soft-foreground">{error}</p> : null}

@@ -3,7 +3,7 @@
 // line is not typed into again.
 import { expect } from "e2e";
 import type { Browser } from "@e2e-dev/web";
-import { box, entry, noNotice, stays, test } from "../e2e/fixtures.ts";
+import { box, entry, noNotice, showKeys, stays, test } from "../e2e/fixtures.ts";
 import { capture, closeIfThere, kp, lastLine, page, paneNumber, portOf, show, token } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 
@@ -19,6 +19,7 @@ test("the box is kept for its pane", async ({ app, browser, screen }) => {
   await app.open(page(portOf(app.baseUrl), paneNumber("work:0.1")));
   const finger = await phone(browser);
   await expect(screen.getByPlaceholder("实时输入，回车即回车")).toBeVisible();
+  await showKeys(browser);
   const k = `kd${token()}`;
   const to = async (pane: string) => {
     await finger.tap(browser.locator("#back"));

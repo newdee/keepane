@@ -507,7 +507,16 @@ impl Server {
         }
         self.pane_done(pid, Kind::Wait, text, Ended::default());
     }
+}
 
+/// What a kept wait (`pane_wait_on`) waits for, as `#{pane_waiting}` says
+/// it: the program's own words on one line, else "waits for you".
+pub(super) fn waiting_said(kept: &str) -> String {
+    let words = kept.strip_prefix("waits for you: ").unwrap_or(kept);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Server {
     /// `list-done`: the ones after number `after`, a line each, or JSON
     /// with the newest number there is (`last`: smaller than what a page
     /// saw means the server started again, and its numbers with it).
@@ -528,6 +537,12 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_wait_says_on_one_line() {
+        assert_eq!(waiting_said("waits for you: Claude needs\tyour\npermission"), "Claude needs your permission");
+        assert_eq!(waiting_said("waits for you"), "waits for you");
+    }
 
     /// The body `format` gives, unsigned.
     fn webhook_body(format: &str, d: &Done) -> String {

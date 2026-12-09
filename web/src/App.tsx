@@ -1,7 +1,7 @@
 import { Button, Chip, Dropdown, Header, Label, Separator, Toast, toast } from "@heroui/react";
-import { Check, Languages, Laptop, Link2, MessagesSquare, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Sun, Terminal } from "lucide-react";
+import { Check, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, Sun, SwatchBook } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, keptPane, post, q, startPane, type DoneItem, type Info, type Pane, type Renamed } from "./api";
+import { getJson, keptPane, post, q, startPane, startPlace, type DoneItem, type Info, type Pane, type Renamed } from "./api";
 import {
   useDone,
   useFullscreen,
@@ -18,12 +18,14 @@ import { dropDrafts } from "./draft";
 import { headOf, where } from "./format";
 import { lang as currentLang, setLang, t, type Lang } from "./i18n";
 import { Latency } from "./components/Status";
-import { MoonToggle } from "./components/MoonToggle";
+import { NavRail, NavTabs, PLACES, type Place } from "./components/Nav";
+import { NowView, waits } from "./components/Now";
 import { PaneList, PaneRail } from "./components/PaneList";
-import { PaneView } from "./components/PaneView";
+import { EDGE, PaneView } from "./components/PaneView";
 import { ConfirmClose, InboxSheet, RenameDialog, Switcher } from "./components/Sheets";
 import { ChatView, useChatUnread } from "./components/Chat";
 import { SharesView } from "./components/Shares";
+import { store, stored } from "./format";
 
 const THEME_NAMES: Record<string, string> = {
   "paper-dark": "Paper Dark",
@@ -35,8 +37,36 @@ const THEME_NAMES: Record<string, string> = {
   "catppuccin-mocha": "Catppuccin Mocha",
   dracula: "Dracula",
 };
+/** A swipe: at least this far across, in px, within this long, in ms. */
+const SWIPE_PX = 70;
+const SWIPE_MS = 800;
+/** How long an edge swipe waits for the system's own back, in ms. */
+const SYSTEM_BACK_MS = 350;
 /** The lines of each pane a cell of the grid shows. */
 const GRID_LINES = 4;
+
+/** The place the address names (`v=`), else the one the page was on last time; before places, the chat or the
+ *  shares if one of them was left open, else what happens now. */
+function placeAtStart(): Place {
+  if (startPlace) {
+    store("keepane-place", startPlace);
+    return startPlace as Place;
+  }
+  const p = stored<string | null>("keepane-place", null);
+  if (p && (PLACES as string[]).includes(p)) return p as Place;
+  if (stored<boolean>("keepane-chat", false)) return "chat";
+  if (stored<boolean>("keepane-shares", false)) return "shares";
+  return "now";
+}
+
+/** Worked out once, as the page loads (an address's `v=` is stored then,
+ *  not again on every draw over what the person picked since). */
+const START_PLACE = placeAtStart();
+
+/** How the part of the page that changes comes in: a pane pushed in (a
+ *  phone), the list back (a phone), another pane beside the list, another
+ *  place. Its number makes the same way again play again. */
+type Enter = { how: "push" | "pop" | "swap" | "place"; n: number };
 
 export default function App() {
   useViewportHeight();
@@ -44,6 +74,10 @@ export default function App() {
   const [info, setInfo] = useState<Info | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  const [placeStored, setPlaceStored] = useStored<Place>("keepane-place", START_PLACE);
+  const place = (PLACES as string[]).includes(placeStored) ? placeStored : "now";
+  const [enter, setEnter] = useState<Enter>({ how: "place", n: 0 });
+  const play = (how: Enter["how"]) => setEnter((e) => ({ how, n: e.n + 1 }));
   // The list as a list or a grid (kept on this device); shown as a grid,
   // each pane's last lines come with it.
   const [view, setView] = useStored<string>("keepane-view", "list");
@@ -53,25 +87,20 @@ export default function App() {
   // Full screen: only the pane's screen and its input are left, over the
   // whole screen where the browser can (elsewhere, over the whole page).
   const [focus, setFocus] = useState(false);
-  const showList = (wide || !current) && !(focus && current);
-  // The group chat over the panes' place (kept on this device), and what is
-  // unread in it for the header's badge.
-  const [chat, setChat] = useStored<boolean>("keepane-chat", false);
-  // What this machine shares, in the panes' place (not with the chat).
-  const [shares, setShares] = useStored<boolean>("keepane-shares", false);
-  const unread = useChatUnread(!!info && !chat);
-  // The panes are not asked for while the chat covers them.
-  const { panes, error, reload } = usePanes(!!info && !chat, grid && showList && !rail ? GRID_LINES : 0);
+  const panesPlace = place === "now" || place === "panes";
+  const showList = panesPlace && (wide || !current) && !(focus && current);
+  const unread = useChatUnread(!!info && place !== "chat");
+  // Asked for in every place: the places' badges need who waits.
+  const { panes, error, reload } = usePanes(!!info, grid && showList && !rail && place === "panes" ? GRID_LINES : 0);
   // A pane closed: what was left in its box goes too.
   useEffect(() => void (panes && dropDrafts(panes.map((p) => p.id))), [panes]);
   const term = useTermTheme();
-  const page = usePageMode();
+  const page = usePageMode(term.theme);
   // The language is kept in i18n; this state only redraws the page when it changes.
   const [lang, setLangState] = useState<Lang>(currentLang);
   const latency = useLatency(!!info);
   // Leaving the browser's full screen (its Escape, a swipe) leaves it too.
   const fs = useFullscreen(() => setFocus(false));
-  const status = <Latency ms={latency} />;
   const setFocused = (on: boolean) => {
     setFocus(on);
     if (fs.can && fs.on !== on) fs.toggle();
@@ -99,19 +128,48 @@ export default function App() {
   const unseen = useRef(0);
 
   // Going from pane to pane: Back (the phone's, or the page's) goes to the list.
+  const wideNow = useRef(wide);
+  wideNow.current = wide;
   const open = useCallback((id: string, push = true) => {
     setCurrent(id);
     if (push) history.pushState({ pane: id }, "");
+    play(wideNow.current ? "swap" : "push");
   }, []);
   const go = useCallback((id: string) => {
     setCurrent(id);
     history.replaceState({ pane: id }, "");
+    play("swap");
   }, []);
   useEffect(() => {
-    const on = (e: PopStateEvent) => setCurrent(e.state && e.state.pane ? e.state.pane : null);
+    const on = (e: PopStateEvent) => {
+      const id = e.state && e.state.pane ? e.state.pane : null;
+      setCurrent((was) => {
+        if (was && !id) play("pop");
+        return id;
+      });
+    };
     addEventListener("popstate", on);
     return () => removeEventListener("popstate", on);
   }, []);
+  const back = () => {
+    if (history.state && history.state.pane) history.back();
+    else {
+      setCurrent(null);
+      play("pop");
+    }
+  };
+  const goPlace = (p: Place) => {
+    if (p === place && !(current && !wide && (p === "now" || p === "panes"))) return;
+    setPlaceStored(p);
+    // On a phone a place starts at its top: out of the pane.
+    // (Back through the history, as Back would: no second entry of the list
+    // left behind it.)
+    if (!wide && current) {
+      if (history.state && history.state.pane) history.back();
+      else setCurrent(null);
+    }
+    play("place");
+  };
 
   useEffect(() => {
     (async () => {
@@ -149,7 +207,7 @@ export default function App() {
     document.addEventListener("pointerdown", on, { passive: true });
     return () => document.removeEventListener("pointerdown", on);
   }, [info]);
-  useDone((d) => {
+  const doneLog = useDone((d) => {
     const last = d.done[d.done.length - 1];
     setDone({ item: last, more: d.done.length - 1 });
     const a = audio.current;
@@ -210,6 +268,7 @@ export default function App() {
   };
 
   const list = panes ?? [];
+  const waiting = list.filter(waits);
 
   // A pane's menu entries that act on the computer (from the list).
   const [closing, setClosing] = useState<Pane | null>(null);
@@ -261,11 +320,34 @@ export default function App() {
     try {
       await post(`/api/action?pane=${q(p.id)}&do=kill-pane`);
       await reload();
-      if (current === p.id) history.state && history.state.pane ? history.back() : setCurrent(null);
+      if (current === p.id) back();
     } catch (e) {
       toast.danger((e as Error).message);
     }
   };
+
+  // On a wide screen, from the keyboard: J and K go down and up the panes
+  // (who waits first, as listed), whatever has the focus but a box.
+  useEffect(() => {
+    if (!wide) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && el.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      const k = e.key.toLowerCase();
+      if (k !== "j" && k !== "k") return;
+      const order = [...waiting, ...list.filter((p) => !waits(p))];
+      if (!order.length) return;
+      const i = order.findIndex((p) => p.id === current);
+      const next = order[i < 0 ? 0 : (i + (k === "j" ? 1 : order.length - 1)) % order.length];
+      e.preventDefault();
+      if (!panesPlace) setPlaceStored("panes");
+      (current ? go : open)(next.id);
+      window.setTimeout(() => document.querySelector(`[data-pane="${next.id}"], [data-work="${next.id}"]`)?.scrollIntoView({ block: "nearest" }));
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  });
 
   // On a wide screen the list folds down to a strip (kept on this device):
   // its button, a swipe left on the list, a swipe right on the strip.
@@ -282,9 +364,34 @@ export default function App() {
     if (!s) return;
     const dx = e.changedTouches[0].clientX - s.x;
     const dy = e.changedTouches[0].clientY - s.y;
-    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
+    if (Math.abs(dx) < SWIPE_PX || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > SWIPE_MS) return;
     if (dx < 0 && s.onList && !rail) setRail(true);
-    else if (dx > 0 && rail && (s.onList || s.x < 32)) setRail(false);
+    else if (dx > 0 && rail && (s.onList || s.x < EDGE)) setRail(false);
+  };
+  // On a phone, a swipe right from the left edge inside a pane goes back to
+  // the list: read on the whole page, so a pane still sliding in (its left
+  // edge not yet under the finger) takes it too. Unless the system's own edge
+  // gesture went back already (it goes back in the history too; twice would
+  // leave the page): what is open is looked at again a moment later.
+  const edge = useRef<{ x: number; y: number; at: number } | null>(null);
+  const shownPane = useRef(current);
+  shownPane.current = current;
+  const onEdgeStart = (e: React.TouchEvent) => {
+    const t0 = e.touches[0];
+    const inDialog = !!(e.target as HTMLElement).closest?.("[role=dialog], [role=alertdialog], [role=menu]");
+    edge.current = !wide && current && e.touches.length === 1 && t0.clientX < EDGE && !inDialog ? { x: t0.clientX, y: t0.clientY, at: Date.now() } : null;
+  };
+  const onEdgeEnd = (e: React.TouchEvent) => {
+    const s = edge.current;
+    edge.current = null;
+    if (!s) return;
+    const dx = e.changedTouches[0].clientX - s.x;
+    const dy = e.changedTouches[0].clientY - s.y;
+    if (dx < SWIPE_PX || Math.abs(dy) > dx * 0.6 || Date.now() - s.at > SWIPE_MS) return;
+    const was = current;
+    window.setTimeout(() => {
+      if (shownPane.current === was) back();
+    }, SYSTEM_BACK_MS);
   };
   const message = fatal || error;
   // The list column has its own menus (right click, long press): not the
@@ -295,136 +402,127 @@ export default function App() {
   };
   const listCol = "thin-scroll min-h-0 overflow-y-auto select-none [-webkit-touch-callout:none] ";
 
-  return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      <Toast.Provider placement={wide ? "bottom end" : "top"} />
-      {chat || ((showList || wide) && !(focus && current)) ? (
-        <header className="flex items-center gap-2 border-b border-separator px-3 pt-[calc(env(safe-area-inset-top)+8px)] pb-2">
-          {wide ? (
-            <Button
-              id="sidebar-toggle"
-              isIconOnly
-              variant="ghost"
-              size="sm"
-              className="pointer-coarse:size-11"
-              aria-label={rail ? t("Show the list", "展开列表") : t("Fold the list away", "收起列表")}
-              aria-expanded={!rail}
-              onPress={() => setRail(!rail)}
-            >
-              {rail ? <PanelLeftOpen className="size-4.5" /> : <PanelLeftClose className="size-4.5" />}
-            </Button>
-          ) : null}
-          <span className="grid size-8 place-items-center rounded-xl bg-accent text-accent-foreground shadow-sm">
-            <Terminal className="size-4.5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[15px] leading-tight font-semibold">keepane</div>
-            <div className="truncate text-xs text-muted">{info ? info.host : " "}</div>
-          </div>
-          {info?.readOnly ? (
-            <Chip size="sm" variant="soft" color="warning">
-              {t("read-only", "只读")}
-            </Chip>
-          ) : null}
-          {info && !info.readOnly ? (
-            <Button id="new-session" isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("New session", "新 session")} onPress={newSession}>
-              <Plus className="size-4.5" />
-            </Button>
-          ) : null}
-          {info ? (
-            <Button
-              id="chat-toggle"
-              isIconOnly
-              variant={chat ? "secondary" : "ghost"}
-              size="sm"
-              className="relative pointer-coarse:size-11"
-              aria-label={chat ? t("Back to the panes", "回到 pane 列表") : t("Group chat", "群聊")}
-              aria-pressed={chat}
-              onPress={() => {
-                setShares(false);
-                setChat(!chat);
-              }}
-            >
-              <MessagesSquare className="size-4.5" />
-              {!chat && unread ? (
-                <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-foreground">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              ) : null}
-            </Button>
-          ) : null}
-          {info && wide ? (
-            <Button
-              id="shares-toggle"
-              isIconOnly
-              variant={shares ? "secondary" : "ghost"}
-              size="sm"
-              className="pointer-coarse:size-11"
-              aria-label={shares ? t("Back to the panes", "回到 pane 列表") : t("Shares", "分享")}
-              aria-pressed={shares}
-              onPress={() => {
-                setChat(false);
-                setShares(!shares);
-              }}
-            >
-              <Link2 className="size-4.5" />
-            </Button>
-          ) : null}
-          {status}
-          <MoonToggle dark={page.dark} onToggle={() => page.setMode(page.dark ? "light" : "dark")} />
-          <Settings
-            lang={lang}
-            setLang={(l) => {
-              setLang(l);
-              setLangState(l);
-              if (info) document.title = `keepane · ${info.host}`;
-            }}
-            mode={page.mode}
-            setMode={page.setMode}
-            themes={term.theme.names}
-            theme={term.theme.name}
-            readOnly={!!info?.readOnly}
-            // A phone's header has no room for the shares button: here.
-            onShares={info && !wide ? () => {
-              setChat(false);
-              setShares(true);
-            } : undefined}
-            setTheme={async (n) => {
-              try {
-                await term.set(n);
-                toast.success(t(`Terminal theme: ${THEME_NAMES[n] || n}`, `终端主题：${THEME_NAMES[n] || n}`));
-              } catch (e) {
-                toast.danger((e as Error).message);
-              }
-            }}
-          />
-        </header>
-      ) : null}
+  const settings = (
+    <Settings
+      lang={lang}
+      setLang={(l) => {
+        setLang(l);
+        setLangState(l);
+        if (info) document.title = `keepane · ${info.host}`;
+      }}
+      mode={page.mode}
+      setMode={page.setMode}
+      themes={term.theme.names}
+      theme={term.theme.name}
+      readOnly={!!info?.readOnly}
+      setTheme={async (n) => {
+        try {
+          await term.set(n);
+          toast.success(t(`Terminal theme: ${THEME_NAMES[n] || n}`, `终端主题：${THEME_NAMES[n] || n}`));
+        } catch (e) {
+          toast.danger((e as Error).message);
+        }
+      }}
+    />
+  );
+  const badges = { now: waiting.length, chat: unread };
+  const sessions = new Set(list.map((p) => p.session)).size;
+  const enterClass = (how: Enter["how"][]) => (how.includes(enter.how) ? "enter-" + enter.how : "");
 
-      {shares && info ? (
-        <SharesView wide={wide} readOnly={info.readOnly} onClose={() => setShares(false)} />
-      ) : chat && info ? (
-        <ChatView wide={wide} readOnly={info.readOnly} onClose={() => setChat(false)} />
+  // The list column's head: this machine, how much it holds, a new session;
+  // on a phone the settings too, on a wide screen the fold.
+  const listHead = (
+    <div className="flex items-center gap-1.5 px-4 pt-[calc(env(safe-area-inset-top)+10px)] pb-1.5">
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-data text-[15px] font-semibold">{info ? info.host : " "}</div>
+        <div className="truncate font-data text-[11.5px] text-muted">
+          {panes ? t(`${list.length} panes · ${sessions} sessions`, `${list.length} 个 pane · ${sessions} 个 session`) : " "}
+        </div>
+      </div>
+      {info?.readOnly ? (
+        <Chip size="sm" variant="soft" color="warning">
+          {t("read-only", "只读")}
+        </Chip>
+      ) : null}
+      {info && !info.readOnly ? (
+        <Button id="new-session" isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("New session", "新 session")} onPress={newSession}>
+          <Plus className="size-4.5" />
+        </Button>
+      ) : null}
+      {wide ? (
+        <Button
+          id="sidebar-toggle"
+          isIconOnly
+          variant="ghost"
+          size="sm"
+          aria-label={t("Fold the list away", "收起列表")}
+          aria-expanded
+          onPress={() => setRail(true)}
+        >
+          <PanelLeftClose className="size-4.5" />
+        </Button>
       ) : (
-      <div className="flex min-h-0 flex-1" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-        {showList && rail ? (
-          <aside className={listCol + "w-14 shrink-0 border-r border-separator"} onContextMenu={noSystemMenu}>
-            <PaneRail panes={list} current={current} onOpen={(id) => (current ? go(id) : open(id))} />
-          </aside>
-        ) : showList ? (
-          <aside
-            className={listCol + (wide ? "w-[360px] shrink-0 border-r border-separator" : "flex-1")}
-            onContextMenu={noSystemMenu}
+        <>
+          <Latency ms={latency} small />
+          {settings}
+        </>
+      )}
+    </div>
+  );
+
+  const panesArea = (
+    <div data-place={place} className="flex min-h-0 min-w-0 flex-1" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      {showList && rail ? (
+        <aside className={listCol + "flex w-14 shrink-0 flex-col items-center border-r border-separator"} onContextMenu={noSystemMenu}>
+          <Button
+            id="sidebar-toggle"
+            isIconOnly
+            variant="ghost"
+            size="sm"
+            className="mt-[calc(env(safe-area-inset-top)+10px)]"
+            aria-label={t("Show the list", "展开列表")}
+            aria-expanded={false}
+            onPress={() => setRail(false)}
           >
-            {message ? (
-              <p
-                data-copy
-                className="m-4 rounded-xl bg-danger-soft p-3 text-sm text-danger-soft-foreground select-text [-webkit-touch-callout:default]"
-              >
-                {message}
-              </p>
-            ) : null}
-            {panes ? (
+            <PanelLeftOpen className="size-4.5" />
+          </Button>
+          <PaneRail panes={list} current={current} onOpen={(id) => (current ? go(id) : open(id))} />
+        </aside>
+      ) : showList ? (
+        <aside
+          key={place}
+          aria-label={place === "now" ? t("Now", "现在") : t("Panes", "pane 列表")}
+          className={listCol + (wide ? "w-[340px] shrink-0 border-r border-separator xl:w-[380px] " : "flex-1 ") + enterClass(["pop", "place"])}
+          data-enter={enter.n}
+          onContextMenu={noSystemMenu}
+        >
+          {place === "panes" ? listHead : null}
+          {message ? (
+            <p
+              data-copy
+              className="m-4 rounded-xl bg-danger-soft p-3 text-sm text-danger-soft-foreground select-text [-webkit-touch-callout:default]"
+            >
+              {message}
+            </p>
+          ) : null}
+          {panes ? (
+            place === "now" ? (
+              <NowView
+                panes={list}
+                log={doneLog}
+                readOnly={!!info?.readOnly}
+                current={current}
+                onOpen={(id) => (wide && current ? go(id) : open(id))}
+                onAll={() => goPlace("panes")}
+                reload={reload}
+                head={wide ? null : (
+                  <>
+                    <Latency ms={latency} small />
+                    {settings}
+                  </>
+                )}
+              />
+            ) : (
               <PaneList
                 panes={list}
                 current={current}
@@ -437,17 +535,20 @@ export default function App() {
                 onRename={rename}
                 onInbox={setInbox}
                 onAction={paneAction}
+                keysHint={wide}
               />
-            ) : !message ? (
-              <div className="flex flex-col gap-2 p-4">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="h-16 animate-pulse rounded-2xl bg-surface" />
-                ))}
-              </div>
-            ) : null}
-          </aside>
-        ) : null}
-        {current && info ? (
+            )
+          ) : !message ? (
+            <div className="flex flex-col gap-2 p-4">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-14 animate-pulse rounded-xl bg-surface" />
+              ))}
+            </div>
+          ) : null}
+        </aside>
+      ) : null}
+      {current && info ? (
+        <div key={current} className={"flex min-h-0 min-w-0 flex-1 " + enterClass(wide ? ["swap"] : ["push"])} data-enter={enter.n}>
           <PaneView
             key={current}
             id={current}
@@ -455,36 +556,74 @@ export default function App() {
             readOnly={info.readOnly}
             theme={term.theme}
             wide={wide}
-            onBack={() => (history.state && history.state.pane ? history.back() : setCurrent(null))}
+            onBack={back}
             onSwitcher={() => setSwitcher(true)}
             onGo={go}
             onMade={(id) => open(id)}
             reloadPanes={reload}
             onRename={rename}
             onInbox={setInbox}
-            status={wide ? null : status}
+            status={wide ? null : <Latency ms={latency} />}
             focus={focus}
             onFocus={setFocused}
           />
-        ) : wide ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted">
-            <span className="grid size-14 place-items-center rounded-2xl bg-surface">
-              <MousePointerClick className="size-6" />
-            </span>
-            <p className="text-sm">{t("Pick a pane on the left.", "在左边选一个 pane。")}</p>
-          </div>
-        ) : null}
+        </div>
+      ) : wide ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted">
+          <span className="grid size-14 place-items-center rounded-2xl bg-surface">
+            <MousePointerClick className="size-6" />
+          </span>
+          <p className="text-sm">{t("Pick a pane on the left.", "在左边选一个 pane。")}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const body =
+    place === "shares" && info ? (
+      <div key="shares" data-place="shares" className={"flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] " + enterClass(["place"])}>
+        <SharesView wide={wide} readOnly={info.readOnly} />
       </div>
-      )}
+    ) : place === "chat" && info ? (
+      <div key="chat" data-place="chat" className={"flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] " + enterClass(["place"])}>
+        <ChatView wide={wide} readOnly={info.readOnly} />
+      </div>
+    ) : (
+      panesArea
+    );
+  // On a phone the places run along the bottom, except inside a pane.
+  const tabs = !wide && !(panesPlace && current);
+
+  return (
+    <div className={"flex h-full bg-background text-foreground " + (wide ? "flex-row" : "flex-col")} onTouchStart={onEdgeStart} onTouchEnd={onEdgeEnd}>
+      <Toast.Provider placement={wide ? "bottom end" : "top"} />
+      {wide && !(focus && current) ? (
+        <NavRail
+          place={place}
+          onPlace={goPlace}
+          badges={badges}
+          foot={
+            <div className="flex flex-col items-center gap-2">
+              {settings}
+              <Latency ms={latency} small />
+            </div>
+          }
+        />
+      ) : null}
+      {body}
+      {tabs ? <NavTabs place={place} onPlace={goPlace} badges={badges} /> : null}
 
       {done ? (
         <button
           type="button"
-          className="drop-in fixed top-[calc(env(safe-area-inset-top)+12px)] left-1/2 z-50 w-[min(560px,calc(100%-24px))] -translate-x-1/2 rounded-2xl border border-success/40 bg-surface p-3.5 text-left shadow-xl"
+          className="drop-in fixed top-[calc(env(safe-area-inset-top)+12px)] left-1/2 z-50 w-[min(560px,calc(100%-24px))] -translate-x-1/2 rounded-2xl border border-success/40 bg-overlay p-3.5 text-left shadow-xl"
           onClick={() => {
             const p = done.item.pane;
             setDone(null);
-            if (p && list.some((x) => x.id === p)) (current ? go : open)(p);
+            if (p && list.some((x) => x.id === p)) {
+              if (!panesPlace) setPlaceStored("panes");
+              (current ? go : open)(p);
+            }
           }}
         >
           <div className="flex items-center gap-2 text-sm font-medium">
@@ -524,7 +663,6 @@ function Settings({
   theme,
   setTheme,
   readOnly,
-  onShares,
 }: {
   lang: Lang;
   setLang: (l: Lang) => void;
@@ -534,39 +672,28 @@ function Settings({
   theme: string;
   setTheme: (n: string) => void;
   readOnly: boolean;
-  onShares?: () => void;
 }) {
-  // Light or dark is the switch beside it; here also "like the system", the
-  // language and the terminal's theme.
+  // The one place for how the page looks: its colours (the terminal's, its
+  // own light or dark, the system's), the language, the terminal's theme.
   return (
     <Dropdown>
-      <Button isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("Appearance", "外观")}>
-        <SlidersHorizontal className="size-4.5" />
+      <Button id="settings" isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("Appearance", "外观")}>
+        <Gear className="size-4.5" />
       </Button>
-      <Dropdown.Popover placement="bottom end" className="min-w-56">
+      <Dropdown.Popover placement="bottom end" className="min-w-60">
         <Dropdown.Menu
           onAction={(k) => {
             const key = String(k);
             if (key.startsWith("mode:")) setMode(key.slice(5) as Mode);
             else if (key.startsWith("lang:")) setLang(key.slice(5) as Lang);
             else if (key.startsWith("theme:")) setTheme(key.slice(6));
-            else if (key === "shares") onShares?.();
           }}
         >
-          {onShares ? (
-            <Dropdown.Section>
-              <Header>{t("Open", "打开")}</Header>
-              <Dropdown.Item id="shares" textValue={t("Shares", "分享")}>
-                <Link2 className="size-4" />
-                <Label>{t("Shares", "分享")}</Label>
-              </Dropdown.Item>
-            </Dropdown.Section>
-          ) : null}
-          {onShares ? <Separator /> : null}
           <Dropdown.Section>
-            <Header>{t("This page", "这个页面")}</Header>
+            <Header>{t("This page's colours", "页面颜色")}</Header>
             {(
               [
+                ["term", t("The terminal's theme", "跟随终端主题"), SwatchBook],
                 ["light", t("Light", "日间"), Sun],
                 ["dark", t("Dark", "夜间"), Moon],
                 ["system", t("Like the system", "跟随系统"), Laptop],
@@ -614,4 +741,3 @@ function Settings({
     </Dropdown>
   );
 }
-

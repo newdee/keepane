@@ -111,8 +111,8 @@ try {
     if (-not $key) { throw "keepane web printed no key: $(Get-Content $out -Raw)" }
     $pane = (& $w -L $socket list-panes -t dev:0 -F "#{pane_id}" | Select-Object -First 1).TrimStart("%")
     $shots = @(
-        @{ Name = "phone-list"; View = "list"; Url = "http://127.0.0.1:17682/#k=$key" },
-        @{ Name = "phone-pane"; View = "pane-detail"; Url = "http://127.0.0.1:17682/#k=$key&p=$pane" }
+        @{ Name = "phone-list"; View = "list"; Url = "http://127.0.0.1:17682/#v=panes&k=$key" },
+        @{ Name = "phone-pane"; View = "pane-detail"; Url = "http://127.0.0.1:17682/#v=panes&k=$key&p=$pane" }
     )
     # puppeteer-core drives this machine's Edge as a phone would show the
     # page; it lives under target/, fetched on first use.
@@ -124,7 +124,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "npm install puppeteer-core failed" }
     }
     Copy-Item tools/phone-shot.mjs $npm -Force
-    $env:KEEPANE_PHONE_MODE = if ($Light) { "light" } else { "dark" }
+    # The page in the terminal's theme's colours, as it comes (light with -Light:
+    # its config has the light theme).
+    Remove-Item Env:KEEPANE_PHONE_MODE -ErrorAction SilentlyContinue
     $suffix = if ($Light) { "-light" } else { "" }
     # The page in English for the README and the site, in Chinese for
     # README.zh-CN; each view drawn alone, then the two side by side on the
@@ -156,7 +158,7 @@ try {
         if ((Get-Date) -gt $deadline) { throw "the channel's members did not come online" }
         Start-Sleep -Milliseconds 300
     }
-    $url = "http://127.0.0.1:17682/#k=$key"
+    $url = "http://127.0.0.1:17682/#v=chat&k=$key"
     foreach ($lang in @(@{ Code = "en"; Suffix = "" }, @{ Code = "zh-CN"; Suffix = "-zh" })) {
         foreach ($view in "chat", "chat-at") {
             node (Join-Path $npm "phone-shot.mjs") $edge $url (Join-Path $tmp "phone-$view.png") $view $lang.Code

@@ -19,11 +19,11 @@ try {
   }, lang);
   await page.evaluateOnNewDocument((on) => localStorage.setItem("keepane-detail", on ? "1" : "0"), view === "pane-detail");
   const chat = view === "chat" || view === "chat-at";
-  // The group chat shown instead of the panes (the page keeps it so).
-  await page.evaluateOnNewDocument((on) => localStorage.setItem("keepane-chat", JSON.stringify(on)), chat);
-  // The page dark (or light: KEEPANE_PHONE_MODE), as the background the two
-  // pictures are put on.
-  await page.evaluateOnNewDocument((m) => localStorage.setItem("keepane-mode", m), process.env.KEEPANE_PHONE_MODE || "dark");
+  // The page in its own light or dark when KEEPANE_PHONE_MODE says; else in
+  // the terminal's theme's colours, as it comes (the place is in the address:
+  // `v=`).
+  const mode = process.env.KEEPANE_PHONE_MODE;
+  if (mode) await page.evaluateOnNewDocument((m) => localStorage.setItem("keepane-mode", m), mode);
   await page.emulate({
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     userAgent:

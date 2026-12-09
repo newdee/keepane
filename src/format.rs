@@ -80,6 +80,11 @@ pub struct Context {
     /// An `ai` pane whose agent has not said it is free since it started
     /// (no turn-end hook, most likely).
     pub pane_unheard: bool,
+    /// What its agent waits on the person for (a permission, a question),
+    /// on one line; empty when it waits for nothing. Since when, as a unix
+    /// time (0 when it does not wait).
+    pub pane_waiting: String,
+    pub pane_waiting_since: i64,
     pub pane_inbox: usize,
     pub pane_status: String,
     /// The id of the message the pane is working on, empty when none.
@@ -325,6 +330,8 @@ impl Context {
             "pane_idle" => flag(self.pane_idle),
             "pane_state" => self.pane_state.clone(),
             "pane_unheard" => flag(self.pane_unheard),
+            "pane_waiting" => self.pane_waiting.clone(),
+            "pane_waiting_since" => self.pane_waiting_since.to_string(),
             "pane_inbox" => self.pane_inbox.to_string(),
             "pane_status" => self.pane_status.clone(),
             "pane_message" => self.pane_message.clone(),

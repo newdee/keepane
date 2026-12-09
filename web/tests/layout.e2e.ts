@@ -52,20 +52,26 @@ test("desktop: right click, Shift+F10, closing a pane, the strip", async ({ app,
     kp("rename-pane", "-t", B, "builder");
   }
 
-  // A session's row: fold every window, unfold them.
+  // A session's row: rename it, fold it, unfold it (windows are tags on
+  // the rows now, not groups).
+  // The page's clock held still: two picks in its menu are two, however
+  // soon (a pick is meant; only a tap on the row can bounce).
   const work = browser.locator("button[aria-expanded]").filter({ hasText: "work" }).first();
+  await browser.evaluate(() => {
+    const at = Date.now();
+    Date.now = () => at;
+    return null;
+  });
   await work.secondaryTap();
-  await expect(screen.getByRole("menuitem")).toHaveCount(4);
-  await entry(screen, "折叠所有窗口").tap();
-  // work's two windows folded, the session itself open.
-  await expect
-    .poll(() => browser.evaluate(() => [...document.querySelectorAll("button[aria-expanded]")].filter((b) => /^\d+: (editor|logs)/.test(b.textContent!.trim())).map((b) => b.getAttribute("aria-expanded"))))
-    .toEqual(["false", "false"]);
+  await expect(screen.getByRole("menuitem")).toHaveCount(2);
+  await entry(screen, "折叠").tap();
+  await expect(work).toHaveAttribute("aria-expanded", "false");
+  await expect(card(browser, "builder")).toHaveCount(0);
   await work.secondaryTap();
-  await entry(screen, "展开所有窗口").tap();
-  await expect
-    .poll(() => browser.evaluate(() => [...document.querySelectorAll("button[aria-expanded]")].filter((b) => b.textContent!.trim()).every((b) => b.getAttribute("aria-expanded") === "true")))
-    .toBe(true);
+  await entry(screen, "展开").tap();
+  await expect(work).toHaveAttribute("aria-expanded", "true");
+  await expect(card(browser, "builder")).toBeVisible();
+  await browser.reload();
 
   // Shift+F10 on a focused card: its menu, at the card; Escape gives the focus back.
   await card(browser, "builder").focus();
@@ -129,7 +135,9 @@ test("tablet: swipe the list away and back; across the screen, the next pane", a
   await expect(browser.locator("#screen")).toBeVisible();
   await finger.swipe({ x: 300, y: 400 }, { x: 120, y: 405 });
   await expect.poll(() => rails(browser), { message: "swiped left on the list: the strip" }).toBeGreaterThanOrEqual(4);
-  await finger.swipe({ x: 28, y: 400 }, { x: 260, y: 402 });
+  // From the strip (beside the places' rail) to the right.
+  const strip = await browser.evaluate(() => Math.round(document.querySelector("#rail")!.getBoundingClientRect().right));
+  await finger.swipe({ x: strip + 28, y: 400 }, { x: strip + 260, y: 402 });
   await expect.poll(() => cards(browser), { message: "swiped right on the strip: the list" }).toBeGreaterThanOrEqual(4);
   const header = () => browser.evaluate(() => [...document.querySelectorAll("button")].find((b) => /work:0\.1/.test(b.textContent!) && !b.closest("[data-pane]"))?.textContent ?? "");
   expect(await header()).not.toBe("");

@@ -1,7 +1,7 @@
 // The box that types on Enter, and the one that runs; the keys that stay in
 // view; buttons big enough for a finger; the pane named in full screen.
 import { expect } from "e2e";
-import { box, entry, pageText, stays, test, ticked } from "../e2e/fixtures.ts";
+import { box, entry, pageText, showKeys, stays, test, ticked } from "../e2e/fixtures.ts";
 import { capture, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 
@@ -15,6 +15,7 @@ test("Enter types, or runs; ^C and ⏎ always in view", async ({ app, browser, s
   await app.open(page(portOf(app.baseUrl), paneNumber("work:0.1")));
   const finger = await phone(browser);
   await expect(screen.getByPlaceholder("回车填入")).toBeVisible();
+  await showKeys(browser);
   const u = token();
 
   // Pinned keys stay in view whatever the key row's scroll.

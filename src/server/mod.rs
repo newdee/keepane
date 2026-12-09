@@ -7584,6 +7584,10 @@ impl Server {
             ctx.pane_idle = p.actor.idle();
             ctx.pane_state = p.actor.state(p.exit_code.is_some()).to_string();
             ctx.pane_unheard = p.actor.unheard();
+            if let Some((text, at)) = self.waits_for_you(pid) {
+                ctx.pane_waiting = done::waiting_said(text);
+                ctx.pane_waiting_since = at.div_euclid(1000);
+            }
             ctx.pane_inbox = p.actor.inbox.len();
             ctx.pane_status = p.actor.status.as_ref().map(|(s, _)| s.clone()).unwrap_or_default();
             ctx.pane_message = p.actor.current.as_ref().map(|m| m.id.to_string()).unwrap_or_default();

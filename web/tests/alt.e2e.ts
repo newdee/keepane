@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "e2e";
 import { afterAll, beforeAll } from "@e2e-dev/web";
-import { box, pageText, stays, test } from "../e2e/fixtures.ts";
+import { box, pageText, showKeys, stays, test } from "../e2e/fixtures.ts";
 import { DIR, kp, page, paneNumber, portOf, show } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 
@@ -52,6 +52,7 @@ test("a drag on the phone is the program's wheel; Shift goes with a key", async 
   await expect.poll(() => pageText(browser)).toContain("全屏程序");
   const from = got().length;
   const since = () => got().slice(from);
+  await showKeys(browser);
   const shift = screen.getByRole("button", "Shift");
   await finger.tap(shift);
   await expect(shift).toHaveAttribute("aria-pressed", "true");

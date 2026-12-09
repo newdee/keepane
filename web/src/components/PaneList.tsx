@@ -5,8 +5,6 @@ import {
   Circle,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   Columns2,
   Inbox,
   LayoutGrid,
@@ -31,7 +29,6 @@ import { useStored } from "../hooks";
 import { t } from "../i18n";
 
 const sKey = (p: Pane) => `s ${p.session}`;
-const wKey = (p: Pane) => `w ${p.session}:${p.window}`;
 
 type Props = {
   panes: Pane[];
@@ -48,31 +45,28 @@ type Props = {
   onInbox: (id: string) => void;
   /** A pane's menu entry that acts on the computer: split, new window, close. */
   onAction: (pane: Pane, what: string) => void;
+  /** Under the list: the keys that move between panes and answer (a wide screen). */
+  keysHint?: boolean;
 };
 
 /** Every pane, as keepane holds them: each session, its windows, their panes
  *  (`list-panes -a` gives them in that order). Folded sessions and windows
  *  are kept on this device. As a grid, each session's panes are cells side
  *  by side, each naming its window (windows do not fold there). */
-export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly, onOpen, onRename, onInbox, onAction }: Props) {
+export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly, onOpen, onRename, onInbox, onAction, keysHint }: Props) {
   const [foldedList, setFolded] = useStored<string[]>("keepane-folded", []);
   const folded = useMemo(() => new Set(foldedList), [foldedList]);
+  // Folded or unfolded: a tap on its row (a bouncing tap once), or its
+  // menu's entry (picked, never a bounce).
   const toggle = (k: string) => {
-    if (bounced("fold " + k)) return;
+    if (!bounced("fold " + k)) flip(k);
+  };
+  const flip = (k: string) => {
     const next = new Set(folded);
     if (next.has(k)) next.delete(k);
     else next.add(k);
     setFolded([...next]);
   };
-  // Fold or open every window of a session at once.
-  const foldWindows = (session: string, fold: boolean) => {
-    const keys = new Set(panes.filter((p) => p.session === session).map(wKey));
-    const next = new Set([...folded].filter((k) => !keys.has(k)));
-    if (fold) for (const k of keys) next.add(k);
-    next.delete(`s ${session}`);
-    setFolded([...next]);
-  };
-
   // Right click or long press: a menu of what can be done there.
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const paneMenu = (p: Pane, x: number, y: number) => {
@@ -117,8 +111,8 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
       },
     });
   };
-  const groupMenu = (level: "session" | "window", p: Pane, x: number, y: number) => {
-    const key = level === "session" ? sKey(p) : wKey(p);
+  const groupMenu = (p: Pane, x: number, y: number) => {
+    const key = sKey(p);
     const items: MenuEntry[] = [];
     if (!readOnly)
       items.push({ id: "rename", label: t("Rename", "重命名"), icon: <SquarePen className="size-4" /> });
@@ -127,39 +121,30 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
         ? { id: "toggle", label: t("Unfold", "展开"), icon: <ChevronDown className="size-4" /> }
         : { id: "toggle", label: t("Fold", "折叠"), icon: <ChevronRight className="size-4" /> },
     );
-    if (level === "session" && !grid)
-      items.push(
-        { id: "fold-all", label: t("Fold every window", "折叠所有窗口"), icon: <ChevronsDownUp className="size-4" /> },
-        { id: "open-all", label: t("Unfold every window", "展开所有窗口"), icon: <ChevronsUpDown className="size-4" /> },
-      );
     setMenu({
       x,
       y,
-      title: level === "session" ? p.session : `${p.window}: ${p.windowName}`,
+      title: p.session,
       items,
       onPick: (k) => {
-        if (k === "rename") onRename(level, p);
-        else if (k === "toggle") toggle(key);
-        else if (k === "fold-all") foldWindows(p.session, true);
-        else if (k === "open-all") foldWindows(p.session, false);
+        if (k === "rename") onRename("session", p);
+        else if (k === "toggle") flip(key);
       },
     });
   };
 
-  // How much each session and window holds, and the directory most of a
-  // session's panes are in (said once on its line; a pane elsewhere says its own).
+  // How much each session holds, and the directory most of its
+  // panes are in (said once on its line; a pane elsewhere says its own).
   const count = useMemo(() => {
     const m = new Map<string, { windows: Set<number>; panes: number; paths: Map<string, number> }>();
-    const w = new Map<string, number>();
     for (const p of panes) {
       const s = m.get(sKey(p)) || { windows: new Set(), panes: 0, paths: new Map() };
       s.windows.add(p.window);
       s.panes++;
       if (p.path) s.paths.set(p.path, (s.paths.get(p.path) || 0) + 1);
       m.set(sKey(p), s);
-      w.set(wKey(p), (w.get(wKey(p)) || 0) + 1);
     }
-    return { s: m, w };
+    return { s: m };
   }, [panes]);
   const home = (p: Pane) => {
     let best = "";
@@ -179,7 +164,6 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
 
   const out: React.ReactNode[] = [];
   let lastSession: string | null = null;
-  let lastWindow: number | null = null;
   // The grid's cells of the session being read, put in once it ends.
   let cells: React.ReactNode[] = [];
   const endCells = () => {
@@ -191,7 +175,30 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
       );
     cells = [];
   };
-  for (const p of panes) {
+  // Who waits on the person comes first, on its own (not again below).
+  const waiting = grid ? [] : panes.filter((p) => p.waiting != null && !p.dead);
+  if (waiting.length) {
+    out.push(
+      <div key="waiting" data-group="waiting" className="mt-1 flex min-h-8 items-center gap-1.5 pl-1 font-data text-xs font-semibold text-warning">
+        {t("Waiting on you", "等你")}
+        <span className="font-normal">{waiting.length}</span>
+      </div>,
+    );
+    for (const p of waiting)
+      out.push(
+        <PaneCard
+          key={p.id}
+          p={p}
+          home=""
+          selected={p.id === current}
+          here={p.active && p.windowActive}
+          onOpen={() => !bounced("open") && onOpen(p.id)}
+          onInbox={() => !bounced("inbox") && onInbox(p.id)}
+          onMenu={(x, y) => paneMenu(p, x, y)}
+        />,
+      );
+  }
+  for (const p of waiting.length ? panes.filter((x) => !waiting.includes(x)) : panes) {
     if (p.session !== lastSession) {
       endCells();
       const c = count.s.get(sKey(p))!;
@@ -199,17 +206,15 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
       out.push(
         <Group
           key={sKey(p)}
-          level="session"
           open={!isFolded}
           onToggle={() => toggle(sKey(p))}
           title={p.session}
           note={home(p)}
           count={isFolded ? t(`${c.windows.size} windows · ${c.panes} panes`, `${c.windows.size} 个窗口 · ${c.panes} 个 pane`) : ""}
-          onMenu={(x, y) => groupMenu("session", p, x, y)}
+          onMenu={(x, y) => groupMenu(p, x, y)}
         />,
       );
       lastSession = p.session;
-      lastWindow = null;
     }
     if (folded.has(sKey(p))) continue;
     if (grid) {
@@ -228,24 +233,6 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
       );
       continue;
     }
-    if (p.window !== lastWindow) {
-      const isFolded = folded.has(wKey(p));
-      const n = count.w.get(wKey(p))!;
-      out.push(
-        <Group
-          key={wKey(p)}
-          level="window"
-          current={p.windowActive}
-          open={!isFolded}
-          onToggle={() => toggle(wKey(p))}
-          title={`${p.window}: ${p.windowName}`}
-          count={isFolded ? t(`${n} panes`, `${n} 个 pane`) : ""}
-          onMenu={(x, y) => groupMenu("window", p, x, y)}
-        />,
-      );
-      lastWindow = p.window;
-    }
-    if (folded.has(wKey(p))) continue;
     out.push(
       <PaneCard
         key={p.id}
@@ -260,17 +247,18 @@ export function PaneList({ panes, current, grid, lines, onGrid, theme, readOnly,
     );
   }
   endCells();
-  const n = panes.length;
   return (
-    <div className="flex flex-col gap-1.5 px-3 pt-2 pb-6">
+    <div className="flex flex-col gap-1.5 px-3 pt-1 pb-6">
       <div className="flex items-center gap-2 pl-1">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted">{t(`${n} ${n === 1 ? "pane" : "panes"}`, `${n} 个 pane`)}</span>
+        <span className="min-w-0 flex-1" />
         <div role="group" aria-label={t("Show the panes as", "pane 的显示方式")} className="flex rounded-xl bg-default p-0.5">
           <ViewButton id="view-list" on={!grid} label={t("List", "列表")} icon={<List className="size-4" />} onPress={() => onGrid(false)} />
           <ViewButton id="view-grid" on={grid} label={t("Grid", "网格")} icon={<LayoutGrid className="size-4" />} onPress={() => onGrid(true)} />
         </div>
       </div>
-      <div className="flex flex-col gap-1.5">{out}</div>
+      <div className="flex flex-col gap-0.5">{out}</div>
+      <Legend />
+      {keysHint ? <KeysHint /> : null}
       <ContextMenu at={menu} onClose={() => setMenu(null)} />
     </div>
   );
@@ -297,50 +285,80 @@ function ViewButton(props: { id: string; on: boolean; label: string; icon: React
 }
 
 function Group(props: {
-  level: "session" | "window";
   title: string;
   note?: string;
   count: string;
   open: boolean;
-  current?: boolean;
   onToggle: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
-  const session = props.level === "session";
   const press = useContextPress(props.onMenu);
   const Chev = props.open ? ChevronDown : ChevronRight;
   return (
-    <div
-      className={
-        "group flex min-h-9 items-center gap-1.5 select-none " +
-        (session ? "mt-4 first:mt-1" : "mt-1.5 pl-3")
-      }
-    >
+    <div className="group mt-4 flex min-h-8 items-center gap-1.5 select-none first:mt-1">
       <button
         type="button"
         {...press}
         onClick={props.onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1 pl-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
         aria-expanded={props.open}
       >
-        <Chev className="size-3.5 shrink-0 text-muted" />
-        <span
-          className={
-            "truncate " +
-            (session
-              ? "text-[13px] font-semibold tracking-wide text-foreground"
-              : "text-[13px] " + (props.current ? "font-medium text-foreground" : "text-muted"))
-          }
-        >
-          {props.title}
-        </span>
-        {props.note ? <span className="truncate text-xs text-muted">{props.note}</span> : null}
+        <span className="truncate font-data text-[12.5px] font-semibold text-foreground">{props.title}</span>
+        {props.note ? <span className="truncate font-data text-xs text-muted">{props.note}</span> : null}
         {props.count ? <span className="ml-auto shrink-0 text-xs text-muted">{props.count}</span> : null}
+        <Chev className="ml-auto size-3.5 shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-60" />
       </button>
     </div>
   );
 }
 
+/** A pane's state as a mark that reads by shape as well as colour: waiting
+ *  on you a filled dot that breathes, working a turning ring, free a ring,
+ *  ended a square, anything else (a normal pane) a faint ring. */
+export function StateMark({ p }: { p: Pane }) {
+  const st = stateOf(p);
+  const label = p.waiting != null && !p.dead ? t("waiting on you", "等你") : st.label;
+  const kind = p.dead ? "exit" : p.waiting != null ? "wait" : p.state === "busy" || (st.tone === "warning" && !p.unheard) ? "busy" : st.tone === "success" ? "idle" : "none";
+  return <span className={"st st-" + kind} title={label || undefined} aria-label={label || undefined} role={label ? "img" : undefined} />;
+}
+
+/** The keys a wide screen moves and answers with, under the list. */
+export function KeysHint() {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-1 pl-1 text-[11.5px] text-muted" aria-hidden>
+      <span className="kbd">J</span>
+      <span className="kbd">K</span>
+      <span className="mr-2">{t("next pane", "换 pane")}</span>
+      <span className="kbd">1</span>
+      <span className="kbd">2</span>
+      <span className="kbd">Y</span>
+      <span className="kbd">N</span>
+      <span className="mr-2">{t("answer", "回答")}</span>
+      <span>{t("right click: more", "右键：更多")}</span>
+    </div>
+  );
+}
+
+/** What the marks mean, under the list. */
+function Legend() {
+  return (
+    <div className="mt-5 flex flex-wrap items-center gap-x-3.5 gap-y-1 pl-1 text-[11.5px] text-muted" aria-hidden>
+      {(
+        [
+          ["wait", t("waiting on you", "等你")],
+          ["busy", t("working", "在干活")],
+          ["idle", t("free", "空闲")],
+          ["exit", t("ended", "已退出")],
+        ] as const
+      ).map(([k, l]) => (
+        <span key={k} className="flex items-center gap-1.5">
+          <span className={"st st-" + k} />
+          {l}
+        </span>
+      ))}
+    </div>
+  );
+}
 const DOT: Record<string, string> = { success: "bg-success", warning: "bg-warning", danger: "bg-danger" };
 
 /** The list folded away to a strip: a button per pane (its state dot and
@@ -374,7 +392,7 @@ export function PaneRail({ panes, current, onOpen }: { panes: Pane[]; current: s
             {name.slice(0, 2)}
             <span
               className={
-                "absolute top-1 right-1 size-1.5 rounded-full " + (st.tone ? DOT[st.tone] : "ring-1 ring-border")
+                "absolute top-1 right-1 size-1.5 rounded-full " + (p.waiting != null && !p.dead ? "bg-warning" : st.tone ? DOT[st.tone] : "ring-1 ring-border")
               }
             />
           </button>
@@ -401,35 +419,32 @@ function PaneCard({
   onInbox: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
-  const st = stateOf(p);
   const press = useContextPress(onMenu);
   const sub = [...under(p), p.path !== home ? p.path : ""].filter(Boolean).join(" · ");
   const alert = p.activity || p.bell || p.silence;
+  const waiting = p.waiting != null && !p.dead;
   return (
     <div
       role="button"
       tabIndex={0}
       data-pane={p.id}
       data-name={p.name || undefined}
+      aria-current={selected ? "true" : undefined}
       {...press}
       onClick={onOpen}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
       className={
-        "ml-3 cursor-pointer rounded-2xl border px-3.5 py-3 text-left transition-colors outline-none " +
+        "row-press cursor-pointer rounded-xl px-3 py-2.5 text-left outline-none " +
         "focus-visible:ring-2 focus-visible:ring-focus " +
-        (selected
-          ? "border-accent bg-accent-soft"
-          : alert
-            ? "border-warning/50 bg-surface hover:bg-surface-hover"
-            : "border-border bg-surface hover:bg-surface-hover")
+        (selected ? "bg-accent-soft" : waiting ? "bg-warning-soft hover:bg-warning-soft-hover" : "hover:bg-surface-hover")
       }
     >
       <div className="flex items-center gap-2.5">
-        <span
-          className={"size-2 shrink-0 rounded-full " + (st.tone ? DOT[st.tone] : "bg-transparent ring-1 ring-border")}
-          title={st.label}
-        />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{headOf(p)}</span>
+        <StateMark p={p} />
+        <span className="min-w-0 truncate font-medium text-foreground">{headOf(p)}</span>
+        <span className="min-w-0 flex-1 truncate font-data text-[11px] text-muted" title={t("its window", "所在窗口")}>
+          {p.windowName}
+        </span>
         {here ? <span className="size-1.5 shrink-0 rounded-full bg-accent" title={t("on the computer's screen", "电脑上正显示")} /> : null}
         {p.working > 0 ? (
           <Chip size="sm" color="success" variant="soft" className="cursor-pointer" onClick={(e) => (e.stopPropagation(), onInbox())}>
@@ -441,30 +456,33 @@ function PaneCard({
             {t(`${p.inbox} queued`, `排队 ${p.inbox}`)}
           </Chip>
         ) : null}
-        <span className="shrink-0 text-xs tabular-nums text-muted">{quietFor(p.quiet)}</span>
+        <span className="shrink-0 font-data text-[11px] tabular-nums text-muted">{quietFor(waiting ? (p.waited ?? p.quiet) : p.quiet)}</span>
       </div>
+      {waiting ? (
+        <div data-waiting className="mt-1 truncate pl-[18px] text-[13px] text-warning-soft-foreground">{p.waiting}</div>
+      ) : null}
       {sub || (p.mode && p.mode !== "normal") ? (
-        <div className="mt-1 flex items-center gap-1.5 pl-4.5 text-xs text-muted">
+        <div className="mt-1 flex items-center gap-1.5 pl-[18px] text-xs text-muted">
           {p.mode && p.mode !== "normal" ? (
-            <span className="rounded-md bg-default px-1.5 py-px font-medium text-default-foreground">{p.mode}</span>
+            <span className="rounded-md bg-default px-1.5 py-px font-data text-[11px] text-default-foreground">{p.mode}</span>
           ) : null}
           <span className="min-w-0 truncate">{sub}</span>
         </div>
       ) : null}
       {p.agent ? <AgentLine a={p.agent} /> : null}
       {p.unheard && p.inbox > 0 ? (
-        <div className="mt-1.5 pl-4.5 text-xs text-warning">
+        <div className="mt-1.5 pl-[18px] text-xs text-warning">
           {t(
             "Its agent never said it is free, so these wait: run keepane setup on the computer",
             "agent 从没报告过空闲，消息会一直排队：在电脑上运行 keepane setup",
           )}
         </div>
       ) : null}
-      {p.last ? (
-        <div className="mt-1.5 truncate pl-4.5 font-term text-xs text-muted">{p.last}</div>
+      {p.last && !waiting ? (
+        <div className="mt-1 truncate pl-[18px] font-term text-xs text-muted">{p.last}</div>
       ) : null}
       {alert ? (
-        <div className="mt-2 flex gap-1.5 pl-4.5">
+        <div className="mt-2 flex gap-1.5 pl-[18px]">
           {p.activity ? <Mark icon={<Terminal className="size-3" />} label={t("printed", "有输出")} /> : null}
           {p.bell ? <Mark icon={<BellRing className="size-3" />} label={t("bell", "响铃")} /> : null}
           {p.silence ? <Mark icon={<Moon className="size-3" />} label={t("quiet", "没动静")} /> : null}
@@ -473,7 +491,6 @@ function PaneCard({
     </div>
   );
 }
-
 /** A pane as a cell of the grid: its state, name, what waits in its inbox;
  *  its window and how long it has been quiet; its last `lines` lines in the
  *  terminal's colours, the latest at the bottom (its last line alone until
@@ -523,10 +540,7 @@ function PaneCell({
       }
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <span
-          className={"size-2 shrink-0 rounded-full " + (st.tone ? DOT[st.tone] : "bg-transparent ring-1 ring-border")}
-          title={st.label}
-        />
+        <StateMark p={p} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{name}</span>
         {here ? <span className="size-1.5 shrink-0 rounded-full bg-accent" title={t("on the computer's screen", "电脑上正显示")} /> : null}
         {p.working > 0 ? (
@@ -578,7 +592,7 @@ function AgentLine({ a }: { a: Agent }) {
   return (
     <div
       data-agent={a.kind}
-      className="mt-1.5 flex min-w-0 items-center gap-2 pl-4.5 text-xs tabular-nums text-muted"
+      className="mt-1 flex min-w-0 items-center gap-2 pl-[18px] font-data text-[11px] tabular-nums text-muted"
       title={
         a.tokens
           ? t(`${a.kind}: ${a.tokens} tokens, memory ${a.mem}`, `${a.kind}：${a.tokens} tokens，内存 ${a.mem}`)

@@ -46,26 +46,13 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
   await screen.getByRole("button", "外观").tap();
   await entry(screen, "夜间").tap();
   await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("dark") && localStorage.getItem("keepane-mode") === "dark")).toBe(true);
-  // The switch beside it says so, and turns the page back and forth; its
-  // knob has its specks drawn (a moon now).
-  const switched = () => browser.evaluate(() => document.getElementById("page-mode")!.getAttribute("aria-checked"));
-  const specks = () =>
-    browser.evaluate(() => {
-      const c = document.querySelector<HTMLCanvasElement>("#page-mode canvas")!;
-      const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
-      let lit = 0;
-      for (let i = 3; i < d.length; i += 4) if (d[i] > 40) lit++;
-      return lit;
-    });
-  await expect.poll(switched).toBe("true");
-  await expect.poll(specks, { message: "the moon's specks are drawn" }).toBeGreaterThan(10);
-  await screen.getByRole("switch", "夜间模式").tap();
-  await expect.poll(() => browser.evaluate(() => document.documentElement.dataset.theme === "light" && localStorage.getItem("keepane-mode") === "light")).toBe(true);
-  await expect.poll(switched).toBe("false");
-  await expect.poll(specks, { message: "the sun's specks are drawn" }).toBeGreaterThan(10);
-  await screen.getByRole("switch", "夜间模式").tap();
-  await expect.poll(() => browser.evaluate(() => document.documentElement.dataset.theme === "dark" && localStorage.getItem("keepane-mode") === "dark")).toBe(true);
-  await expect.poll(switched).toBe("true");
+  // The page's background, and the terminal's.
+  const pageBg = () => browser.evaluate(() => getComputedStyle(document.getElementById("root")!.firstElementChild!).backgroundColor);
+  const termBg = () => browser.evaluate(() => getComputedStyle(document.querySelector("pre.term")!.parentElement!).backgroundColor);
+  // The terminal's theme: the page wears its colours, light or dark as it is.
+  await screen.getByRole("button", "外观").tap();
+  await entry(screen, "跟随终端主题").tap();
+  await expect.poll(() => browser.evaluate(() => localStorage.getItem("keepane-mode"))).toBe(null);
   await withOption("theme", undefined, async () => {
     await screen.getByRole("button", "外观").tap();
     await entry(screen, "Tokyo Day").tap();
@@ -77,16 +64,26 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
     await screen.getByRole("button", "外观").tap();
     await screen.getByRole("menuitem", { name: /^Paper$/ }).tap();
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("paper");
-    await expect.poll(() => browser.evaluate(() => getComputedStyle(document.querySelector("pre.term")!.parentElement!).backgroundColor)).toBe("rgb(240, 231, 210)");
+    await expect.poll(termBg).toBe("rgb(240, 231, 210)");
+    // Following the terminal: the page's background is the terminal's, light.
+    await expect.poll(pageBg).toBe("rgb(240, 231, 210)");
+    await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("light"))).toBe(true);
     await screen.getByRole("button", "外观").tap();
     await entry(screen, "Paper Dark").tap();
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("paper-dark");
-    await expect.poll(() => browser.evaluate(() => getComputedStyle(document.querySelector("pre.term")!.parentElement!).backgroundColor)).toBe("rgb(23, 23, 22)");
+    await expect.poll(termBg).toBe("rgb(23, 23, 22)");
+    await expect.poll(pageBg).toBe("rgb(23, 23, 22)");
+    await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
   });
+  // Dark of its own again: no longer the terminal's background.
+  await screen.getByRole("button", "外观").tap();
+  await entry(screen, "夜间").tap();
+  await expect.poll(() => browser.evaluate(() => localStorage.getItem("keepane-mode"))).toBe("dark");
+  await expect.poll(pageBg).not.toBe("rgb(23, 23, 22)");
 
-  // Rename the window logs (its row's menu).
-  await browser.locator("button[aria-expanded]").filter({ hasText: "1: logs" }).secondaryTap();
-  await entry(screen, "重命名").tap();
+  // Rename the window logs (the menu of a pane in it).
+  await browser.locator(`[data-pane="%${paneNumber("work:1")}"]`).secondaryTap();
+  await entry(screen, "重命名所在窗口").tap();
   const name = dialog(screen, "重命名窗口").getByRole("textbox");
   await name.fill("logs2");
   await name.press("Enter");
@@ -127,10 +124,10 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
   await work.tap();
   const windows = kp("list-windows", "-t", "work").trim().split("\n").length;
   await expect.poll(() => pageText(browser)).toContain(`${windows} 个窗口`);
-  expect(await pageText(browser)).not.toContain("0: editor");
+  await expect(browser.locator('[data-pane][data-name="builder"]')).toHaveCount(0);
   await pace();
   await work.tap();
-  await expect.poll(() => pageText(browser)).toContain("0: editor");
+  await expect(browser.locator('[data-pane][data-name="builder"]')).toHaveCount(1);
 
   // History: what was sent is there to pick again.
   await browser.locator('[data-pane][data-name="builder"]').tap();
@@ -195,24 +192,16 @@ test("phone: a card opens its pane, Back the list", async ({ app, browser, scree
   await expect.poll(() => pageText(browser)).toContain("builder");
   await finger.tap(browser.locator('[data-pane][data-name="builder"]'));
   await expect(browser.locator("pre.term")).toBeVisible();
-  expect(await pageText(browser)).not.toContain("0: editor");
+  await expect(browser.locator("[data-pane]")).toHaveCount(0);
+  await expect(browser.locator("#tabs")).toHaveCount(0);
   await finger.tap(screen.getByRole("button", "返回"));
-  await expect.poll(() => pageText(browser)).toContain("0: editor");
+  await expect(browser.locator('[data-pane][data-name="builder"]')).toBeVisible();
   await expect(browser.locator("pre.term")).toHaveCount(0);
-  // The light/dark switch in the bar: tapped nine times, faster than its
-  // specks settle, it ends where nine taps put it, the page and what is
-  // kept agreeing; a 320-pixel screen holds the bar with no sideways scroll.
-  const mode = () =>
-    browser.evaluate(() => [
-      document.getElementById("page-mode")!.getAttribute("aria-checked"),
-      document.documentElement.dataset.theme ?? null,
-      localStorage.getItem("keepane-mode"),
-    ]);
-  await expect.poll(mode).toEqual(["true", "dark", "dark"]);
-  for (let i = 0; i < 9; i++) await finger.tap(screen.getByRole("switch", "夜间模式"));
-  await expect.poll(mode, { message: "nine taps from dark: light" }).toEqual(["false", "light", "light"]);
+  await expect(browser.locator("#tabs")).toBeVisible();
+  // A 320-pixel screen holds the list's head and the tabs with no sideways
+  // scroll, the settings in view.
   await browser.setViewport({ width: 320, height: 640 });
   await expect.poll(() => browser.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await expect.poll(() => browser.evaluate(() => document.getElementById("page-mode")!.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  await expect.poll(() => browser.evaluate(() => document.getElementById("settings")!.getBoundingClientRect().right <= innerWidth)).toBe(true);
   await finger.close();
 });

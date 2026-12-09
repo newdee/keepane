@@ -79,8 +79,12 @@ export const keyOn = (port: string | number): string => {
   return key;
 };
 
-/** The page's path for the server on `port`: the list, or one pane open. */
-export const page = (port: string | number, pane?: string): string => `/#${pane ? `p=${pane}&` : ""}k=${keyOn(port)}`;
+/** The page's path for the server on `port`: the list of panes (or `place`),
+ *  or one pane open over it. */
+export const page = (port: string | number, pane?: string, place = "panes"): string =>
+  `/#${pane ? `p=${pane}&` : ""}v=${place}&k=${keyOn(port)}`;
+/** The page's path with nothing but the key: where a first visit lands. */
+export const bare = (port: string | number): string => `/#k=${keyOn(port)}`;
 
 /** The port of the address the run serves (`app.baseUrl`). */
 export const portOf = (baseUrl: string | undefined): string => {

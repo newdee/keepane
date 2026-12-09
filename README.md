@@ -1551,16 +1551,28 @@ keepane web
 ```
 
 prints a QR code in the terminal. Scan it with the phone's camera (same
-network) and the browser opens a page that lists every pane, under its session
-and window (the directory most of a session's panes are in beside its name):
-its name large (else the title its program set, else the program), then the
-program under it and its directory when it is elsewhere, the last thing it
-printed (not a prompt) and how long it has been quiet; a dot for its state (an
-agent or shell pane free green or busy yellow, exited red), the messages
-waiting in its inbox, and the window's alert marks from the status line (`#`
-printed, `!` bell, `~` silent, with `monitor-activity` and friends on), so you
-can see which job finished without opening it. The speech bubbles in the
-header open the group chat (the number on them is what you have not read):
+network) and the browser opens a page in the colours of the terminal's theme,
+with four places along the bottom (down the left on a wide screen): Now, Panes,
+Chat and Shares. Now comes first: each agent waiting on you, with what it
+asks in its own words, how long it has waited, and the answers its screen
+offers as buttons (its menu, `❯ 1. Yes`, `2. No`; `y` and `n` for a `[y/n]`
+question it asks last; a numbered list in its text is not a menu):
+tap one and it goes to the pane. Under them, what is working (the time since
+it last printed counting up), and what was done lately, with the time and how
+it ended. The number on Now's tab is how many wait on you.
+
+Panes lists every pane under its session (the directory most of a session's
+panes are in beside its name), the ones waiting on you first: its name large
+(else the title its program set, else the program) with its window as a
+tag, then the program under it and its directory when it is elsewhere, the
+last thing it printed (not a prompt; what it asks, while it waits on you)
+and how long it has been quiet; a mark for its state that reads by its shape
+too (waiting on you a dot that breathes, working a turning ring, free a
+ring, exited a square; the list says which is which), the messages waiting in
+its inbox, and the window's alert marks from the status line (`#` printed, `!`
+bell, `~` silent, with `monitor-activity` and friends on), so you can see which
+job finished without opening it. Chat is the group chat (the number on its
+tab is what you have not read):
 the channels as a chat app lists them, the one last said in first, with
 its last line and what is unread; one opened (beside the list on a wide
 screen) shows each member's lines in its colour with its role and time,
@@ -1579,9 +1591,12 @@ method's word goes once it is chosen), and Enter is the Enter. The view menu
 (the sliders in the pane's bar) can make the box wait for Enter instead, for
 this device: Send then types what is in it, with no Enter after it (Send
 again, the box empty, is the Enter), or types and runs it. The history button
-beside the box brings back what you sent before (☆ keeps one at the top). The
-keys the phone keyboard lacks are in a row above it (Esc, Tab, arrows, more
-under ⋯; Ctrl+C and Enter stay in view at its end); Ctrl, Alt or Shift (any of
+beside the box brings back what you sent before (☆ keeps one at the top). An
+agent waiting on you shows what it asks and its answers over the box. The
+keys the phone keyboard lacks are in a row above it, there while you type on a
+touch screen, else when the keyboard button beside the box shows it (the
+device remembers): Esc, Tab, arrows, more
+under ⋯; Ctrl+C and Enter stay in view at its end. Ctrl, Alt or Shift (any of
 them together), then a key of the row or a letter typed, sends it with them
 (Shift then → is Shift+Right). The ⋯ menu in the pane's bar, and a right click
 (a long press on a phone) on a pane in the list, split the pane, open a
@@ -1602,9 +1617,9 @@ each part of its ends as it is drawn. Tapping a window opens it. The
 window marked current is the one the page shows (the page keeps its own
 view; the terminal's current window stays as it was). Status line, in the
 view menu, hides it on this device; `set -g status off`
-hides it everywhere. A tap on a session or window folds it (the device
-remembers); its right click or long press renames it or folds every window
-of a session at once. The two buttons at the top of the list show it as a
+hides it everywhere. A tap on a session folds it (the device
+remembers); its right click or long press renames it or folds it. The two
+buttons at the top of the list show it as a
 grid instead (the device remembers): a cell for each pane, two side by side
 on a phone held upright and more on a wider screen, each with the pane's
 state, name, inbox and window, and the last 4 lines it printed in the
@@ -1649,19 +1664,23 @@ started `--read-only` has no button, and a pane copied from another
 machine takes none (it would go to this one). Like the page, plain HTTP:
 on a network you do not trust, use the Tailscale address.
 
-The same page works in a computer's browser: on a wide screen the list stays
-on the left and the pane fills the right. The button at the top left folds the
-list down to a strip of one button per pane (and back); on a touch screen a
+The same page works in a computer's browser: on a wide screen the places run
+down the left, Now or the list stays beside them and the pane fills the
+right. J and K go to the next and the previous pane (the ones waiting on you
+first), and 1, 2, 3 … or Y and N answer the one open, when the focus is not in
+a box. The button at the top of the list folds it down to a strip of one
+button per pane (and back); on a touch screen a
 swipe left on the list folds it, a swipe right on the strip opens it. The
-switch at the top right turns the page light or dark: its glass knob slides
-across, and the specks of light in it gather into a sun or a moon. The menu
-beside it also has "like the system" (each device keeps its choice), and
-the terminal's theme (`theme`, see Themes): that one is the computer's, so
-its terminal changes too, and every page shows the panes in it. The same
-menu picks the page's language: the system's (Chinese on a Chinese system,
-else English), Chinese or English. Left of the switch,
-the time a request takes to the computer and back (`23 ms`, a green dot under
-100 ms, yellow under 300, red above or `offline`). The full-screen button in a
+gear (at the foot of the places on a wide screen, at the top right on a
+phone) holds how the page looks: its colours (the terminal's theme, the
+default; light; dark; like the system; each device keeps its choice), its
+language (the system's: Chinese on a Chinese system, else English; Chinese;
+English), and the terminal's theme (`theme`, see Themes): that one is the
+computer's, so its terminal changes too, and every page shows the panes in
+it. Beside it, the time a request takes to the computer and back (`23 ms`, a
+green dot under 100 ms, yellow under 300, red above or `offline`). An
+address ending `&v=chat` (or `now`, `panes`, `shares`) opens that place. The
+full-screen button in a
 pane's bar leaves only its screen and the input box, over the whole screen
 where the browser can (on an iPhone, over the whole page); the button beside
 the box, or the browser's own way out, brings the rest back, and the list
@@ -1672,7 +1691,7 @@ built from `web/`, React and HeroUI, into one file keepane carries.)
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/img/phone-light.png">
     <img src="docs/img/phone.png" width="620"
-         alt="keepane web on a phone: the list of panes with the program each runs, and one pane showing a coloured git log with each command's time in a column on the left, a row of keys and a box to type in">
+         alt="keepane web on a phone: the list of panes with the program each runs, and one pane showing a coloured git log with each command's time in a column on the left and a box to type in">
   </picture>
 </p>
 
@@ -1749,8 +1768,7 @@ nothing until View is pressed, and viewing it ends it as a download does.
 The status line says who views a share apart from who downloads it.The link is on the phone page's address
 and port: when that is off, `share` turns it on. The status line says each
 share, who downloads it and when it went, also when an agent in a pane
-shares something. The phone page's shares view (the 🔗 button in its header
-on a wide screen, in the Appearance menu on a phone) lists them with their
+shares something. The phone page's Shares place lists them with their
 state, time left, downloads and link, the live ones first and each group
 newest first: Show opens a live share's own page (rendered, a folder's
 files listed, the download there; one that works once, and an ended one,

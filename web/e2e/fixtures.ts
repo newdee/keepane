@@ -54,3 +54,11 @@ export const box = (browser: Browser): Locator => browser.locator("#text");
 
 /** The text of the page as a person reads it. */
 export const pageText = (browser: Browser): Promise<string> => browser.evaluate(() => document.body.innerText);
+
+/** The row of keys under the box (Esc, Ctrl, arrows…): hidden until its
+ *  button is pressed; shown, it stays so on this device. */
+export async function showKeys(browser: Browser): Promise<void> {
+  await expect(browser.locator("#keys-toggle")).toBeVisible();
+  if ((await browser.locator("#keys").count()) === 0) await browser.locator("#keys-toggle").click();
+  await expect(browser.locator("#keys")).toBeVisible();
+}

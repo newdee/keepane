@@ -4,6 +4,8 @@ import { t } from "./i18n";
 // not left in the address bar), or kept from last time on this device.
 // `#...&p=N` (the pane's number, `%N` in keepane) opens that pane at once.
 export const startPane = ((m) => (m ? "%" + m[1] : null))(location.hash.match(/[#&]p=(?:%25|%)?(\d+)/));
+// `#...&v=chat` opens that place (now, panes, chat, shares) and keeps it.
+export const startPlace = location.hash.match(/[#&]v=(now|panes|chat|shares)(?=&|$)/)?.[1] ?? null;
 export const key = (() => {
   const m = location.hash.match(/k=([A-Za-z0-9_-]+)/);
   try {
@@ -61,6 +63,11 @@ export type Pane = {
   /** The agent it runs (Claude Code, Codex, pi), its figures as they read;
    *  null for none. */
   agent: Agent | null;
+  /** What its agent waits on the person for (a permission, a question), in
+   *  its own words; null when it waits for nothing (missing from an older
+   *  server). For how many seconds it has. */
+  waiting?: string | null;
+  waited?: number | null;
   title: string;
   /** Its last lines, oldest first (`/api/panes?tail=N`, for the grid):
    *  what it printed, as `last` is its last one. Missing when not asked. */
@@ -126,7 +133,9 @@ export type Inbox = {
   queued?: Msg[];
   recent?: { id: number; stage: string; ok?: boolean | null; text?: string }[];
 } | null;
-export type DoneItem = { text: string; pane: string; output?: string[] };
+/** A pane done (`done-events`): what it says, which pane, when (RFC 3339),
+ *  what kind (`command`, `agent`, `wait`, …), whether it went well. */
+export type DoneItem = { id?: number; text: string; pane: string; at?: string; kind?: string; ok?: boolean | null; output?: string[] };
 export type Done = { last: number; done: DoneItem[] };
 export type Info = { readOnly: boolean; host: string; version: string };
 

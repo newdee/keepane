@@ -1918,7 +1918,7 @@ const PANE_FIELDS: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{windo
                            #{pane_activity}\t#{pane_last_line}\t#{pane_idle}\t#{pane_inbox}\t#{pane_unheard}\t#{pane_message}\t\
                            #{pane_dead_status}\t#{alternate_on}\t\
                            #{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_context}\t#{agent_tokens}\t\
-                           #{agent_cpu}\t#{agent_mem}\t#{pane_state}\t#{pane_title}";
+                           #{agent_cpu}\t#{agent_mem}\t#{pane_state}\t#{pane_waiting_since}\t#{pane_waiting}\t#{pane_title}";
 
 /// The list-panes lines (tab-separated, in `PANE_FIELDS` order) as a JSON
 /// array; with `tails` (`web-tails`), each pane's as its `tail` (none for
@@ -1933,12 +1933,18 @@ fn panes_json_at(out: &str, now: u64, tails: Option<&serde_json::Value>) -> Stri
         .lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            if f.len() < 35 {
+            if f.len() < 37 {
                 return None;
             }
             // The title the program set (last: one with a tab in it is still
             // whole, the tab a space).
-            let title = f[34..].join(" ");
+            let title = f[36..].join(" ");
+            // What its agent waits on the person for, and for how many
+            // seconds: both null when it waits for nothing.
+            let (waiting, waited) = match f[34].parse::<u64>() {
+                Ok(since) if since > 0 => (json_str(f[35]), now.saturating_sub(since).to_string()),
+                _ => ("null".to_string(), "null".to_string()),
+            };
             // The agent it runs (`list-agents`), its figures as they read;
             // null for none.
             let agent = if f[26].is_empty() {
@@ -1960,7 +1966,8 @@ fn panes_json_at(out: &str, now: u64, tails: Option<&serde_json::Value>) -> Stri
                 "{{\"id\":{},\"session\":{},\"window\":{},\"windowName\":{},\"pane\":{},\"command\":{},\
                  \"active\":{},\"windowActive\":{},\"cols\":{},\"rows\":{},\"dead\":{},\"attached\":{},\
                  \"activity\":{},\"bell\":{},\"silence\":{},\"name\":{},\"mode\":{},\"path\":{},\"quiet\":{},\"last\":{},\
-                 \"idle\":{},\"state\":{},\"inbox\":{},\"unheard\":{},\"working\":{},\"exit\":{},\"alt\":{},\"agent\":{},\"title\":{}{tail}}}",
+                 \"idle\":{},\"state\":{},\"inbox\":{},\"unheard\":{},\"working\":{},\"exit\":{},\"alt\":{},\"agent\":{},\"waiting\":{waiting},\"waited\":{waited},\
+                 \"title\":{}{tail}}}",
                 json_str(f[0]),
                 json_str(f[1]),
                 num(f[2]),
@@ -2447,21 +2454,21 @@ mod tests {
         let qr = qr_text("http://192.168.1.23:7681/#k=AAAAAAAAAAAAAAAAAAAAAA").unwrap();
         assert!(qr.lines().count() > 10 && qr.contains('█'), "{qr}");
         let json = panes_json_at(
-            "%3\tdev\t0\tbuild\t1\tcargo\t1\t0\t80\t24\t0\t1\t1\t0\t1\tbuilder\tshell\t~/src\t1000\ttests: 42 passed\t0\t2\t0\t7\t\t0\t\t\t\t\t\t\t\ttyping\t✳ fix\tthe login\n\
-             %4\tdev\t0\tbuild\t2\tclaude\t0\t0\t80\t24\t1\t1\t0\t0\t0\t\tai\t~/src\t1060\t\t0\t3\t1\t\t2\t1\tclaude\tclaude-opus-5-5\t$2.10\t34%\t1.2M\t12%\t812M\texited\t\nshort line\n",
+            "%3\tdev\t0\tbuild\t1\tcargo\t1\t0\t80\t24\t0\t1\t1\t0\t1\tbuilder\tshell\t~/src\t1000\ttests: 42 passed\t0\t2\t0\t7\t\t0\t\t\t\t\t\t\t\ttyping\t1000\tClaude needs your permission to use Bash\t✳ fix\tthe login\n\
+             %4\tdev\t0\tbuild\t2\tclaude\t0\t0\t80\t24\t1\t1\t0\t0\t0\t\tai\t~/src\t1060\t\t0\t3\t1\t\t2\t1\tclaude\tclaude-opus-5-5\t$2.10\t34%\t1.2M\t12%\t812M\texited\t0\t\t\nshort line\n",
             1060,
             None,
         );
         assert_eq!(
             json,
-            r#"[{"id":"%3","session":"dev","window":0,"windowName":"build","pane":1,"command":"cargo","active":true,"windowActive":false,"cols":80,"rows":24,"dead":false,"attached":true,"activity":true,"bell":false,"silence":true,"name":"builder","mode":"shell","path":"~/src","quiet":60,"last":"tests: 42 passed","idle":false,"state":"typing","inbox":2,"unheard":false,"working":7,"exit":null,"alt":false,"agent":null,"title":"✳ fix the login"},{"id":"%4","session":"dev","window":0,"windowName":"build","pane":2,"command":"claude","active":false,"windowActive":false,"cols":80,"rows":24,"dead":true,"attached":true,"activity":false,"bell":false,"silence":false,"name":"","mode":"ai","path":"~/src","quiet":0,"last":"","idle":false,"state":"exited","inbox":3,"unheard":true,"working":0,"exit":2,"alt":true,"agent":{"kind":"claude","model":"claude-opus-5-5","cost":"$2.10","context":"34%","tokens":"1.2M","cpu":"12%","mem":"812M"},"title":""}]"#
+            r#"[{"id":"%3","session":"dev","window":0,"windowName":"build","pane":1,"command":"cargo","active":true,"windowActive":false,"cols":80,"rows":24,"dead":false,"attached":true,"activity":true,"bell":false,"silence":true,"name":"builder","mode":"shell","path":"~/src","quiet":60,"last":"tests: 42 passed","idle":false,"state":"typing","inbox":2,"unheard":false,"working":7,"exit":null,"alt":false,"agent":null,"waiting":"Claude needs your permission to use Bash","waited":60,"title":"✳ fix the login"},{"id":"%4","session":"dev","window":0,"windowName":"build","pane":2,"command":"claude","active":false,"windowActive":false,"cols":80,"rows":24,"dead":true,"attached":true,"activity":false,"bell":false,"silence":false,"name":"","mode":"ai","path":"~/src","quiet":0,"last":"","idle":false,"state":"exited","inbox":3,"unheard":true,"working":0,"exit":2,"alt":true,"agent":{"kind":"claude","model":"claude-opus-5-5","cost":"$2.10","context":"34%","tokens":"1.2M","cpu":"12%","mem":"812M"},"waiting":null,"waited":null,"title":""}]"#
         );
         assert_eq!(panes_json("", None), "[]");
         // Asked with each pane's last lines (`tail=N`): each its own, after
         // the rest; a pane `web-tails` did not give (made in between), none
         // (the page shows its last line); not asked, the list as it was.
-        let two = "%3\tdev\t0\tw\t0\tsh\t1\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t\n\
-                   %4\tdev\t0\tw\t1\tsh\t0\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t\n";
+        let two = "%3\tdev\t0\tw\t0\tsh\t1\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t\n\
+                   %4\tdev\t0\tw\t1\tsh\t0\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t\n";
         let tails = serde_json::json!({"%3": ["one", "two \"2\""], "%4": "not a list", "%9": ["gone"]});
         let with = panes_json_at(two, 0, Some(&tails));
         let v: serde_json::Value = serde_json::from_str(&with).unwrap();
@@ -2483,6 +2490,8 @@ mod tests {
             agent_tokens: "2k".into(),
             agent_cpu: "1%".into(),
             agent_mem: "9M".into(),
+            pane_waiting: "Allow it?".into(),
+            pane_waiting_since: 5,
             ..Default::default()
         };
         let line = crate::format::plain(&crate::format::expand(
@@ -2492,7 +2501,8 @@ mod tests {
             Default::default(),
             chrono::Local::now(),
         ));
-        let v: serde_json::Value = serde_json::from_str(&panes_json_at(&line, 0, None)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&panes_json_at(&line, 65, None)).unwrap();
+        assert_eq!((&v[0]["waiting"], &v[0]["waited"]), (&serde_json::json!("Allow it?"), &serde_json::json!(60)));
         assert_eq!(
             (&v[0]["id"], &v[0]["title"], &v[0]["agent"]),
             (

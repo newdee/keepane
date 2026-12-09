@@ -57,7 +57,7 @@ test("the channels are listed by their last line and one opened says what was sa
   expect(channels().find((c) => c.name === newer)!.unread).toBe(said.length);
   expect(channels().find((c) => c.name === older)!.unread).toBe(1);
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "群聊").click();
+  await browser.locator("#nav-chat").click();
   const list = screen.getByRole("complementary", "频道");
   await expect(list.getByRole("button", `#${newer}`)).toBeVisible();
   // The order: the one said in last above the other.
@@ -101,8 +101,8 @@ test("the channels are listed by their last line and one opened says what was sa
   await expect(talk.getByText(later)).toBeVisible();
 
   // Back to the panes: the page as the other tests expect it.
-  await screen.getByRole("button", "回到 pane 列表").first().click();
-  await expect(screen.getByRole("button", "群聊")).toBeVisible();
+  await browser.locator("#nav-panes").click();
+  await expect(browser.locator("#nav-panes")).toHaveAttribute("aria-current", "page");
 });
 
 test("a file sent in a channel shows by name and size and saves as it was sent", async ({ app, screen, browser }) => {
@@ -121,7 +121,7 @@ test("a file sent in a channel shows by name and size and saves as it was sent",
   expect(sent.size).toBe(Buffer.byteLength(body));
 
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "群聊").click();
+  await browser.locator("#nav-chat").click();
   await screen.getByRole("complementary", "频道").getByRole("button", `#${older}`).click();
   const talk = screen.getByRole("region", `#${older}`);
   await expect(talk.getByText("the report")).toBeVisible();
@@ -159,12 +159,12 @@ test("a file sent in a channel shows by name and size and saves as it was sent",
   expect((await ask("../../channels.json")).status).toBe(400);
   expect((await ask(sent.file.replace(sent.name, "..\\..\\x"))).status).toBe(400);
 });
-test("a line is replied to from the page: the reply is in its thread and quotes it", async ({ app, screen }) => {
+test("a line is replied to from the page: the reply is in its thread and quotes it", async ({ app, screen, browser }) => {
   // The line replied to, and its number, from the server.
   const asked = lines(older).filter((l) => l.kind === "say").at(-1)!;
   expect(asked.text).toBe("an older line");
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "群聊").click();
+  await browser.locator("#nav-chat").click();
   await screen.getByRole("complementary", "频道").getByRole("button", `#${older}`).click();
   const talk = screen.getByRole("region", `#${older}`);
   await expect(talk.getByText("an older line")).toBeVisible();
@@ -193,7 +193,7 @@ test("the channel picked last, on a board or a page, opens on a wide screen; gon
   const idOf = (name: string) => (JSON.parse(kp("chat-list", "-J")) as { name: string; id: string }[]).find((c) => c.name === name)!.id;
   kp("chat-pick", older);
   await app.open(page(portOf(app.baseUrl)));
-  await screen.getByRole("button", "群聊").click();
+  await browser.locator("#nav-chat").click();
   const list = screen.getByRole("complementary", "频道");
   await expect(screen.getByRole("region", `#${older}`)).toBeVisible();
   await expect(screen.getByRole("region", `#${newer}`)).toBeHidden();
@@ -215,5 +215,5 @@ test("the channel picked last, on a board or a page, opens on a wide screen; gon
   await browser.reload();
   await expect(screen.getByRole("region", `#${newer}`)).toBeVisible();
   expect(kp("chat-pick").trim()).not.toBe(idOf(newer));
-  await screen.getByRole("button", "回到 pane 列表").first().click();
+  await browser.locator("#nav-panes").click();
 });

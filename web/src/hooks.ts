@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getJson, key, needsCode, post, type Done, type Pane, type Screen, type StatusLine, type Theme } from "./api";
+import { api, getJson, key, needsCode, post, type Done, type DoneItem, type Pane, type Screen, type StatusLine, type Theme } from "./api";
 import { store, stored } from "./format";
 import { t } from "./i18n";
+import { applyPageTheme, isDark } from "./pageTheme";
 
 /** Whether the page is shown: nothing is asked for while it is hidden
  *  (which saves the phone's battery). */
@@ -188,14 +189,19 @@ export function useScreen(pane: string | null, query: string) {
   return { ...state, streaming: streaming.current, poll };
 }
 
+/** How many of the panes done are kept for the page's "just done". */
+const DONE_KEPT = 30;
+
 /** Panes done (`done-events` on the computer): asked for every three seconds
  *  while the page is shown; what was done while it was hidden is told when it
- *  is shown again. The first look is not news. */
+ *  is shown again. The first look is not news: it fills the list of what was
+ *  done lately (newest first), which each later one joins. */
 export function useDone(onDone: (d: Done) => void) {
   const visible = useVisible();
   const seen = useRef<number | null>(null);
   const cb = useRef(onDone);
   cb.current = onDone;
+  const [log, setLog] = useState<DoneItem[]>([]);
   useEffect(() => {
     if (!visible) return;
     let stop = false;
@@ -203,9 +209,13 @@ export function useDone(onDone: (d: Done) => void) {
     const loop = async () => {
       try {
         const r = await getJson<Done>(`/api/done?after=${seen.current || 0}`);
-        if (seen.current === null || r.last < seen.current) seen.current = r.last;
-        else if (r.done.length) {
+        if (seen.current === null || r.last < seen.current) {
+          // The first look, or the server started again (its numbers with it).
+          if (seen.current === null) setLog(r.done.slice(-DONE_KEPT).reverse());
           seen.current = r.last;
+        } else if (r.done.length) {
+          seen.current = r.last;
+          setLog((was) => [...r.done.slice().reverse(), ...was].slice(0, DONE_KEPT));
           cb.current(r);
         }
       } catch {
@@ -219,8 +229,19 @@ export function useDone(onDone: (d: Done) => void) {
       clearTimeout(timer);
     };
   }, [visible]);
+  return log;
 }
 
+/** The time now, again every `ms` while `on`: for what counts up on screen. */
+export function useTick(on: boolean, ms = 1000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(id);
+  }, [on, ms]);
+  return now;
+}
 const TOKYO_NIGHT: Theme = {
   name: "tokyo-night",
   names: ["tokyo-night", "tokyo-day"],
@@ -262,31 +283,33 @@ export function useTermTheme() {
   return { theme, set };
 }
 
-export type Mode = "light" | "dark" | "system";
+export type Mode = "term" | "light" | "dark" | "system";
 
-/** The page's own light or dark (not the terminal's): chosen on this device,
- *  or the system's. */
-export function usePageMode() {
+/** The page's colours, chosen on this device: the terminal's theme (`term`,
+ *  the default: the page wears the same colours as its panes), or the
+ *  page's own light or dark, or the system's light or dark. */
+export function usePageMode(theme: Theme) {
   const [mode, setModeState] = useState<Mode>(() => {
     try {
       const m = localStorage.getItem("keepane-mode");
-      return m === "light" || m === "dark" ? m : "system";
+      return m === "light" || m === "dark" || m === "system" ? m : "term";
     } catch {
-      return "system";
+      return "term";
     }
   });
   const systemDark = useMedia("(prefers-color-scheme: dark)");
-  const dark = mode === "dark" || (mode === "system" && systemDark);
+  const dark = mode === "term" ? isDark(theme.bg) : mode === "dark" || (mode === "system" && systemDark);
   useEffect(() => {
     const r = document.documentElement;
     r.classList.toggle("dark", dark);
     r.classList.toggle("light", !dark);
     r.dataset.theme = dark ? "dark" : "light";
-  }, [dark]);
+    applyPageTheme(mode === "term" ? theme : null);
+  }, [dark, mode, theme]);
   const setMode = useCallback((m: Mode) => {
     setModeState(m);
     try {
-      if (m === "system") localStorage.removeItem("keepane-mode");
+      if (m === "term") localStorage.removeItem("keepane-mode");
       else localStorage.setItem("keepane-mode", m);
     } catch {
       /* kept for this visit */
@@ -294,7 +317,6 @@ export function usePageMode() {
   }, []);
   return { mode, dark, setMode };
 }
-
 /** The phone's keyboard takes part of the screen: the page's height follows
  *  what is left, so the input stays above it. */
 export function useViewportHeight() {
