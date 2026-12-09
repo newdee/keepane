@@ -167,31 +167,47 @@ jobs:
       matrix:
         include:
           # Static (musl): runs on any Linux, whatever its glibc.
-          - { name: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { name: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+          - name: linux
+            os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl
+            packages: x86_64-unknown-linux-musl=linux-x86_64
+          # Both Macs on one runner (Apple silicon; x86_64 is cross-built,
+          # as it always was): macOS runners are few, and each job queues
+          # for one of its own (1.10.1: x86_64 cancelled with no runner).
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            packages: aarch64-apple-darwin=macos-aarch64 x86_64-apple-darwin=macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
       - name: musl tools
-        if: contains(matrix.target, 'musl')
+        if: contains(matrix.targets, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: cargo build --release --locked $(printf -- '--target %s ' ${TARGETS//,/ })
       - name: package
+        env:
+          TAG: ${{ github.ref_name }}
+          PACKAGES: ${{ matrix.packages }}
         run: |
-          tag="${{ github.ref_name }}"
-          name="keepane-$tag-${{ matrix.name }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/keepane" README.md README.zh-CN.md keepane.conf.example LICENSE "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && cat "$name.tar.gz.sha256")
+          # target=name: the asset names stay what they were, one per target.
+          for p in $PACKAGES; do
+            target="${p%%=*}"
+            name="keepane-$TAG-${p#*=}"
+            mkdir -p "dist/$name"
+            cp "target/$target/release/keepane" README.md README.zh-CN.md keepane.conf.example LICENSE "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && cat "$name.tar.gz.sha256")
+          done
       - name: wait for the release
         # The Windows job creates it once CI has passed on this commit; if
         # that job ends any other way, there is none to add to.
@@ -217,6 +233,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          PACKAGES: ${{ matrix.packages }}
         run: |
-          name="keepane-$TAG-${{ matrix.name }}"
-          gh release upload "$TAG" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256"
+          for p in $PACKAGES; do
+            name="keepane-$TAG-${p#*=}"
+            gh release upload "$TAG" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256"
+          done
