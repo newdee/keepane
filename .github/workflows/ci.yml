@@ -42,11 +42,14 @@ jobs:
     # Beside the tests, not before them: the wait is the longer of the two.
     # rustfmt reads the same on every system, so once, on Linux; clippy
     # sees each system's own code (cfg(windows), cfg(unix)), so on each.
+    # macOS's clippy runs in macOS's test job: macOS runners are few, and
+    # each job queues for one of its own (1.10.1: four tries, jobs
+    # cancelled with no runner).
     name: fmt, clippy (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -72,7 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: ${{ runner.os == 'macOS' && 'clippy' || '' }}
       - uses: Swatinem/rust-cache@v2
+      - name: clippy (macOS; the lint job's, on the runner already here)
+        if: runner.os == 'macOS'
+        run: cargo clippy --all-targets -- -D warnings
       - name: the console host shipped beside keepane.exe (Windows)
         # The panes' console host the release ships (third-party/conpty):
         # the tests run on it, kitty's pictures need it.
@@ -80,6 +88,8 @@ jobs:
         shell: pwsh
         run: pwsh -File tools/fetch-conpty.ps1
       - name: test
+        # Also after a clippy failure: both answers, as when they were apart.
+        if: ${{ !cancelled() }}
         # The suite spawns shell panes (cmd.exe/pwsh through ConPTY on Windows,
         # sh/bash through a pty elsewhere); keep autosave out of the runner profile.
         # The e2e tests mostly wait on those shells and servers, not on the
