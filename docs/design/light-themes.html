@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keepane · 浅色主题与群聊草案</title>
+<style>
+/* Four light themes for keepane, each the terminal's colours first (the
+   status line, the panes' 16 colours) and the web page drawn from them.
+   Contrast: every ink reads at 4.5:1 or more on the paper and the bar
+   (WCAG AA), the lines at 3:1 or more (checked by script). */
+:root {
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Microsoft YaHei UI", monospace;
+}
+[data-theme="prism"] {
+  --paper:#f7f8fc; --bar:#eceef7; --fg:#1c2233; --soft:#3a4258; --muted:#5a627a; --line:#7c839b;
+  --accent:#5b2ee0; --accent2:#0b6f91;
+  --red:#c4203a; --green:#0a7a52; --yellow:#8f5600; --blue:#2350d6; --magenta:#a6158f; --cyan:#0a6f8c;
+  --glow1:#7c5cff; --glow2:#22c3e6;
+}
+[data-theme="citrus"] {
+  --paper:#fff8ee; --bar:#fbecd8; --fg:#2a1d12; --soft:#4d3a2a; --muted:#6e5946; --line:#8f7862;
+  --accent:#b93c0a; --accent2:#b0185e;
+  --red:#b3261e; --green:#2f7a1f; --yellow:#8a5a00; --blue:#1f5fb8; --magenta:#a3176a; --cyan:#08707a;
+  --glow1:#ff8a3d; --glow2:#ff4f9a;
+}
+[data-theme="aurora"] {
+  --paper:#f1f8f7; --bar:#e1efed; --fg:#0f2c2a; --soft:#2c4a47; --muted:#4a6663; --line:#6c8884;
+  --accent:#00796b; --accent2:#4a3fd6;
+  --red:#b42344; --green:#1f7a3a; --yellow:#866000; --blue:#2a5bc4; --magenta:#9a2fa8; --cyan:#00707f;
+  --glow1:#2fd3b5; --glow2:#7a6bff;
+}
+[data-theme="synth-day"] {
+  --paper:#fcf5fb; --bar:#f4e6f3; --fg:#2a1838; --soft:#4a3358; --muted:#6a5478; --line:#8c7699;
+  --accent:#c0176d; --accent2:#0a6e9e;
+  --red:#c01a3c; --green:#13784c; --yellow:#8c5800; --blue:#3a4fd0; --magenta:#a2189a; --cyan:#086f93;
+  --glow1:#ff4fa8; --glow2:#3cc8ff;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: var(--sans); color: var(--fg); background: var(--paper);
+  -webkit-font-smoothing: antialiased; transition: background .35s, color .35s;
+  --surface: color-mix(in oklab, var(--paper) 55%, white);
+  --surface2: color-mix(in oklab, var(--bar) 70%, var(--paper));
+  --sep: color-mix(in oklab, var(--line) 38%, transparent);
+  --accent-soft: color-mix(in oklab, var(--accent) 12%, var(--paper));
+  --accent2-soft: color-mix(in oklab, var(--accent2) 12%, var(--paper));
+  --grad: linear-gradient(120deg, var(--accent), var(--accent2));
+}
+/* Two faint lights behind everything: the "cool" of a light theme without
+   colouring what is read. */
+body::before {
+  content: ""; position: fixed; inset: -20vmax; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(40vmax 30vmax at 12% 8%, color-mix(in oklab, var(--glow1) 16%, transparent), transparent 70%),
+    radial-gradient(42vmax 32vmax at 92% 30%, color-mix(in oklab, var(--glow2) 14%, transparent), transparent 70%);
+  transition: background .35s;
+}
+.wrap { max-width: 1280px; margin: 0 auto; padding: 28px 28px 72px; }
+
+/* ---------- head ---------- */
+header.top { display: flex; flex-wrap: wrap; align-items: end; gap: 18px 32px; margin-bottom: 26px; }
+.brand { flex: 1 1 360px; }
+.brand small { font: 600 12px/1 var(--mono); letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+.brand h1 { margin: 8px 0 6px; font-size: 30px; letter-spacing: -.02em; font-weight: 700; }
+.brand h1 b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand p { margin: 0; max-width: 60ch; color: var(--soft); font-size: 14.5px; line-height: 1.6; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 14px 0 8px; border-radius: 12px;
+  border: 1px solid var(--sep); background: var(--surface); color: var(--fg); font: 600 13.5px var(--sans);
+  cursor: pointer; transition: transform .15s, border-color .2s, box-shadow .2s;
+}
+.chip:hover { transform: translateY(-1px); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip i { width: 24px; height: 24px; border-radius: 7px; display: block; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+.chip[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.chip span { font-weight: 400; color: var(--muted); }
+.lede { display: flex; gap: 12px; align-items: baseline; margin: -6px 0 26px; padding: 12px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--sep); font-size: 14px; color: var(--soft); }
+.lede b { color: var(--fg); white-space: nowrap; }
+
+h2.sec { display: flex; align-items: baseline; gap: 12px; margin: 38px 0 14px; font-size: 13px; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+h2.sec::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--grad); align-self: center; }
+h2.sec em { font-style: normal; font-weight: 400; letter-spacing: 0; }
+
+/* ---------- terminal ---------- */
+.term {
+  border-radius: 14px; overflow: hidden; background: var(--paper);
+  box-shadow: 0 1px 0 rgb(255 255 255 / .6) inset, 0 0 0 1px var(--sep), 0 24px 60px -28px color-mix(in oklab, var(--accent) 45%, transparent);
+  font: 13px/1.55 var(--mono);
+}
+.term .chrome { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; background: var(--bar); border-bottom: 1px solid var(--sep); }
+.term .chrome i { width: 11px; height: 11px; border-radius: 50%; background: var(--line); opacity: .5; }
+.term .chrome span { margin-left: 10px; font: 12px var(--sans); color: var(--muted); }
+.panes { display: grid; grid-template-columns: 1.15fr 1px .85fr; min-height: 330px; }
+.panes .div { background: var(--line); }
+.panes .div.on { background: var(--accent); }
+.pane { padding: 10px 14px; white-space: pre; overflow: hidden; color: var(--fg); }
+.r{color:var(--red)} .g{color:var(--green)} .y{color:var(--yellow)} .b{color:var(--blue)} .m{color:var(--magenta)} .c{color:var(--cyan)} .k{color:var(--line)} .s{color:var(--soft)} .mu{color:var(--muted)} .bo{font-weight:700}
+.add { background: color-mix(in oklab, var(--green) 11%, transparent); display: inline-block; width: 100%; }
+.del { background: color-mix(in oklab, var(--red) 10%, transparent); display: inline-block; width: 100%; }
+.box { display: inline-block; width: 46ch; padding: 1px 1ch; border: 1px solid var(--line); border-radius: 6px; }
+.status { display: flex; align-items: center; height: 26px; background: var(--bar); color: var(--soft); white-space: nowrap; overflow: hidden; }
+.status .blk { padding: 0 10px; height: 100%; display: flex; align-items: center; font-weight: 700; color: var(--paper); }
+.status .tab { padding: 0 9px; color: var(--muted); }
+.status .tab.cur { color: var(--paper); background: var(--accent2); font-weight: 700; height: 100%; display: flex; align-items: center; }
+.status .gap { flex: 1; }
+.status .seg { padding: 0 8px; }
+
+/* ---------- web frame ---------- */
+.frame {
+  position: relative; display: flex; height: 640px; border-radius: 18px; overflow: hidden;
+  background: color-mix(in oklab, var(--paper) 80%, white);
+  box-shadow: 0 0 0 1px var(--sep), 0 30px 80px -36px color-mix(in oklab, var(--accent2) 50%, transparent);
+}
+.places { width: 68px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; background: var(--bar); border-right: 1px solid var(--sep); }
+.places .logo { width: 34px; height: 34px; border-radius: 11px; background: var(--grad); display: grid; place-items: center; color: white; font: 800 15px var(--mono); margin-bottom: 12px; box-shadow: 0 6px 18px -6px var(--accent); }
+.place { position: relative; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: var(--muted); border: 0; background: none; cursor: pointer; }
+.place svg { width: 21px; height: 21px; }
+.place small { position: absolute; bottom: 2px; font: 600 9.5px var(--sans); }
+.place[aria-current="true"] { color: var(--accent); background: var(--accent-soft); }
+.place[aria-current="true"]::before { content: ""; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--grad); }
+.place .badge { position: absolute; top: 5px; right: 5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent2); color: white; font: 700 10.5px/17px var(--sans); text-align: center; box-shadow: 0 0 0 2px var(--bar); }
+
+/* channels: the column that folds */
+.channels { width: 300px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--sep); background: color-mix(in oklab, var(--paper) 92%, white); transition: width .28s cubic-bezier(.3,.7,.2,1); overflow: hidden; }
+.channels .head { display: flex; align-items: center; gap: 8px; height: 58px; padding: 0 12px 0 18px; flex: none; }
+.channels .head h3 { flex: 1; margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+.iconbtn { width: 34px; height: 34px; flex: none; border: 0; border-radius: 10px; display: grid; place-items: center; background: none; color: var(--muted); cursor: pointer; }
+.iconbtn:hover { background: var(--surface2); color: var(--fg); }
+.iconbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.iconbtn svg { width: 18px; height: 18px; }
+.search { margin: 0 14px 10px; height: 36px; border-radius: 11px; background: var(--surface2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted); font-size: 13px; white-space: nowrap; flex: none; }
+.search svg { width: 15px; height: 15px; flex: none; }
+.chan-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
+.chan { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: 14px; cursor: pointer; position: relative; }
+.chan:hover { background: var(--surface2); }
+.chan[aria-current="true"] { background: var(--surface); box-shadow: 0 0 0 1px var(--sep), 0 6px 18px -12px var(--accent); }
+.av { width: 40px; height: 40px; flex: none; border-radius: 13px; display: grid; place-items: center; color: white; font: 700 15px var(--mono); position: relative; }
+.av.sm { width: 30px; height: 30px; border-radius: 10px; font-size: 12px; }
+.av .dot { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--paper); }
+.chan .txt { min-width: 0; flex: 1; }
+.chan .row1 { display: flex; align-items: baseline; gap: 6px; }
+.chan .name { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chan .when { margin-left: auto; font-size: 11.5px; color: var(--muted); flex: none; }
+.chan .row2 { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.chan .last { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.unread { min-width: 19px; height: 19px; padding: 0 6px; border-radius: 10px; background: var(--grad); color: white; font: 700 11px/19px var(--sans); text-align: center; flex: none; }
+.at { font: 700 11px/19px var(--sans); color: var(--accent2); flex: none; }
+/* folded: a strip of avatars, the unread as a dot */
+.channels.folded { width: 72px; }
+.channels.folded .head { padding: 0; justify-content: center; }
+.channels.folded .head h3, .channels.folded .head .new, .channels.folded .search, .channels.folded .txt { display: none; }
+.channels.folded .chan { justify-content: center; padding: 8px 0; }
+.channels.folded .chan .fold-dot { display: block; }
+.fold-dot { display: none; position: absolute; top: 2px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--grad); color: white; font: 700 10px/16px var(--sans); text-align: center; box-shadow: 0 0 0 2px var(--paper); }
+
+/* conversation */
+.conv { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.conv .head { display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 14px 0 20px; border-bottom: 1px solid var(--sep); background: color-mix(in oklab, var(--paper) 70%, transparent); backdrop-filter: blur(10px); flex: none; }
+.conv .head .title { min-width: 0; flex: 1; }
+.conv .head .title b { font-size: 15.5px; }
+.conv .head .title span { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stack { display: flex; }
+.stack .av { width: 26px; height: 26px; border-radius: 9px; font-size: 10.5px; margin-left: -7px; box-shadow: 0 0 0 2px var(--paper); }
+.pill { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--sep); background: var(--surface); color: var(--soft); font: 600 12.5px var(--sans); cursor: pointer; }
+.pill[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.pill svg { width: 15px; height: 15px; }
+.msgs { flex: 1; overflow-y: auto; padding: 18px 22px 10px; display: flex; flex-direction: column; gap: 16px; }
+.day { align-self: center; font: 600 11px var(--sans); color: var(--muted); background: var(--surface2); padding: 3px 10px; border-radius: 8px; }
+.grp { display: flex; gap: 11px; align-items: flex-start; }
+.grp .body { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.who { display: flex; align-items: baseline; gap: 7px; font-size: 13px; }
+.who b { font-weight: 650; }
+.role { font: 600 10.5px var(--mono); padding: 1px 6px; border-radius: 6px; background: var(--surface2); color: var(--muted); }
+.who time { font-size: 11px; color: var(--muted); }
+.bub { max-width: 560px; padding: 9px 13px; border-radius: 4px 16px 16px 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--sep); font-size: 14px; line-height: 1.55; }
+.bub + .bub { border-radius: 16px; }
+.bub code { font: 12.5px var(--mono); padding: 1px 5px; border-radius: 6px; background: var(--surface2); }
+.bub pre { margin: 7px 0 2px; padding: 9px 11px; border-radius: 10px; background: color-mix(in oklab, var(--bar) 65%, var(--paper)); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; }
+.mention { font-weight: 650; padding: 0 4px; border-radius: 6px; }
+.quote { border-left: 3px solid var(--accent2); padding: 2px 0 2px 9px; margin-bottom: 5px; font-size: 12.5px; color: var(--muted); }
+.grp.me { flex-direction: row-reverse; }
+.grp.me .body { align-items: flex-end; }
+.grp.me .bub { background: var(--grad); color: white; box-shadow: 0 8px 22px -14px var(--accent); border-radius: 16px 4px 16px 16px; }
+.grp.me .bub .mention, .grp.me .bub code { background: rgb(255 255 255 / .22); color: white; }
+.file { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-radius: 13px; background: var(--surface); box-shadow: 0 0 0 1px var(--sep); font-size: 13px; }
+.file i { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--accent2-soft); color: var(--accent2); font: 700 10px var(--mono); font-style: normal; }
+.file span { display: block; font-size: 11.5px; color: var(--muted); }
+.typing { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding-left: 52px; }
+.typing i { display: inline-flex; gap: 3px; }
+.typing i b { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: hop 1.2s infinite ease-in-out; }
+.typing i b:nth-child(2) { animation-delay: .15s; } .typing i b:nth-child(3) { animation-delay: .3s; }
+@keyframes hop { 0%, 60%, 100% { transform: translateY(0); opacity: .45 } 30% { transform: translateY(-4px); opacity: 1 } }
+.composer { margin: 6px 16px 16px; display: flex; align-items: flex-end; gap: 6px; padding: 6px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--sep), 0 10px 30px -20px var(--accent); flex: none; }
+.composer .field { flex: 1; min-height: 38px; padding: 9px 6px; font-size: 14px; color: var(--muted); }
+.composer .field b { color: var(--accent); font-weight: 600; }
+.send { width: 38px; height: 38px; border: 0; border-radius: 12px; background: var(--grad); color: white; display: grid; place-items: center; box-shadow: 0 6px 16px -8px var(--accent); }
+.send svg, .mic svg { width: 18px; height: 18px; }
+.mic { width: 38px; height: 38px; border: 0; border-radius: 12px; background: var(--surface2); color: var(--soft); display: grid; place-items: center; position: relative; }
+.mic::after { content: ""; position: absolute; inset: -3px; border-radius: 14px; border: 2px solid var(--accent2); opacity: 0; }
+.mic:hover::after { opacity: .5; }
+
+/* members: the panel on the right, its own toggle */
+.members { width: 0; flex: none; overflow: hidden; border-left: 1px solid transparent; transition: width .28s cubic-bezier(.3,.7,.2,1); background: color-mix(in oklab, var(--paper) 92%, white); }
+.members.on { width: 250px; border-left-color: var(--sep); }
+.members .inner { width: 250px; padding: 16px 12px; }
+.members h4 { margin: 4px 8px 10px; font-size: 12px; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.mem { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 12px; }
+.mem:hover { background: var(--surface2); }
+.mem .n { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; }
+.mem .n span { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.state { font: 600 10.5px var(--sans); padding: 2px 7px; border-radius: 7px; }
+.state.busy { color: var(--accent); background: var(--accent-soft); }
+.state.free { color: var(--green); background: color-mix(in oklab, var(--green) 12%, var(--paper)); }
+.state.bg { color: var(--accent2); background: var(--accent2-soft); }
+.state.off { color: var(--muted); background: var(--surface2); }
+
+/* ---------- phone ---------- */
+.duo { display: grid; grid-template-columns: 340px 1fr; gap: 28px; align-items: start; }
+.phone { width: 340px; height: 690px; border-radius: 44px; padding: 10px; background: color-mix(in oklab, var(--fg) 88%, black); box-shadow: 0 30px 70px -30px color-mix(in oklab, var(--accent) 55%, black); }
+.screen { height: 100%; border-radius: 35px; overflow: hidden; background: color-mix(in oklab, var(--paper) 85%, white); display: flex; flex-direction: column; position: relative; }
+.screen .sb { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font: 600 13px var(--sans); flex: none; }
+.now { flex: 1; overflow: hidden; }
+.now h3 { margin: 4px 20px 2px; font-size: 27px; letter-spacing: -.02em; }
+.now .sum { margin: 0 20px 14px; font: 12px var(--mono); color: var(--muted); }
+.now .sum b { color: var(--accent); }
+.band { margin: 0 12px 10px; padding: 13px 14px; border-radius: 18px; background: var(--surface); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent), 0 14px 30px -20px var(--accent); position: relative; overflow: hidden; }
+.band::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--grad); }
+.band .l1 { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.band .l1 time { margin-left: auto; font: 12px var(--mono); color: var(--accent); }
+.band p { margin: 7px 0 10px; font-size: 14.5px; font-weight: 600; line-height: 1.4; }
+.band .ans { display: flex; gap: 6px; }
+.band .ans button { height: 36px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--sep); background: var(--paper); color: var(--fg); font: 500 13px var(--sans); display: flex; align-items: center; gap: 7px; }
+.band .ans button.first { border: 0; color: white; background: var(--grad); }
+.band .ans kbd { font: 11px var(--mono); opacity: .75; }
+.sth { margin: 16px 20px 6px; font: 600 11.5px var(--mono); color: var(--muted); }
+.wrow { display: flex; align-items: center; gap: 11px; padding: 9px 20px; }
+.wrow .t { flex: 1; min-width: 0; }
+.wrow .t b { font-size: 14px; font-weight: 600; }
+.wrow .t span { display: block; font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow .t span.bgl { color: var(--accent2); }
+.wrow time { font: 12px var(--mono); color: var(--accent); }
+.ring { width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin 1s linear infinite; flex: none; }
+.ring.bg { border-top-color: var(--accent2); border-color: color-mix(in oklab, var(--accent2) 25%, transparent); border-top-color: var(--accent2); }
+.dotw { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); animation: breathe 2s ease-in-out infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes breathe { 50% { box-shadow: 0 0 0 7px transparent } }
+.drow { display: flex; align-items: center; gap: 10px; padding: 7px 20px; font-size: 13px; }
+.drow time { width: 38px; font: 12px var(--mono); color: var(--muted); }
+.drow .ok { color: var(--green); } .drow .run { color: var(--accent2); }
+.drow .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drow .ok, .drow .run { width: 14px; flex: none; text-align: center; }
+.drow em { font: normal 600 10.5px var(--sans); color: var(--accent2); }
+.tabs { display: flex; justify-content: space-around; padding: 8px 6px 20px; border-top: 1px solid var(--sep); background: color-mix(in oklab, var(--paper) 75%, transparent); backdrop-filter: blur(10px); flex: none; }
+.tabs div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); position: relative; }
+.tabs div svg { width: 21px; height: 21px; }
+.tabs div.on { color: var(--accent); }
+.tabs .badge { position: absolute; top: -4px; right: -8px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent2); color: white; font: 700 10px/16px var(--sans); text-align: center; }
+
+.notes { font-size: 14px; line-height: 1.7; color: var(--soft); }
+.notes h3 { margin: 0 0 8px; color: var(--fg); font-size: 16px; }
+.notes ol { margin: 0 0 18px; padding-left: 20px; }
+.notes li { margin: 4px 0; }
+.swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 4px 0 18px; }
+.swatches div { height: 40px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .07); display: flex; align-items: end; padding: 4px 6px; font: 600 9.5px var(--mono); color: white; }
+.swatches div.lt { color: var(--fg); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (max-width: 1000px) { .duo { grid-template-columns: 1fr; } .members.on { width: 0; } .channels:not(.folded) { width: 240px; } }
+</style>
+</head>
+<body data-theme="prism">
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-now" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-panes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16M3 12h9"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M16 10l-2 2 2 2"/></symbol>
+  <symbol id="i-unfold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M14 10l2 2-2 2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <small>keepane · 1.10.0 草案</small>
+      <h1>四套浅色主题，<b>亮而不淡</b></h1>
+      <p>每套都是终端主题：状态栏、pane 的 16 色、边框都由它定。网页从同一组颜色取色，再加一道主色到副色的渐变。所有文字在底色和状态栏上都达到 4.5:1，线条达到 3:1。</p>
+    </div>
+    <div class="chips" role="group" aria-label="主题">
+      <button class="chip" data-pick="prism" aria-pressed="true"><i style="background:linear-gradient(135deg,#5b2ee0,#0b6f91)"></i>Prism<span>棱镜</span></button>
+      <button class="chip" data-pick="citrus" aria-pressed="false"><i style="background:linear-gradient(135deg,#b93c0a,#b0185e)"></i>Citrus<span>柑橘</span></button>
+      <button class="chip" data-pick="aurora" aria-pressed="false"><i style="background:linear-gradient(135deg,#00796b,#4a3fd6)"></i>Aurora<span>极光</span></button>
+      <button class="chip" data-pick="synth-day" aria-pressed="false"><i style="background:linear-gradient(135deg,#c0176d,#0a6e9e)"></i>Synth Day<span>合成日</span></button>
+    </div>
+  </header>
+  <div class="lede"><b id="tname">Prism 棱镜</b><span id="tdesc"></span></div>
+
+  <h2 class="sec">终端 <em>两个 pane、状态栏，和 Claude Code 的一屏</em></h2>
+  <div class="term">
+    <div class="chrome"><i></i><i></i><i></i><span>keepane — work</span></div>
+    <div class="panes">
+<div class="pane"><span class="mu">✻ Welcome back</span>
+<span class="m bo">●</span> I'll check where the background run is left.
+
+<span class="g">●</span> <span class="bo">Bash</span><span class="s">(gh run watch 48264 --exit-status)</span>
+  <span class="k">⎿</span>  Running in the background <span class="mu">(↓ to manage)</span>
+
+<span class="g">●</span> <span class="bo">Update</span><span class="s">(src/server/agents.rs)</span>
+  <span class="k">⎿</span>  Updated with <span class="g">13 additions</span>
+<span class="del"><span class="k">  812 </span><span class="r">-        [ctx.agent_tokens, ctx.agent_tools] = self.counts();</span></span>
+<span class="add"><span class="k">  812 </span><span class="g">+        (ctx.agent_background, ..) = self.background();</span></span>
+
+<span class="b">◆</span> CI is green on <span class="c">ubuntu</span>, <span class="c">macos</span>; <span class="y">windows</span> runs.
+  The pane stays <span class="bo">working</span> until it ends.
+
+<span class="box"><span class="mu">&gt;</span> <span class="s">try "fix the share popup"</span></span>
+  <span class="mu">⏵⏵ auto mode on · 1 shell</span></div>
+      <div class="div on"></div>
+<div class="pane"><span class="g">❯</span> <span class="b">cargo</span> test -q --lib
+<span class="mu">running 893 tests</span>
+<span class="g">.......................................</span>
+<span class="g">..............</span><span class="y">i</span><span class="g">........................</span>
+test result: <span class="g bo">ok</span>. 892 passed; <span class="r">0 failed</span>; <span class="y">1 ignored</span>
+
+<span class="g">❯</span> <span class="b">git</span> status -sb
+<span class="c">## master...origin/master</span> <span class="g">[ahead 3]</span>
+ <span class="r">M</span> src/web.rs
+ <span class="r">M</span> web/src/components/Now.tsx
+<span class="g">??</span> docs/design/light-themes.html
+
+<span class="g">❯</span> <span class="b">ls</span> themes
+<span class="b bo">aurora.conf</span>  <span class="b bo">citrus.conf</span>  <span class="b bo">prism.conf</span>
+<span class="b bo">synth-day.conf</span>  <span class="m">paper.conf</span>  <span class="m">tokyo-day.conf</span>
+<span class="g">❯</span> <span class="mu">▏</span></div>
+    </div>
+    <div class="status">
+      <span class="blk" style="background:var(--accent)">work</span>
+      <span class="tab">0:shell</span><span class="tab cur">1:claude*</span><span class="tab">2:logs-</span>
+      <span class="gap"></span>
+      <span class="seg" style="color:var(--green)">web 2</span>
+      <span class="seg" style="color:var(--accent2)">ai</span>
+      <span class="seg" style="color:var(--magenta)">master ●2 ↑3</span>
+      <span class="seg" style="color:var(--cyan)">~/src/keepane</span>
+      <span class="seg" style="color:var(--muted)">CPU 12%  MEM 41%</span>
+      <span class="blk" style="background:var(--accent)">17:24</span>
+    </div>
+  </div>
+
+  <h2 class="sec">网页 · 群聊 <em>左边的频道栏能折叠成一条头像；成员栏单独开关</em></h2>
+  <div class="frame">
+    <nav class="places" aria-label="地方">
+      <div class="logo">k</div>
+      <button class="place" aria-label="现在"><svg><use href="#i-now"/></svg><span class="badge">1</span></button>
+      <button class="place" aria-label="pane 列表"><svg><use href="#i-panes"/></svg></button>
+      <button class="place" aria-current="true" aria-label="群聊"><svg><use href="#i-chat"/></svg><span class="badge">5</span></button>
+      <button class="place" aria-label="分享"><svg><use href="#i-share"/></svg></button>
+    </nav>
+
+    <aside class="channels" id="channels" aria-label="频道">
+      <div class="head">
+        <h3>群聊</h3>
+        <button class="iconbtn new" aria-label="新频道"><svg><use href="#i-plus"/></svg></button>
+        <button class="iconbtn" id="fold" aria-label="收起频道栏" aria-expanded="true"><svg><use href="#i-fold"/></svg></button>
+      </div>
+      <div class="search"><svg><use href="#i-search"/></svg>搜索频道和消息</div>
+      <ul class="chan-list">
+        <li class="chan" aria-current="true"><span class="av" style="background:var(--accent)">#</span><span class="fold-dot">3</span>
+          <span class="txt"><span class="row1"><span class="name">release</span><span class="when">刚刚</span></span>
+          <span class="row2"><span class="last">reviewer: windows 也绿了，可以打 tag</span><span class="unread">3</span></span></span></li>
+        <li class="chan"><span class="av" style="background:var(--accent2)">#</span><span class="fold-dot">2</span>
+          <span class="txt"><span class="row1"><span class="name">voice-input</span><span class="when">4 分钟</span></span>
+          <span class="row2"><span class="last">asr: 中文 190 ms，英文 192 ms</span><span class="at">@你</span><span class="unread">2</span></span></span></li>
+        <li class="chan"><span class="av" style="background:var(--magenta)">#</span>
+          <span class="txt"><span class="row1"><span class="name">web-design</span><span class="when">12 分钟</span></span>
+          <span class="row2"><span class="last">你: 浅色主题先出 demo</span></span></span></li>
+        <li class="chan"><span class="av" style="background:var(--green)">#</span>
+          <span class="txt"><span class="row1"><span class="name">ci</span><span class="when">1 小时</span></span>
+          <span class="row2"><span class="last">bot: macos-14 用时 6m12s</span></span></span></li>
+        <li class="chan"><span class="av" style="background:var(--yellow)">#</span>
+          <span class="txt"><span class="row1"><span class="name">mac@studio</span><span class="when">昨天</span></span>
+          <span class="row2"><span class="last">另一台机器上的频道</span></span></span></li>
+      </ul>
+    </aside>
+
+    <section class="conv" aria-label="#release">
+      <div class="head">
+        <span class="av sm" style="background:var(--accent)">#</span>
+        <div class="title"><b>release</b><span>1.10.0：语音输入、HTTPS、后台任务、浅色主题</span></div>
+        <div class="stack"><span class="av" style="background:var(--blue)">L</span><span class="av" style="background:var(--magenta)">R</span><span class="av" style="background:var(--green)">T</span><span class="av" style="background:var(--yellow)">A</span></div>
+        <button class="pill" id="memb" aria-pressed="true"><svg><use href="#i-users"/></svg>5 个成员</button>
+      </div>
+      <div class="msgs">
+        <span class="day">今天 17:02</span>
+        <div class="grp"><span class="av sm" style="background:var(--blue)">L<span class="dot" style="background:var(--accent)"></span></span>
+          <div class="body"><div class="who"><b style="color:var(--blue)">lead</b><span class="role">claude</span><time>17:02</time></div>
+            <div class="bub">后台任务那一项写完了：回合结束以后，<code>gh run watch</code> 还在跑的 pane 留在「在干活」里。</div>
+            <div class="bub">测试：<pre><span class="g">✓</span> work left in the background 6.05s
+<span class="g">✓</span> who waits: on the first page 16.88s</pre></div></div></div>
+        <div class="grp"><span class="av sm" style="background:var(--magenta)">R<span class="dot" style="background:var(--green)"></span></span>
+          <div class="body"><div class="who"><b style="color:var(--magenta)">reviewer</b><span class="role">codex</span><time>17:05</time></div>
+            <div class="bub"><div class="quote">lead：留在「在干活」里</div><span class="mention" style="background:color-mix(in oklab,var(--blue) 14%,transparent);color:var(--blue)">@lead</span> 投递消息没有变吧？<code>idle</code> 还是能收消息。</div></div></div>
+        <div class="grp me"><div class="body"><div class="who"><time>17:06</time><b>你</b></div>
+            <div class="bub">对，<span class="mention">@reviewer</span> 只加了一个新事实，<code>pane_state</code> 没动。</div>
+            <div class="file"><i>HTML</i><div>light-themes.html<span>48 KB · 主题草案</span></div></div></div></div>
+        <div class="grp"><span class="av sm" style="background:var(--green)">T<span class="dot" style="background:var(--accent2)"></span></span>
+          <div class="body"><div class="who"><b style="color:var(--green)">tester</b><span class="role">pi</span><time>17:08</time></div>
+            <div class="bub">windows 也绿了，可以打 tag。</div></div></div>
+        <div class="typing"><i><b></b><b></b><b></b></i>lead 在写…</div>
+      </div>
+      <div class="composer">
+        <button class="mic" aria-label="附件" style="background:none"><svg><use href="#i-clip"/></svg></button>
+        <div class="field">发到 #release，<b>@</b> 点名成员</div>
+        <button class="mic" aria-label="语音输入"><svg><use href="#i-mic"/></svg></button>
+        <button class="send" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+      </div>
+    </section>
+
+    <aside class="members on" id="members" aria-label="成员">
+      <div class="inner">
+        <h4>成员 · 5</h4>
+        <div class="mem"><span class="av sm" style="background:var(--blue)">L</span><div class="n">lead<span>claude · Dfine:1</span></div><span class="state busy">忙</span></div>
+        <div class="mem"><span class="av sm" style="background:var(--green)">T</span><div class="n">tester<span>pi · Dfine:3</span></div><span class="state bg">后台在跑</span></div>
+        <div class="mem"><span class="av sm" style="background:var(--magenta)">R</span><div class="n">reviewer<span>codex · Dfine:2</span></div><span class="state free">空闲</span></div>
+        <div class="mem"><span class="av sm" style="background:var(--yellow)">A</span><div class="n">asr<span>claude · mac@studio</span></div><span class="state free">空闲</span></div>
+        <div class="mem"><span class="av sm" style="background:var(--line)">D</span><div class="n">docs<span>已离开</span></div><span class="state off">离线</span></div>
+      </div>
+    </aside>
+  </div>
+
+  <h2 class="sec">手机 · 现在 <em>等你的、在干活的（含后台任务）、刚做完的</em></h2>
+  <div class="duo">
+    <div class="phone"><div class="screen">
+      <div class="sb"><span>17:24</span><span>●●● 5G</span></div>
+      <div class="now">
+        <h3>现在</h3>
+        <p class="sum"><b>1 个在等你</b> · 3 个在干活 · 今天做完 14 件</p>
+        <div class="band">
+          <div class="l1"><span class="dotw"></span><b>reviewer</b><span style="color:var(--muted);font:12px var(--mono)">Dfine:2</span><time>1m 12s</time></div>
+          <p>Claude needs your permission to use Bash</p>
+          <div class="ans"><button class="first"><kbd>1</kbd>Yes</button><button><kbd>2</kbd>Yes, don't ask again</button></div>
+        </div>
+        <div class="sth">在干活</div>
+        <div class="wrow"><span class="ring"></span><div class="t"><b>lead</b><span>Updated src/web.rs with 9 additions</span></div><time>4s</time></div>
+        <div class="wrow"><span class="ring bg"></span><div class="t"><b>tester</b><span class="bgl">▶ 后台：gh run watch 48264 --exit-status</span></div><time>2m 40s</time></div>
+        <div class="wrow"><span class="ring"></span><div class="t"><b>asr</b><span>Compiling keepane v1.10.0</span></div><time>12s</time></div>
+        <div class="sth">刚做完</div>
+        <div class="drow"><time>17:21</time><span class="run">▶</span><span class="tx">tester: the agent finished its turn</span><em>后台还在跑</em></div>
+        <div class="drow"><time>17:16</time><span class="ok">✓</span><span class="tx">lead finished #812: fold the list on 现在</span></div>
+        <div class="drow"><time>17:09</time><span class="ok">✓</span><span class="tx">cargo test -q (work:0.1)</span></div>
+      </div>
+      <div class="tabs">
+        <div class="on"><svg><use href="#i-now"/></svg>现在<span class="badge">1</span></div>
+        <div><svg><use href="#i-panes"/></svg>Pane</div>
+        <div><svg><use href="#i-chat"/></svg>群聊<span class="badge">5</span></div>
+        <div><svg><use href="#i-share"/></svg>分享</div>
+      </div>
+    </div></div>
+
+    <div class="notes">
+      <h3>这一套的颜色</h3>
+      <div class="swatches" id="sw"></div>
+      <h3>群聊改了什么</h3>
+      <ol>
+        <li>频道栏能折叠：点标题旁的按钮（或在频道栏上左滑），收成一条 72 px 的头像条；未读数留在头像角上。设置记在这台设备上，和 pane 列表的折叠一样。</li>
+        <li>成员栏单独开关，显示每个成员在哪个 pane、忙还是空闲、后台还在跑。</li>
+        <li>自己说的话靠右，用主题的渐变色；别人的气泡带头像、颜色和 agent 种类。</li>
+        <li>连续几条合成一组，只有第一条带名字；回复显示引用条；文件显示成卡片。</li>
+        <li>输入框里加麦克风按钮（这一版的语音输入），附件按钮在左边。</li>
+      </ol>
+      <h3>怎么看</h3>
+      <ol>
+        <li>点上面的四个主题名切换。</li>
+        <li>点频道栏右上角的按钮折叠，再点展开。</li>
+        <li>点「5 个成员」开关成员栏。</li>
+      </ol>
+    </div>
+  </div>
+</div>
+
+<script>
+const DESC = {
+  prism: "冷白底，电光紫到青的渐变。像实验室里的光谱仪：干净、锐利，颜色都很饱和。",
+  citrus: "暖奶油底，橙红到洋红的渐变。像夏天的柑橘汽水：温暖、有活力，眼睛不累。",
+  aurora: "薄荷冰底，青绿到靛蓝的渐变。像极光下的雪地：清爽、安静，有一点冷光。",
+  "synth-day": "淡粉紫底，玫红到海蓝的渐变。白天版的合成波（synthwave）：复古、霓虹、但能读。",
+};
+const NAMES = { prism: "Prism 棱镜", citrus: "Citrus 柑橘", aurora: "Aurora 极光", "synth-day": "Synth Day 合成日" };
+const KEYS = ["paper", "bar", "fg", "accent", "accent2", "red", "green", "yellow", "blue", "magenta", "cyan", "muted", "soft", "line"];
+function pick(name) {
+  document.body.dataset.theme = name;
+  document.querySelectorAll("[data-pick]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === name)));
+  document.getElementById("tname").textContent = NAMES[name];
+  document.getElementById("tdesc").textContent = DESC[name];
+  const cs = getComputedStyle(document.body);
+  document.getElementById("sw").innerHTML = KEYS.slice(0, 16)
+    .map((k) => {
+      const v = cs.getPropertyValue("--" + k).trim();
+      const light = k === "paper" || k === "bar";
+      return `<div class="${light ? "lt" : ""}" style="background:${v}" title="${k} ${v}">${k}</div>`;
+    })
+    .join("");
+  try { localStorage.setItem("lt-demo-theme", name); } catch {}
+}
+document.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => pick(b.dataset.pick)));
+const ch = document.getElementById("channels");
+const fold = document.getElementById("fold");
+fold.addEventListener("click", () => {
+  const folded = ch.classList.toggle("folded");
+  fold.setAttribute("aria-expanded", String(!folded));
+  fold.setAttribute("aria-label", folded ? "展开频道栏" : "收起频道栏");
+  fold.querySelector("use").setAttribute("href", folded ? "#i-unfold" : "#i-fold");
+});
+const mb = document.getElementById("memb");
+mb.addEventListener("click", () => {
+  const on = document.getElementById("members").classList.toggle("on");
+  mb.setAttribute("aria-pressed", String(on));
+});
+let first = "prism";
+try { first = localStorage.getItem("lt-demo-theme") || first; } catch {}
+pick(DESC[first] ? first : "prism");
+</script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import { Button, Dropdown, Header, Input, Label, Separator, TextArea, toast, Tooltip } from "@heroui/react";
+import { MicButton, joinSaid } from "./Voice";
 import {
   ArrowLeft,
   Keyboard,
@@ -1166,6 +1167,21 @@ function Composer({
               e.preventDefault();
               send("&key=BSpace");
             }
+          }}
+        />
+        <MicButton
+          onText={(said) => {
+            // As if typed at the box's end; live, it goes out as typing does.
+            const v = joinSaid(box.current?.value ?? text, said);
+            setText(v);
+            if (live) later(v);
+            setTimeout(() => {
+              const el = box.current;
+              if (!el) return;
+              el.style.height = Math.min(128, el.scrollHeight) + "px";
+              el.focus();
+              el.setSelectionRange(v.length, v.length);
+            }, 0);
           }}
         />
         <Button id="send" className="mb-0.5 shrink-0 pointer-coarse:h-11" onPress={() => submit()} aria-label={sendLabel}>

@@ -116,6 +116,8 @@ pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, frame: &[u8]) -> R
     buf.extend_from_slice(&len.to_be_bytes());
     buf.extend_from_slice(frame);
     w.write_all(&buf).await?;
+    // Over TLS a write may wait in its buffer.
+    w.flush().await?;
     Ok(())
 }
 

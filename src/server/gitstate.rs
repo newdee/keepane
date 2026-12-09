@@ -188,7 +188,12 @@ impl Server {
 
     fn finish_now(&mut self, f: Finish, work: Option<git::Work>) {
         let pid = f.pid;
-        if let Some(text) = f.turn {
+        if let Some(mut text) = f.turn {
+            // Its turn is over, but what it began in the background still
+            // runs (a CI it waits on): said, so "done" does not mislead.
+            if let Some(a) = self.agents.stats.get(&pid) {
+                text.push_str(&super::done::still_running(a.background()));
+            }
             let ended = super::done::Ended { git: work.clone(), ..Default::default() };
             self.pane_done(pid, super::done::Kind::Agent, text, ended);
         }

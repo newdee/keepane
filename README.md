@@ -1558,7 +1558,8 @@ asks in its own words, how long it has waited, and the answers its screen
 offers as buttons (its menu, `❯ 1. Yes`, `2. No`; `y` and `n` for a `[y/n]`
 question it asks last; a numbered list in its text is not a menu):
 tap one and it goes to the pane. Under them, what is working (the time since
-it last printed counting up), and what was done lately, with the time and how
+it last printed counting up; an agent whose turn ended but that still runs
+something in the background is here too, with how many), and what was done lately, with the time and how
 it ended. The number on Now's tab is how many wait on you.
 
 Panes lists every pane under its session (the directory most of a session's
@@ -1575,7 +1576,8 @@ job finished without opening it. Chat is the group chat (the number on its
 tab is what you have not read):
 the channels as a chat app lists them, the one last said in first, with
 its last line and what is unread; one opened (beside the list on a wide
-screen) shows each member's lines in its colour with its role and time,
+screen, which folds to a strip of channel marks with their unread counts;
+the device remembers) shows each member's lines in its colour with its role and time,
 yours on the right, a rule at each day and where what you had not read
 begins, `@name` in that member's colour, and who is there (online or
 offline) under the people button. Type at the bottom to say something as
@@ -1661,8 +1663,23 @@ typed into the pane). A name already there is not written over: the file
 becomes `report (1).pdf`. One file may be up to `web-upload-max` (default
 2G); the status line says each one that came, and from where. A page
 started `--read-only` has no button, and a pane copied from another
-machine takes none (it would go to this one). Like the page, plain HTTP:
-on a network you do not trust, use the Tailscale address.
+machine takes none (it would go to this one).
+
+The microphone beside the box (the pane's and the chat's) turns what you
+say into text on the computer, nothing sent anywhere else. Run once:
+
+```powershell
+keepane web voice
+```
+
+It downloads CrispASR and its speech model (about 500 MB, a fixed version,
+its SHA-256 checked) into keepane's data directory; `web-asr-bin` and
+`web-asr-model` point at ones you have. Tap the microphone, speak, tap it
+again: the words go into the box (a pane whose box sends as you type gets
+them at once), in the page's language. The computer starts the model on
+the first recording (under a second) and stops it after 10 idle minutes.
+A recording is at most 120 seconds. Over plain HTTP a browser does not
+record: the microphone then opens the phone's own recorder.
 
 The same page works in a computer's browser: on a wide screen the places run
 down the left, Now or the list stays beside them and the pane fills the
@@ -1728,12 +1745,26 @@ keepane web --port 8080 --bind 192.168.1.23   # another port, or another network
 keepane web --bind 192.168.1.23,10.0.0.5     # more than one card: each address (or -b again); the code is for the first
 ```
 
-It is plain HTTP, meant for your own network: on a shared one, someone
-watching the traffic could read the key. From elsewhere, put a private
-network such as Tailscale in between: `keepane web` listens on this
-machine's network address and on its Tailscale addresses (`web status` lists
-them). Windows asks once whether keepane may use the network; allow it for
-private networks.
+The page answers HTTPS on the same port too, with a certificate of
+keepane's own local CA. Install that CA on the phone once and the page
+moves to HTTPS by itself: the key is no longer readable on the network,
+and the microphone records in the page. The gear's "HTTPS: install the
+certificate" has the steps for an iPhone, Android and a computer;
+`keepane web ca` prints the CA's fingerprint to compare and a QR code to
+download it. The CA signs only private, Tailscale and loopback addresses
+and `.local` names, so it cannot stand in for a public site;
+`keepane web ca --forget` deletes it. With Tailscale's HTTPS certificates
+on in the tailnet, `set -g web-tls-tailscale on` has keepane fetch a real
+certificate for this machine's tailnet name, which every browser takes
+with nothing installed. It is off by default: the certificate puts the
+name in public Certificate Transparency logs.
+
+Plain HTTP stays on the same port, for a phone without the CA: on a
+shared network, someone watching the traffic could read the key there.
+From elsewhere, put a private network such as Tailscale in between:
+`keepane web` listens on this machine's network address and on its
+Tailscale addresses (`web status` lists them). Windows asks once whether
+keepane may use the network; allow it for private networks.
 
 ### Sharing a file or a folder
 
@@ -1770,9 +1801,10 @@ and port: when that is off, `share` turns it on. The status line says each
 share, who downloads it and when it went, also when an agent in a pane
 shares something. The phone page's Shares place lists them with their
 state, time left, downloads and link, the live ones first and each group
-newest first: Show opens a live share's own page (rendered, a folder's
-files listed, the download there; one that works once, and an ended one,
-is shown on the page instead, so a look does not end it), a share made to
+newest first: Show opens a live share's own page in a window over the
+list (rendered, a folder's files listed, the download there; a button
+opens it in a tab; one that works once, and an ended one, is shown as a
+preview instead, so a look does not end it), a share made to
 end 1 hour, 24 hours or 7 days from now (or never) or stopped after a yes;
 a read-only page only looks.
 
@@ -1789,8 +1821,8 @@ listed, each with how it ended and what happened to it. Page 3 of the
 dashboard (`prefix v`, then `<`) shows them all; its `[4]` previews the one
 picked (`Preview`: a picture, a text's lines, a folder's list, over how it
 stands and its link) or tells it in full (`Details`, with the code to scan;
-`[` / `]` change it). Plain HTTP, like the page:
-across a network you do not trust, use Tailscale. The design:
+`[` / `]` change it). Over the page's address, HTTP or HTTPS as the page
+is; across a network you do not trust, use Tailscale. The design:
 [docs/design/share.md](docs/design/share.md).
 
 ## Told when a pane is done
@@ -1800,7 +1832,12 @@ shell reports its commands, as for the command times), an agent finished
 its turn (its hook ran `keepane pane-ready`), an agent waits for you (it
 asks a permission or a question: its hook ran `keepane pane-wait`), a
 message's task ended, a program exited, or a pane with no agent in it
-rang the bell. It tells you where you are:
+rang the bell. An agent whose turn ended with work left running in the
+background (a CI it watches, a build) is told as done with what still
+runs ("still running in the background: gh run watch 7"); until that
+ends it stays among what is working on the phone's Now (`+1 in the
+background`) and has `▶1` after its name in the dashboard
+(`#{agent_background}`). It tells you where you are:
 
 - **The phone's page**, while it is open: a banner across the top (tap it
   to go to the pane), a short sound, a buzz on Android, and the count in the
@@ -2461,7 +2498,8 @@ the colours of the code on dfine.tech at night (Vitesse Dark on a warm
 near-black), a quiet bar in soft ink, and one accent, cinnabar, for the
 session's block, the current window and the active pane's outline.
 `themes/` in this repository holds other colour schemes (Nord, Gruvbox
-dark, Dracula, Catppuccin Mocha, Tokyo Night and Tokyo Day), Paper Dark
+dark, Dracula, Catppuccin Mocha, Tokyo Night, Tokyo Day, and the light
+Prism, Citrus, Aurora and Synth Day), Paper Dark
 itself to edit, and `plain.conf`, tmux's plain green bar. They are ordinary
 keepane commands, so a theme is just a file to source and an easy thing to
 copy and edit:
@@ -2471,13 +2509,16 @@ source-file ~/.keepane/themes/dracula.conf
 source-file ~/.keepane/themes/plain.conf   # tmux's look instead
 ```
 
-Nine themes are built in, to switch with one option (or from the phone's
+Thirteen themes are built in, to switch with one option (or from the phone's
 page): `paper-dark`, the default, and `paper`, its light one (white paper,
 as the code on dfine.tech by day); `terminal`, every colour the terminal's
 own (its text, background and palette, so a translucent window or the
 terminal's own theme shows through, and keepane changes with it);
-`tokyo-night`, the default up to 0.37, and `tokyo-day`, its light one; and
-`nord`, `gruvbox-dark`, `catppuccin-mocha` and `dracula`. The others draw the
+`tokyo-night`, the default up to 0.37, and `tokyo-day`, its light one; four
+light ones with two accents, which the phone's page draws as a sweep from
+one to the other: `prism` (violet into teal), `citrus` (blood orange into
+magenta), `aurora` (teal into indigo) and `synth-day` (hot pink into sea
+blue); and `nord`, `gruvbox-dark`, `catppuccin-mocha` and `dracula`. The others draw the
 panes on a background of their own, which a terminal paints over its
 translucency.
 

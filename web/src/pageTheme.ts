@@ -19,6 +19,7 @@ const VARS = [
   "--border",
   "--separator",
   "--accent",
+  "--accent-2",
   "--accent-foreground",
   "--success",
   "--success-foreground",
@@ -53,11 +54,14 @@ const mix = (a: string, pct: number, b: string) => `color-mix(in oklab, ${a} ${p
 
 /** The page in the terminal's colours: its background and text, its blue
  *  for what is chosen, its green, yellow and red for the states. Light or
- *  dark follows the theme's background. */
+ *  dark follows the theme's background. A theme with a second accent gives
+ *  the page both (`--accent`, `--accent-2`). */
 export function themeVars(th: Theme): { dark: boolean; vars: Record<(typeof VARS)[number], string> } {
   const dark = isDark(th.bg);
   const pal = (i: number, fallback: string) => th.palette[i] || fallback;
-  const blue = pal(4, th.fg);
+  // Its accents: the theme's two when it has a second (the page sweeps
+  // from one to the other), else the blue of its panes.
+  const blue = th.accent && th.accent2 ? th.accent : pal(4, th.fg);
   // A light theme's yellow is often too pale to read as text: darkened
   // toward its text colour.
   const yellow = dark ? pal(3, th.fg) : mix(pal(3, th.fg), 70, th.fg);
@@ -78,6 +82,7 @@ export function themeVars(th: Theme): { dark: boolean; vars: Record<(typeof VARS
     "--border": mix(th.fg, 14, th.bg),
     "--separator": mix(th.fg, 10, th.bg),
     "--accent": blue,
+    "--accent-2": th.accent && th.accent2 ? th.accent2 : blue,
     "--accent-foreground": th.bg,
     "--success": pal(2, th.fg),
     "--success-foreground": th.bg,

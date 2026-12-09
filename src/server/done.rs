@@ -211,6 +211,17 @@ pub fn gist(text: &str) -> String {
     out
 }
 
+/// What an agent whose turn ended still runs in the background, as said
+/// after "the agent finished its turn": `(how many, the oldest, since)` as
+/// `Stats::background` gives it; empty when nothing runs.
+pub fn still_running((count, oldest, _): (usize, String, i64)) -> String {
+    match count {
+        0 => String::new(),
+        1 => format!("; still running in the background: {}", gist(&oldest)),
+        n => format!("; {n} still running in the background, the first: {}", gist(&oldest)),
+    }
+}
+
 /// A request for the webhook: where it goes, its content type, its body.
 pub struct Request {
     pub url: String,
@@ -635,6 +646,13 @@ mod tests {
         assert_eq!(program_name("  "), "");
         assert_eq!(gist("review the diff\nand the tests"), "review the diff…");
         assert_eq!(gist(&"x".repeat(70)).chars().count(), 61);
+        // A turn over with work left in the background: said after it.
+        assert_eq!(still_running((0, String::new(), 0)), "", "nothing runs: the line as it was");
+        assert_eq!(still_running((1, "gh run watch 7".into(), 5)), "; still running in the background: gh run watch 7");
+        assert_eq!(
+            still_running((3, "cargo test".into(), 5)),
+            "; 3 still running in the background, the first: cargo test"
+        );
         assert_eq!(done(Kind::Command, "build", "t").line(), "build (work:0.1): t");
         assert_eq!(done(Kind::Command, "", "t").line(), "work:0.1: t");
     }

@@ -1,11 +1,12 @@
-import { AlertDialog, Button, Chip, Dropdown, Label, toast } from "@heroui/react";
-import { Clock, Copy, Eye, FileText, Folder, Link2, Square, X } from "lucide-react";
+import { AlertDialog, Button, Chip, Dropdown, Label, Modal, toast } from "@heroui/react";
+import { Clock, Copy, ExternalLink, Eye, FileText, Folder, Link2, Square, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { getJson, post } from "../api";
 import { copyText } from "../copy";
 import { useVisible } from "../hooks";
 import { t } from "../i18n";
 import { Preview } from "./Files";
+import { useFocusInside } from "./Sheets";
 
 // What this machine shares (`keepane share`, docs/design/share.md), as the
 // page shows it: each share's state, time left, downloads and link; a file
@@ -71,6 +72,8 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
   const [ended, setEnded] = useState(false);
   const [open, setOpen] = useState<Share | null>(null);
   const [stopping, setStopping] = useState<Share | null>(null);
+  // A live share's own page, shown in a window over this one.
+  const [framed, setFramed] = useState<{ name: string; link: string } | null>(null);
   const load = useCallback(async () => {
     try {
       setShares((await getJson<{ shares: Share[] }>("/api/shares")).shares);
@@ -163,18 +166,13 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
                 {link ? <div className="mt-1 truncate font-mono text-xs text-muted select-text">{link}</div> : null}
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {link && !s.once ? (
-                    // Its own page, as whoever has the link sees it: rendered,
-                    // a folder's files listed, the download offered there.
-                    <a
-                      href={link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="button button--sm button--ghost"
-                      aria-label={t(`Show ${s.name}`, `查看 ${s.name}`)}
-                    >
+                    // Its own page, as whoever has the link sees it (rendered,
+                    // a folder's files listed, the download offered there), in
+                    // a window over this one.
+                    <Button size="sm" variant="ghost" aria-label={t(`Show ${s.name}`, `查看 ${s.name}`)} onPress={() => setFramed({ name: s.name, link })}>
                       <Eye className="size-4" />
                       {t("Show", "查看")}
-                    </a>
+                    </Button>
                   ) : s.kind === "file" ? (
                     // For once (its page would end it) and ended: shown here.
                     <Button size="sm" variant="ghost" aria-label={t(`Show ${s.name}`, `查看 ${s.name}`)} onPress={() => setOpen(s)}>
@@ -225,6 +223,7 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
         </ul>
       </div>
       <Preview name={open?.name || ""} view={open ? `/api/share/file?id=${open.id}` : null} onClose={() => setOpen(null)} />
+      <SharePage shown={framed} onClose={() => setFramed(null)} />
       <AlertDialog.Backdrop isOpen={!!stopping} onOpenChange={(o) => !o && setStopping(null)} isKeyboardDismissDisabled={false}>
         <AlertDialog.Container size="sm">
           <AlertDialog.Dialog>
@@ -254,5 +253,54 @@ export function SharesView({ wide, readOnly, onClose }: { wide: boolean; readOnl
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </section>
+  );
+}
+
+/** A share's link as this page reaches it: its path on this page's own
+ *  origin (an http link in an https page would not load in it). */
+export const onThisOrigin = (link: string) => {
+  try {
+    const u = new URL(link);
+    return location.origin + u.pathname + u.search;
+  } catch {
+    return link;
+  }
+};
+
+/** A share's own page in a window over this one. Framed in a sandbox with
+ *  no access to this page (it holds the key): its own origin is opaque. */
+function SharePage({ shown, onClose }: { shown: { name: string; link: string } | null; onClose: () => void }) {
+  const inside = useFocusInside(!!shown);
+  const src = shown ? onThisOrigin(shown.link) : "";
+  return (
+    <Modal.Backdrop isOpen={!!shown} onOpenChange={(o) => !o && onClose()} isKeyboardDismissDisabled={false}>
+      <Modal.Container size="lg">
+        <Modal.Dialog aria-label={t(`${shown?.name ?? ""}, as its link shows it`, `${shown?.name ?? ""}（链接里看到的样子）`)} className="sm:max-w-4xl">
+          <Modal.Header>
+            <Modal.Heading className="truncate">{shown?.name}</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body>
+            <div ref={inside}>
+              {shown ? (
+                <iframe
+                  src={src}
+                  title={shown.name}
+                  data-share-frame
+                  sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
+                  className="h-[70dvh] w-full rounded-xl border border-separator bg-white"
+                />
+              ) : null}
+            </div>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="secondary" onPress={() => window.open(src, "_blank", "noopener")}>
+              <ExternalLink className="size-4" />
+              {t("Open in a tab", "在新标签页打开")}
+            </Button>
+            <Button onPress={onClose}>{t("Close", "关闭")}</Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   );
 }

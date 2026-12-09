@@ -19,10 +19,16 @@ export const key = (() => {
     return m ? m[1] : "";
   }
 })();
-// A reload keeps the history entry: the pane that was open stays open (the
-// entry before it is the list, so Back still goes there).
-export const keptPane: string | null =
-  !startPane && history.state && typeof history.state.pane === "string" ? history.state.pane : null;
+// The pane the address asked for goes into the history at once, the list's
+// entry before it (so Back goes to the list), and `p=` out of the address:
+// a reload, however soon, finds it there and asks nothing again.
+if (startPane) {
+  history.replaceState({}, "", location.pathname + location.hash.replace(/([#&])p=(?:%25|%)?\d+&?/, "$1").replace(/[#&]$/, ""));
+  history.pushState({ pane: startPane }, "");
+}
+// The pane open: the one asked for, or after a reload the one that was open
+// (its history entry is kept).
+export const keptPane: string | null = history.state && typeof history.state.pane === "string" ? history.state.pane : null;
 
 /** One pane, as `/api/panes` gives it. */
 export type Pane = {
@@ -68,11 +74,18 @@ export type Pane = {
    *  server). For how many seconds it has. */
   waiting?: string | null;
   waited?: number | null;
+  /** What its agent still runs in the background (a CI it waits on, a
+   *  server it started): how many, the oldest one's command, for how many
+   *  seconds. Its turn may be over, the pane free for a message: the work
+   *  is not done. null for none (missing from an older server). */
+  background?: Background | null;
   title: string;
   /** Its last lines, oldest first (`/api/panes?tail=N`, for the grid):
    *  what it printed, as `last` is its last one. Missing when not asked. */
   tail?: string[];
 };
+
+export type Background = { count: number; text: string; for: number };
 
 /** What the page renames, by one of its panes (`/api/action?do=rename-…`). */
 export type Renamed = "session" | "window" | "pane";
@@ -118,7 +131,11 @@ export type StatusLine = {
 };
 
 /** The terminal's theme: what a pane's text is drawn in. */
-export type Theme = { name: string; names: string[]; fg: string; bg: string; palette: string[] };
+/** The terminal's theme: its name, every name there is, the colours a
+ *  pane's text is drawn in; and its two accents when it has a second
+ *  (`@accent`, `@accent2`: the page sweeps its accents from one to the
+ *  other), null or missing otherwise. */
+export type Theme = { name: string; names: string[]; fg: string; bg: string; palette: string[]; accent?: string | null; accent2?: string | null };
 
 /** A command on its line: [line, start ms, end ms, exit, last, stop,
  *  command]. What was typed runs to line `last` (it may wrap), what it
@@ -137,7 +154,7 @@ export type Inbox = {
  *  what kind (`command`, `agent`, `wait`, …), whether it went well. */
 export type DoneItem = { id?: number; text: string; pane: string; at?: string; kind?: string; ok?: boolean | null; output?: string[] };
 export type Done = { last: number; done: DoneItem[] };
-export type Info = { readOnly: boolean; host: string; version: string };
+export type Info = { readOnly: boolean; host: string; version: string; /** Speech to text on the server (`keepane web voice`). */ asr?: boolean; /** keepane's local CA (its SHA-256), when the page has HTTPS by it. */ ca?: string | null; /** This machine's Tailscale name, when HTTPS answers by it. */ tailnet?: string | null };
 
 /** Said in the page's language at the time. */
 export const needsCode = () => t(

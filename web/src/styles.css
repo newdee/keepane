@@ -185,12 +185,49 @@ input {
   height: 54px;
   transform: translateY(calc(var(--i) * 58px));
 }
+/* The place picked, marked at the rail's edge in the theme's sweep. */
+.nav-ind-rail::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--sweep);
+}
+/* The theme's accents as one sweep (one accent: flat): the person's own
+   bubbles, an unread count, the send button. */
+:root {
+  --sweep: linear-gradient(120deg, var(--accent), var(--accent-2, var(--accent)));
+}
+.sweep {
+  background: var(--sweep);
+  color: var(--accent-foreground);
+}
 .nav-ind-tabs {
   top: 4px;
   width: 60px;
   height: 30px;
   border-radius: 15px;
   left: calc(25% * var(--i) + 12.5% - 30px);
+}
+/* The microphone while it records: a ring that breathes. */
+.mic-rec {
+  animation: mic-ring 1.4s ease-out infinite;
+}
+@keyframes mic-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--danger) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-rec {
+    animation: none;
+  }
 }
 .badge-bump {
   animation: bump 0.6s cubic-bezier(0.32, 1.25, 0.5, 1);

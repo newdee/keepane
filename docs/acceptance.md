@@ -7720,3 +7720,37 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 7 | 可复现性（两个系统） | 网页 now/ui/layout/chat/files/edge 共 27 个连跑 3 次：27/27 ×3（100.3、101.0、98.3 s）；Linux lib 39 ×3 全过。 | 干净（3/3），验收通过 |
 
 发版计数：Windows lib 890 + console 16 + e2e 212 = 1118（`docs/index.html`）。
+
+## 269. 语音输入、局域网 HTTPS（A+B）、四套浅色主题、群聊改版、后台任务（1.10.0）
+
+用户 2026-12-09："改吧，然后把整个功能全部做完了之后再发布。"、"按推荐来吧，A+B，再保留系统录音兜底"、"点击查看share的文件可以在弹出的窗口里面打开吗？"、"改吧，放进1.10.0一起发布"（后台任务）、"四套都要，群聊也按这个改吧"、"全部做完了一起发版。"
+
+- **改动**：
+  - 语音：`src/asr.rs`（CrispASR v0.8.57 + Cohere Transcribe Nano Q8_0，SHA-256 固定；回环子进程，第一次录音才起，空闲 10 分钟停，同时 2 个，最长 120 秒）；`keepane web voice` 下载；`/api/transcribe`（要密钥，只读页拒绝）；网页 `MicButton`（安全上下文直接录音，否则调系统录音），pane 输入框和群聊两处。
+  - HTTPS：同一端口首字节分流（`0x16` 走 TLS）；B：本地 CA（`src/web/tls.rs`，Name Constraints 只许内网/Tailscale/回环/`.local`），按连接的本机地址签证书；`/ca.crt`、`/ca.mobileconfig` 不要密钥；`keepane web ca [--forget]`；页面设置里"HTTPS：装证书"，信任后自动换到 https（回到页面时再试）。A：`web-tls-tailscale`（默认关，证书会进 CT 日志）读 `tailscale status --json`，`tailscale cert` 每天一次，`web status` 写原因。
+  - 分享"查看"在页面上的窗口里打开（沙箱 iframe，同源地址）。
+  - 主题 prism/citrus/aurora/synth-day（双强调色，网页画成渐变）；群聊改版（频道栏可折叠）；后台任务（`#{agent_background*}`，"现在"里算在干活，dashboard `▶N`）；宽屏列表折叠在"现在"也生效。
+- **个性还是共性 / 结构还是边界**（验收中修的）：
+  1. 两个 server 同时第一次建 CA：各自写 key 和 crt 再 rename，可能留下不配对的一对。个性（link 的 key 是单文件、每个 server 一个目录，不同类）；结构缺陷（一对文件放在所有 server 共用的目录、写入没有互斥）。改成 `create_new` 独占建 `ca.key`，抢到的写证书，其余等证书出现；只有 key 超过 10 秒没证书就当半成品重建。8 线程同时建的测试。
+  2. 双栈 socket 上的 IPv4 客户端本机地址是 `::ffff:a.b.c.d`，`signable` 拒签：边界遗漏，`to_canonical()`。
+  3. 网页地址里的 `p=` 在页面加载时被 `key` 连同哈希一起去掉，但 pane 要等 `/api/info` 回来才进历史：这之间刷新就丢 pane。原有的竞态（1.9.0 同样有），`/api/info` 多问一次选项后变慢才暴露。结构：历史项在加载时就建好（列表项在前、pane 项压上去），`p=` 读完从地址里去掉，页面只读 `history.state`。第一版修法（把 pane 放进第一项）会让返回离开页面（`draft.e2e` 抓到），已换成上面这版。
+  4. 手机上 pane 滑入的动画期间页面能横向滚动（1.9.0 的动效带来）：结构，最外层 `overflow-x-clip`。
+  5. CA 损坏时 HTTPS 只写日志就关了，`web status` 不说、`/ca.crt` 说错原因；`web-tls off` 时 `web ca` 仍给 404 的二维码：边界遗漏，补上原因和提示；损坏的 CA 不自动替换（手机信任的是它）。
+  6. 其余：下载按钮套在链接里；Tailscale 证书里写了没人读的 `renew`；每日续期失败时说"没有证书"但旧证书仍在用；`web status` 新行放在末尾改变了既有形状（测试抓到）。
+- 新 bug 评估：HTTP 路径逐字节不变（Rust e2e 213 全过，含 HTTPS 新测试；网页 e2e 全部）；`web-tls off` 时与 1.9.0 相同（测试覆盖）；`web status` 第一行不变，HTTPS 行跟在地址行后面；旧地址 `#k=…&p=N` 照旧打开 pane。
+- 网页 e2e `feat.e2e.ts` 两个复制测试每轮失败：**不是代码的问题**——用 HEAD（1.9.0）在单独的 worktree 编译后跑同样的文件，失败相同；条目 268 也记录了它们用 1.8.0 二进制一样失败。照常计数（推断部分：外因在本机环境）。
+- CA 文件：网页 e2e 和单元测试的 server 会在真实数据目录里建 CA（`log_dir` 在这些测试里没有隔离）；与用户自己的 server 第一次服务时建的是同一个，判断可以接受。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 代码正确性（错误路径、资源、并发） | 读 `tls.rs`、`web.rs` 新路由、`Https.tsx`。发现：按钮嵌在链接里、回到页面不再检查、IPv4 映射地址不签、死字段 `renew`、续期失败的说法、CA 并发创建（上面 1、2、6）。测试：lib 897/899，`web_host` 两个 status 测试失败（新行放末尾）。 | 有问题，修掉，重新计数 |
+| 2 | 逻辑正确与不变量（转写要密钥、只读拒绝、GET 405，CA 下载不要密钥、无 CA 时 404） | 不变量都在。测试：lib 900、e2e 213 全过；`cargo fmt --check` 有差异；网页 e2e 53/59：刷新丢 pane（4 个）、横向滚动（1 个），用 HEAD worktree 对照分开了原有的复制测试。 | 有问题（格式、3、4），修掉，重新计数 |
+| 3 | 边界与退化输入（损坏的 CA 文件、空录音、损坏的本地存储、web-tls 关） | 发现上面 5；第 2 轮的修法让返回离开页面（`draft.e2e`）。测试：lib 900、e2e 213；网页 56/59。临时 server（`ca-edges.ps1`，独立数据目录）：损坏的 CA → `web status` 写 "https: off: …ca.crt is damaged (`keepane web ca --forget` makes a new CA)"，`/ca.crt` 404 指向 `web status`；`web-tls off` 时 `web ca` 说页面没有 HTTPS；再打开后 `/ca.crt` 200（719 字节）。 | 有问题，修掉，重新计数 |
+| 4 | 机制通路存活（主题第二强调色、web-tls 开关、语言参数） | `--accent-2` 每个主题都设（单强调色时等于蓝色），换主题不留旧色。测试：lib 901、e2e 213、网页 57/59（两个复制测试）；`cargo fmt --check` 又有差异（CA 修改后没跑 fmt）。之后每轮先跑格式检查，失败就停。 | 有问题（格式），修掉，重新计数 |
+| 5 | 静态一致性（文档对代码）+ 机制通路存活（前几轮修法有没有测试） + 全量测试 | 文档：手册和 `web ca --forget` 的提示只说"下次 `keepane web` 建新的"，没说 `keepane web ca` 也建、正在服务的页面马上用上：只改文字（按用户 2026-12-09 的规则不重新计）。修法的测试：`overflow-x-clip` 和 "https: off" 这一行原来没有测试能杀掉它们的变异；补 `new.e2e` "a pane sliding in on a phone…"（动画停在第一帧量横向滚动）和 `it_starts_once_says_how_and_stops` 里的 HTTPS 关闭原因；变异 W4（去掉 `overflow-x-clip`）、R4（不写原因行）都被杀，源文件哈希复原一致。代码没改，只是测试补齐。测试：fmt、`clippy exit 0`；Windows lib 901、console 16、e2e 213；网页 57/59（两个复制测试）；Linux lib 878、e2e 208 全过。 | 干净（1/3） |
+| 6 | 可复现性（两个系统） | 网页构建两次 `dist/index.html` 哈希相同（A497836ACEC6…）。Windows 连跑 3 次：网页 https/files/new/chat/voice/now/draft/layout/edge 共 36 个 36/36 ×3（148、145、144 s），Rust lib `web` 35 ×3、`completion` 5 ×3、e2e HTTPS 1 ×3（15.25、15.27、15.27 s）。Linux 连跑 3 次：lib `web` 34 ×3（少的一个是只在 Windows 编译的防火墙测试）、e2e HTTPS 1 ×3。第一遍脚本把三个过滤词传给一次 `cargo test`（它只收一个），lib 那一项没跑；脚本的问题，分开重跑了。 | 干净（2/3） |
+| 7 | 真程序、真浏览器（ego lite，临时 server `-L r7`，独立数据目录） | 分享"查看"：弹窗里沙箱 iframe（`allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox`，848×670），同源地址 `/s/…`，分享页正文显示，"在新标签页打开""关闭"在。HTTPS：127.0.0.1 是安全上下文，设置菜单没有这一项（对）；改用本机内网地址 172.22.144.1（WSL 虚拟网卡）后有"HTTPS：装证书"，指纹与 `keepane web ca` 打印的相同（4C:9A:…:3C:F9），下载链接 `/ca.crt`。prism 主题：`--accent #5b2ee0`、`--accent-2 #0b6f91`，自己的气泡是两色渐变。频道栏：收起 300→72 px，刷新后仍是 72 px，按钮变"展开频道栏"。话筒不显示：临时 server 没有 ASR（`/api/info` 的 `asr`），按设计；话筒本身由 `voice.e2e`（假 ASR）覆盖。临时 server 一起来就在 7681 服务：同名 socket 以前留下的 `link/r7/web`（按设计记住），`web stop` 已清掉。截图在 scratchpad `ego-r7/`。 | 干净（3/3），验收通过 |
+
+- 发版前按 CI 的方式跑 `npm run check`（也检查测试的类型）：测试文件里两个类型错误（`files.e2e.ts` 的本地 `Share` 类型少 `sent`，`voice.e2e.ts` 的 `evaluate` 回调返回了 `window`）。只在测试代码里，不是被验收代码的问题，照常计数；改后 `npm run check` 通过，两个文件 5/5。各轮只跑了 `tsc -p .`（不含测试），以后每轮用 `npm run check`。
+
+发版计数：Windows lib 901 + console 16 + e2e 213 = 1130（`docs/index.html`）；网页 e2e 60（58 过，两个复制测试见上）；Linux lib 878、e2e 208。

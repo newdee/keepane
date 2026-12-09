@@ -37,12 +37,19 @@ export function stateOf(p: Pane): State {
     case "typing":
       return { tone: null, label: t("typing", "输入中") };
     case "idle":
+      // Its turn over, but what it began in the background still runs:
+      // free for a message, not done (drawn as working).
+      if (inBackground(p)) return { tone: "warning", label: t("free, still running in the background", "空闲，后台还在跑") };
       return { tone: "success", label: t("free", "空闲") };
   }
   if (p.unheard) return { tone: "warning", label: t("never said it is free", "没报告过空闲") };
   // `busy`, or a server too old to say more than free or not.
   return p.idle ? { tone: "success", label: t("free", "空闲") } : { tone: "warning", label: t("busy", "忙") };
 }
+
+/** How many things its agent still runs in the background (0: none, or an
+ *  older server), its turn over or not. */
+export const inBackground = (p: Pane) => (p.dead ? 0 : (p.background?.count ?? 0));
 
 /** A pane's heading: its name, else its program's title, else the program. */
 export const headOf = (p: Pane) => p.name || titleOf(p) || p.command || "?";

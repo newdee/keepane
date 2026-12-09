@@ -49,6 +49,83 @@ async function askingAgent(): Promise<string> {
   return pane;
 }
 
+/**
+ * A pane that reads as Claude Code, in `ai`, quiet, with its transcript
+ * (`lines`, JSON each, written now) where Claude Code keeps one. Its id and
+ * a way to add lines to that transcript.
+ */
+async function quietAgent(lines: object[]): Promise<{ pane: string; add: (line: object) => void }> {
+  const code = path.join(DIR, "agent-bin", "claude-code");
+  fs.mkdirSync(code, { recursive: true });
+  const cli = path.join(code, "idle.cjs");
+  fs.writeFileSync(cli, "setInterval(() => {}, 1 << 30);\n");
+  const work = path.join(DIR, "agent-work", token());
+  fs.mkdirSync(work, { recursive: true });
+  const before = new Set(paneIds());
+  kp("split-window", "-d", "-t", "notes", "-c", work, process.execPath, cli);
+  const pane = paneIds().find((p) => !before.has(p));
+  if (!pane) throw new Error("no new pane");
+  kp("set-work-mode", "-t", pane, "ai");
+  const folder = (process.platform === "win32" ? work : fs.realpathSync(work)).replace(/[^A-Za-z0-9]/g, "-");
+  const project = path.join(CLAUDE_DIR, "projects", folder);
+  fs.mkdirSync(project, { recursive: true });
+  const file = path.join(project, "s.jsonl");
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+  return { pane, add: (line) => fs.appendFileSync(file, JSON.stringify(line) + "\n") };
+}
+
+test("work left in the background: its turn over, still working, until its task ends", async ({ app, browser }) => {
+  const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+  const usage = { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 10000 };
+  const reply = (s: number, id: string, content: object[], stop: string | null) => ({
+    type: "assistant",
+    timestamp: at(s),
+    message: { id, model: "claude-opus-5-5", content, stop_reason: stop, usage },
+  });
+  const watch = "gh run watch 7 --exit-status";
+  const { pane, add } = await quietAgent([
+    { type: "user", timestamp: at(0), message: { role: "user", content: "release it, then wait for CI" } },
+    reply(1, "m1", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: watch, run_in_background: true } }], "tool_use"),
+    {
+      type: "user",
+      timestamp: at(2),
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", is_error: false, content: [{ type: "text", text: "Command running in background with ID: b1" }] }] },
+    },
+    reply(3, "m2", [{ type: "text", text: "CI runs; I will look when it ends." }], "end_turn"),
+  ]);
+  try {
+    // Its turn over: free for a message; its background step still runs.
+    await expect.poll(() => show(pane, "#{agent_background}"), { timeout: 20000, message: "read as running in the background" }).toBe("1");
+    await expect.poll(() => show(pane, "#{pane_state}"), { message: "its turn over" }).toBe("idle");
+    expect(show(pane, "#{agent_background_text}")).toBe(watch);
+    await app.open(page(portOf(app.baseUrl)));
+    await browser.reload();
+    await browser.locator("#nav-now").click();
+    // Under "在干活": what runs there, in place of its last line.
+    const row = browser.locator(`[data-work="${pane}"]`);
+    await expect(row).toHaveAttribute("data-background", "1");
+    await expect(row).toContainText(`后台：${watch}`);
+    // In the list of panes: drawn as working, free all the same.
+    await browser.locator("#nav-panes").click();
+    await expect(browser.locator(`[data-pane="${pane}"] .st`).first()).toHaveAttribute("class", /st-busy/);
+    await expect(browser.locator(`[data-pane="${pane}"] .st`).first()).toHaveAttribute("aria-label", "空闲，后台还在跑");
+    // Its task told over: nothing left; free, and done.
+    add({
+      type: "user",
+      timestamp: at(50),
+      turnOrigin: "task_notification",
+      message: { role: "user", content: "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Background command done</summary>\n</task-notification>" },
+    });
+    add(reply(51, "m3", [{ type: "text", text: "CI passed." }], "end_turn"));
+    await expect.poll(() => show(pane, "#{agent_background}"), { timeout: 20000, message: "its task over" }).toBe("0");
+    await expect(browser.locator(`[data-pane="${pane}"] .st`).first()).toHaveAttribute("class", /st-idle/);
+    await browser.locator("#nav-now").click();
+    await expect(browser.locator(`[data-work="${pane}"]`)).toHaveCount(0);
+  } finally {
+    closeIfThere(pane);
+  }
+});
+
 test("what a screen offers as answers: its menu, else a y/n asked last", async () => {
   const keys = (lines: string[]) => answersOf(lines, "Yes", "No").map((a) => `${a.key}:${a.label}${a.enter ? "+Enter" : ""}`);
   // Claude Code's menu, coloured, a choice wrapped, a hint after two spaces.

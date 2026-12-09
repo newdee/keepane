@@ -4025,6 +4025,8 @@ async fn a_theme_draws_the_panes_and_the_page_can_set_it() {
         (Some("tokyo-day"), Some("#e1e2e7"), Some("#3358b0"))
     );
     assert_eq!(v["palette"][1].as_str(), Some("#b21e49"));
+    // No second accent: none given, the page keeps the blue of the panes.
+    assert_eq!((&v["accent"], &v["accent2"]), (&serde_json::Value::Null, &serde_json::Value::Null));
     assert_eq!(
         v["names"],
         serde_json::json!([
@@ -4033,6 +4035,10 @@ async fn a_theme_draws_the_panes_and_the_page_can_set_it() {
             "terminal",
             "tokyo-night",
             "tokyo-day",
+            "prism",
+            "citrus",
+            "aurora",
+            "synth-day",
             "nord",
             "gruvbox-dark",
             "catppuccin-mocha",
@@ -4055,6 +4061,19 @@ async fn a_theme_draws_the_panes_and_the_page_can_set_it() {
         (v["name"].as_str(), v["bg"].as_str(), v["palette"][1].as_str()),
         (Some("tokyo-night"), Some("#1a1b26"), Some("#f7768e"))
     );
+    // A light theme with two accents: both given, for the page's sweep;
+    // and back to one without, none again (its empty second accent set).
+    let (code, body) = http(addr, "POST", "/api/theme?name=prism", "k", "").await;
+    assert_eq!(code, 200, "{body}");
+    c.wait_for("Prism's cool white", |s| bg_at(s) == Some(Color::Rgb(0xf7, 0xf8, 0xfc))).await;
+    let (_, body) = http(addr, "GET", "/api/theme", "k", "").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((v["accent"].as_str(), v["accent2"].as_str()), (Some("#5b2ee0"), Some("#0b6f91")));
+    let (code, body) = http(addr, "POST", "/api/theme?name=tokyo-night", "k", "").await;
+    assert_eq!(code, 200, "{body}");
+    let (_, body) = http(addr, "GET", "/api/theme", "k", "").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((v["name"].as_str(), &v["accent2"]), (Some("tokyo-night"), &serde_json::Value::Null));
     let ro = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ro_addr = ro.local_addr().unwrap();
     tokio::spawn(keepane::web::serve(ro, std::sync::Arc::new(keepane::web::State::new(&h.socket, "k", true))));
@@ -6864,6 +6883,100 @@ async fn a_browser_sees_what_is_shared_and_chooses_to_download() {
     assert!(msgs.contains("secret.txt viewed by 127.0.0.1; it was for once: ended"), "{msgs}");
     h.cli(&["kill-server"]).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A request over TLS, trusting `ca` only: status and body; or why the
+/// handshake failed.
+async fn https(addr: std::net::SocketAddr, ca: &[u8], path: &str, key: &str) -> Result<(u16, String), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(rustls::pki_types::CertificateDer::from(ca.to_vec())).map_err(|e| e.to_string())?;
+    let config =
+        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let name = rustls::pki_types::ServerName::IpAddress(addr.ip().into());
+    let mut s = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .map_err(|e| e.to_string())?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: phone\r\nX-Keepane-Key: {key}\r\n\r\n");
+    s.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    // A stream (`/api/watch`) ends at its first event: enough to show it flows.
+    let mut buf = [0u8; 8192];
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => out.extend_from_slice(&buf[..n]),
+            Ok(Err(e)) => return Err(e.to_string()),
+            Err(_) => return Err(format!("no more in 5 s after {:?}", String::from_utf8_lossy(&out))),
+        }
+        if path.starts_with("/api/watch") && out.windows(6).any(|w| w == b"data: ") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let status = text.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0);
+    Ok((status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default()))
+}
+
+/// HTTPS on the page's own port (`web-tls`, on by default): the same
+/// answers as HTTP, verified by keepane's local CA (served at /ca.crt with
+/// no key, its fingerprint in /api/info), a pane's screen streamed over it;
+/// HTTP on the same port as it always was. With web-tls off: no TLS, no CA.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_answers_https_on_the_same_port() {
+    let h = Harness::start("web-tls").await;
+    h.cli(&["new", "-d", "-s", "t"]).await;
+    let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+    assert_eq!(code, 0, "{err}");
+    let url = keepane::web::status_url(&status).expect(&status).to_string();
+    let port: u16 = url["http://127.0.0.1:".len()..].split('/').next().unwrap().parse().unwrap();
+    let key = url.split("#k=").nth(1).unwrap().to_string();
+    let addr = std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), port);
+    let (code, info) = http(addr, "GET", "/api/info", &key, "").await;
+    assert_eq!(code, 200, "{info}");
+    // The CA, as a phone downloads it: no key.
+    let (code, head, ca) = fetch(&format!("http://127.0.0.1:{port}/ca.crt"), "GET", "").await;
+    assert_eq!(code, 200, "{head}");
+    assert!(head.contains("application/x-x509-ca-cert"), "{head}");
+    use sha2::Digest;
+    let fp = sha2::Sha256::digest(&ca).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
+    assert!(info.contains(&format!("\"ca\":\"{fp}\"")), "{info} vs {fp}");
+    // The same answer over TLS, trusting that CA alone.
+    let (code, over_tls) = https(addr, &ca, "/api/info", &key).await.unwrap();
+    assert_eq!((code, over_tls.as_str()), (200, info.as_str()));
+    let (code, _) = https(addr, &ca, "/api/info", "wrong").await.unwrap();
+    assert_eq!(code, 401, "the key, as over HTTP");
+    let pane = h.cli(&["display-message", "-p", "-t", "t", "#{pane_id}"]).await.1.trim().replace('%', "%25");
+    let (code, events) = https(addr, &ca, &format!("/api/watch?pane={pane}"), &key).await.unwrap();
+    assert!(code == 200 && events.contains("data: {"), "{code} {events}");
+    // Another CA's trust: refused.
+    let mut p = rcgen::CertificateParams::default();
+    p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let other = p.self_signed(&rcgen::KeyPair::generate().unwrap()).unwrap();
+    assert!(https(addr, other.der(), "/api/info", &key).await.is_err(), "a CA that is not this one");
+    // HTTP alongside, as before.
+    assert_eq!(http(addr, "GET", "/api/info", &key, "").await.0, 200);
+
+    // Off: TLS is not spoken, and there is no CA to download.
+    h.cli(&["set", "-g", "web-tls", "off"]).await;
+    h.cli(&["web-stop"]).await;
+    let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", "127.0.0.1"]).await;
+    assert_eq!(code, 0, "{err}");
+    let url = keepane::web::status_url(&status).expect(&status).to_string();
+    let port: u16 = url["http://127.0.0.1:".len()..].split('/').next().unwrap().parse().unwrap();
+    let key = url.split("#k=").nth(1).unwrap().to_string();
+    let addr = std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), port);
+    assert!(https(addr, &ca, "/api/info", &key).await.is_err());
+    assert_eq!(fetch(&format!("http://127.0.0.1:{port}/ca.crt"), "GET", "").await.0, 404);
+    let (code, info) = http(addr, "GET", "/api/info", &key, "").await;
+    assert!(code == 200 && info.contains("\"ca\":null"), "{info}");
+    h.cli(&["kill-server"]).await;
 }
 
 /// More than one network card: `-b` with each address serves on every

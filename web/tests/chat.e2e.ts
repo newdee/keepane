@@ -105,6 +105,31 @@ test("the channels are listed by their last line and one opened says what was sa
   await expect(browser.locator("#nav-panes")).toHaveAttribute("aria-current", "page");
 });
 
+test("the channels fold to a strip of their marks, unread counts kept, and stay so after a reload", async ({ app, screen, browser }) => {
+  const unread = channels().find((c) => c.name === older)!.unread;
+  expect(unread).toBe(1);
+  await app.open(page(portOf(app.baseUrl)));
+  await browser.locator("#nav-chat").click();
+  const list = screen.getByRole("complementary", "频道");
+  await expect(list.getByRole("button", `#${newer}`)).toBeVisible();
+  await browser.locator("#chat-fold").click();
+  // The strip: each channel's mark, what is unread on it as the server counts.
+  await expect(browser.locator(`[data-chat-rail] button[aria-label="#${older} · ${unread} 条未读"]`)).toBeVisible();
+  expect((await browser.locator('aside[aria-label="频道"]').boundingBox())!.width).toBeLessThanOrEqual(80);
+  // A mark opens its channel beside the strip.
+  await browser.locator(`[data-chat-rail] button[aria-label^="#${older}"]`).click();
+  await expect(screen.getByRole("region", `#${older}`).getByText("an older line")).toBeVisible();
+  await expect.poll(() => channels().find((c) => c.name === older)!.unread, { message: "read by being shown" }).toBe(0);
+  // Kept on this device.
+  await browser.reload();
+  await browser.locator("#nav-chat").click();
+  await expect(browser.locator("[data-chat-rail]")).toBeVisible();
+  await browser.locator("#chat-fold").click();
+  await expect(list.getByRole("button", `#${newer}`)).toBeVisible();
+  await expect(browser.locator("[data-chat-rail]")).toHaveCount(0);
+  await browser.locator("#nav-panes").click();
+});
+
 test("a file sent in a channel shows by name and size and saves as it was sent", async ({ app, screen, browser }) => {
   // Sent by the bot, from a file of known bytes; what the line says of it
   // is the server's.

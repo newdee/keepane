@@ -45,6 +45,10 @@ snow = "0.9"
 # Agent definition files (docs/design/agent-defs.md): written by hand, with
 # comments and multi-line hook text, which JSON has neither of. Read only.
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem", "x509-parser"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+pem = { version = "4", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 # WinRT toasts (the notification with a "Go to pane" button) and WMI (the

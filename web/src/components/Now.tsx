@@ -1,9 +1,9 @@
 import { toast } from "@heroui/react";
-import { Check, ChevronRight, Moon, X } from "lucide-react";
+import { Check, ChevronRight, Moon, Play, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { answersOf, type Answer } from "../answers";
 import { getJson, post, q, type DoneItem, type Pane, type Screen } from "../api";
-import { bounced, headOf, quietFor, where } from "../format";
+import { bounced, headOf, inBackground, quietFor, where } from "../format";
 import { useTick, useVisible } from "../hooks";
 import { t } from "../i18n";
 import { StateMark } from "./PaneList";
@@ -16,7 +16,9 @@ const DONE_SHOWN = 8;
 const BACK_AFTER_MS = 8000;
 
 export const waits = (p: Pane) => p.waiting != null && !p.dead;
-export const works = (p: Pane) => !p.dead && !waits(p) && p.state === "busy";
+/** Working: a turn runs, or what its agent began in the background does
+ *  (a CI it waits on), its turn over. */
+export const works = (p: Pane) => !p.dead && !waits(p) && (p.state === "busy" || inBackground(p) > 0);
 
 const hhmm = (at?: string) => {
   const d = at ? new Date(at) : null;
@@ -204,28 +206,55 @@ export function NowView({ panes, log, readOnly, current, onOpen, onAll, reload, 
       {working.length ? (
         <section aria-label={t("Working", "在干活")}>
           <h3 className="px-5 pt-5 pb-1.5 font-data text-xs font-semibold text-muted">{t("Working", "在干活")}</h3>
-          {working.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              data-work={p.id}
-              aria-current={p.id === current ? "true" : undefined}
-              onClick={() => !bounced("open") && onOpen(p.id)}
-              className="row-press flex w-full items-center gap-3 px-5 py-2.5 text-left outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus aria-[current]:bg-accent-soft"
-            >
-              <StateMark p={p} />
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-2">
-                  <span className="font-medium">{headOf(p)}</span>
-                  <span className="truncate font-data text-[11px] text-muted">{where(p)}</span>
+          {working.map((p) => {
+            // Its turn over, only the background left: what runs there and
+            // for how long, in place of its last line.
+            const bg = p.background;
+            const behind = p.state !== "busy" && bg ? bg : null;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                data-work={p.id}
+                data-background={bg ? bg.count : undefined}
+                aria-current={p.id === current ? "true" : undefined}
+                onClick={() => !bounced("open") && onOpen(p.id)}
+                className="row-press flex w-full items-center gap-3 px-5 py-2.5 text-left outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus aria-[current]:bg-accent-soft"
+              >
+                <StateMark p={p} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className="font-medium">{headOf(p)}</span>
+                    <span className="truncate font-data text-[11px] text-muted">{where(p)}</span>
+                    {bg && !behind ? (
+                      <span className="ml-auto shrink-0 font-data text-[11px] text-muted">{t(`+${bg.count} in the background`, `后台 ${bg.count} 个`)}</span>
+                    ) : null}
+                  </span>
+                  {behind ? (
+                    <span className="flex items-center gap-1.5 truncate font-term text-xs text-muted">
+                      <Play className="size-3 shrink-0 text-accent" aria-hidden />
+                      <span className="truncate">
+                        {t("in the background: ", "后台：")}
+                        {behind.text}
+                        {behind.count > 1 ? t(` (+${behind.count - 1} more)`, `（还有 ${behind.count - 1} 个）`) : ""}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="block truncate font-term text-xs text-muted">{p.last || " "}</span>
+                  )}
                 </span>
-                <span className="block truncate font-term text-xs text-muted">{p.last || " "}</span>
-              </span>
-              <span className="shrink-0 font-data text-xs text-accent tabular-nums" title={t("since it last printed", "距上次输出")}>
-                {quietFor(p.quiet + since)}
-              </span>
-            </button>
-          ))}
+                {behind ? (
+                  <span className="shrink-0 font-data text-xs text-accent tabular-nums" title={t("running in the background for", "已在后台跑")}>
+                    {quietFor(behind.for + since)}
+                  </span>
+                ) : (
+                  <span className="shrink-0 font-data text-xs text-accent tabular-nums" title={t("since it last printed", "距上次输出")}>
+                    {quietFor(p.quiet + since)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </section>
       ) : null}
 
@@ -240,7 +269,12 @@ export function NowView({ panes, log, readOnly, current, onOpen, onAll, reload, 
         <section aria-label={t("Just done", "刚做完")}>
           <h3 className="px-5 pt-5 pb-1.5 font-data text-xs font-semibold text-muted">{t("Just done", "刚做完")}</h3>
           {done.map((d, i) => {
-            const there = panes.some((p) => p.id === d.pane);
+            const pane = panes.find((p) => p.id === d.pane);
+            const there = !!pane;
+            // The latest done of a pane whose agent still runs something in
+            // the background: its turn is done, its work is not.
+            const latest = done.findIndex((e) => e.pane === d.pane) === i;
+            const still = latest && d.kind === "agent" && pane ? inBackground(pane) : 0;
             return (
               <button
                 key={d.id ?? i}
@@ -250,8 +284,19 @@ export function NowView({ panes, log, readOnly, current, onOpen, onAll, reload, 
                 className="row-press flex w-full items-center gap-3 px-5 py-2 text-left text-sm outline-none enabled:hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <span className="w-10 shrink-0 font-data text-xs text-muted tabular-nums">{hhmm(d.at)}</span>
-                {d.ok === false ? <X className="size-3.5 shrink-0 text-danger" /> : <Check className="size-3.5 shrink-0 text-success" />}
+                {d.ok === false ? (
+                  <X className="size-3.5 shrink-0 text-danger" />
+                ) : still ? (
+                  <Play className="size-3.5 shrink-0 text-accent" aria-label={t("still running in the background", "后台还在跑")} />
+                ) : (
+                  <Check className="size-3.5 shrink-0 text-success" />
+                )}
                 <span className="min-w-0 flex-1 truncate">{d.text}</span>
+                {still ? (
+                  <span data-still={d.pane} className="shrink-0 font-data text-[11px] text-accent">
+                    {t("background still running", "后台还在跑")}
+                  </span>
+                ) : null}
               </button>
             );
           })}

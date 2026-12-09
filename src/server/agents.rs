@@ -812,6 +812,19 @@ impl Stats {
         ctx.agent_cpu = format!("{:.0}%", self.cpu);
         ctx.agent_mem = crate::sysinfo::human_bytes(self.mem);
         [ctx.agent_tokens, ctx.agent_tools, ctx.agent_turns] = self.counts();
+        (ctx.agent_background, ctx.agent_background_text, ctx.agent_background_since) = self.background();
+    }
+
+    /// What it began in the background and still runs (a command run with
+    /// `run_in_background`, a subagent so started), whichever turn began
+    /// it: how many, the oldest one (its command, else its tool) on one
+    /// line, and when that began (unix seconds). Its turn may be over: it
+    /// still works, though it is free for a message.
+    pub fn background(&self) -> (usize, String, i64) {
+        let running: Vec<&super::trace::Span> = self.trace.iter().filter(|s| s.background && s.end.is_none()).collect();
+        let Some(oldest) = running.iter().min_by_key(|s| s.start) else { return (0, String::new(), 0) };
+        let what = if oldest.detail.is_empty() { &oldest.name } else { &oldest.detail };
+        (running.len(), what.split_whitespace().collect::<Vec<_>>().join(" "), oldest.start.div_euclid(1000))
     }
 
     /// Tokens, tools called and turns, as they read; empty when not known
@@ -2074,6 +2087,37 @@ mod tests {
         cursor.fill(&mut ctx);
         assert_eq!((ctx.agent.as_str(), ctx.agent_tokens.as_str(), ctx.agent_cost.as_str()), ("cursor", "", ""));
         assert_eq!(Stats::default().counts(), ["0".to_string(), "0".into(), "0".into()], "Claude's: known");
+    }
+
+    /// What an agent still runs in the background: only steps begun so and
+    /// not over, whichever turn began them; the oldest named, its command
+    /// on one line; nothing when none runs.
+    #[test]
+    fn what_still_runs_in_the_background() {
+        use super::super::trace::{Span, SpanKind};
+        let step = |id: &str, start: i64, background: bool, end: Option<i64>, detail: &str| {
+            let mut s = Span::new(id.into(), Some("t1".into()), SpanKind::of_tool("Bash"), "Bash".into(), start);
+            (s.background, s.end, s.detail) = (background, end, detail.into());
+            s
+        };
+        let mut a = Stats::default();
+        assert_eq!(a.background(), (0, String::new(), 0), "no steps");
+        a.trace = Arc::new(vec![
+            step("a", 1_000, false, None, "cargo build"),
+            step("b", 9_000, true, None, "cargo test"),
+            step("c", 5_500, true, None, "gh run watch 7\n  --exit-status"),
+            step("d", 2_000, true, Some(3_000), "npm run dev"),
+        ]);
+        assert_eq!(a.background(), (2, "gh run watch 7 --exit-status".into(), 5));
+        let mut ctx = crate::format::Context::default();
+        a.fill(&mut ctx);
+        assert_eq!(
+            (ctx.agent_background, ctx.agent_background_text.as_str(), ctx.agent_background_since),
+            (2, "gh run watch 7 --exit-status", 5)
+        );
+        // Over (its task told it ended): none left.
+        a.trace = Arc::new(vec![step("c", 5_500, true, Some(9_000), "gh run watch 7")]);
+        assert_eq!(a.background().0, 0);
     }
 
     /// The watcher on this machine's processes: a pane whose process (this

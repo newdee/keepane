@@ -86,7 +86,9 @@ pub fn complete(
         if canon == "completion" {
             owned(SHELLS)
         } else if canon == "web" && rest.len() == 1 && !current.starts_with('-') {
-            owned(&["status", "stop"])
+            owned(&["ca", "status", "stop", "voice"])
+        } else if canon == "web" && rest.len() == 2 && rest[1] == "ca" {
+            owned(&["--forget"])
         } else if canon == "link" && rest.len() == 1 && !current.starts_with('-') {
             owned(&[
                 "add",
@@ -477,6 +479,8 @@ mod tests {
         // `web`'s own words, then nothing more; its flags as usual.
         assert_eq!(offer(&["web"], "st"), ["status", "stop"]);
         assert!(offer(&["web", "status"], "").is_empty());
+        assert_eq!(offer(&["web"], ""), ["ca", "status", "stop", "voice"]);
+        assert_eq!(offer(&["web", "ca"], ""), ["--forget"]);
         assert_eq!(offer(&["web"], "--r"), ["--read-only"]);
         assert_eq!(offer(&["link"], "a"), ["add", "allow", "attach"]);
         // keepane's agents, then the defined ones (the shipped codewhale);

@@ -438,6 +438,37 @@ screen (a menu of numbered choices, one of them pointed at, `❯ 1. Yes`; else
 `y`/`n` for a `[y/n]` question on the last line written) and typed
 into the pane as keys (`/api/send`; Enter after `y`/`n`).
 
+The page's microphone, by the pane's box and the chat's, turns speech into
+text on this computer, nothing sent anywhere else: `keepane web voice`
+downloads CrispASR and its model once (about 500 MB, a fixed version, its
+SHA-256 checked) into the data directory, or `web-asr-bin` and
+`web-asr-model` name ones already there. The server starts it on the
+first recording (under a second), at most 2 recordings at once of at most
+120 seconds each (`/api/transcribe?lang=zh|en|auto`, a 16 kHz mono WAV the
+page makes), and stops it after 10 idle minutes and with the server. The
+text goes into the box (sent at once when the pane's box sends as you
+type). A read-only page has no microphone. Where the browser does not
+record (a page on plain HTTP), the microphone opens the phone's own
+recorder and the page sends what it gives.
+
+The page answers HTTPS on its own port too (`web-tls`, on), with a
+certificate of keepane's own local CA (`web-tls/ca.crt` in the data
+directory; its key never leaves this computer): it signs only private,
+Tailscale and loopback addresses and `.local` names, so it cannot stand in
+for a public site. `keepane web ca` prints where it is, its SHA-256, and a
+QR code to download it (`/ca.crt`, or `/ca.mobileconfig` for an iPhone;
+neither needs the key); the page's settings menu has the steps (HTTPS:
+install the certificate). A page opened on HTTP moves to HTTPS by itself
+once this device trusts the CA, the key kept in the address's `#`.
+`keepane web ca --forget` deletes the CA: HTTPS stops until a new one is
+made (by `keepane web ca`, or the next `keepane web`; a page being served
+takes it up at once), and a phone's copy is removed in its own settings. `web-tls-tailscale on` asks Tailscale for a certificate of this
+machine's tailnet name (`tailscale cert`, then each day), which every
+browser takes with nothing installed; the page moves to it the same way.
+It is off unless turned on: Let's Encrypt puts the name in public
+Certificate Transparency logs. `web status` says how each went (the
+tailnet's HTTPS certificates turned off, say).
+
 The page's list shown as a grid asks for each pane's last lines with it
 (`/api/panes?tail=4`, 1 to 8), which the server gives as `web-tails` (with
 N): `{"%3": [...]}`, the last N lines each pane printed, oldest first,
@@ -834,10 +865,14 @@ what keepane can use from `~/.tmux.conf` (or any config), once, and writes
 the rest commented out with why. The default look is Paper Dark, ink on
 dark paper with one accent in cinnabar; the themes in the repository's
 `themes/` directory (`plain.conf` is tmux's look) are ordinary config files
-to source. Nine are built in: `set -g theme paper` switches to the light
+to source. Thirteen are built in: `set -g theme paper` switches to the light
 one, `paper-dark` back; `terminal` leaves every colour to the terminal
 (its own text, background and palette: a translucent window shows through);
-`tokyo-night` (the default up to 0.37) and its light `tokyo-day`; `nord`,
+`tokyo-night` (the default up to 0.37) and its light `tokyo-day`; four
+more light ones with a second accent, which the phone page draws as a
+sweep from one to the other: `prism` (violet into teal), `citrus` (blood
+orange into magenta), `aurora` (teal into indigo), `synth-day` (hot pink
+into sea blue); `nord`,
 `gruvbox-dark`, `catppuccin-mocha`, `dracula`.
 A theme of your own is a `NAME.conf` in `theme-path` (`~/.keepane/themes`),
 lines of `set -g` as the built-in ones are, of the options a theme sets;
@@ -1138,8 +1173,12 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `link-agents-limit` | `1G` | The largest `send-agents` pack. |
 | `web-upload-dir` | `keepane-uploads` | Where a file sent from the phone goes (under the pane's directory). |
 | `web-upload-max` | `2G` | The largest file the phone page takes. |
+| `web-asr-bin` | empty | The speech-to-text program the phone page's microphone uses (empty: `keepane web voice`'s). |
+| `web-asr-model` | empty | Its model file (empty: `keepane web voice`'s). |
+| `web-tls` | `on` | The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`). |
+| `web-tls-tailscale` | `off` | HTTPS by this machine's Tailscale name (`tailscale cert`; the name goes into public certificate logs). |
 | `hint-open` | empty | What opens a path picked in `hints` (empty: VS Code, `$EDITOR`, the desktop). |
-| `theme` | `paper-dark` | The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`) or a `NAME.conf` of `theme-path`. |
+| `theme` | `paper-dark` | The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `prism`, `citrus`, `aurora`, `synth-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`) or a `NAME.conf` of `theme-path`. |
 | `theme-path` | `~/.keepane/themes` | Where `theme` finds themes of your own: `NAME.conf` files. |
 | `window-style` | *(theme)* | The panes' own colours. |
 | `pane-colours` | *(theme)* | The 16 colours drawn for a program's first 16. |
@@ -1173,6 +1212,7 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
 | `pane_work_mode`, `pane_state`, `pane_idle`, `pane_unheard` | Its work mode; `idle`, `busy`, `typing`, `no-agent`, `unknown`, `exited` or `-`; idle; its agent never said it is free. |
 | `pane_inbox`, `pane_message`, `pane_status` | Messages waiting; the one it works on; what it said it does (`pane-status`). |
 | `pane_waiting`, `pane_waiting_since` | What its agent waits on you for (its own words, else `waits for you`; empty when nothing); since when (a unix time, 0 when nothing). |
+| `agent_background`, `agent_background_text`, `agent_background_since` | What its agent still runs in the background (a turn may be over, the pane free for a message): how many; the oldest one, on one line; since when (a unix time, 0 when none). |
 | `pane_width`, `pane_height`, `pane_top`, `pane_left`, `pane_bottom`, `pane_right` | Its size and where its edges are. |
 | `pane_at_top`, `pane_at_bottom`, `pane_at_left`, `pane_at_right` | Flags: at the window's edge. |
 | `pane_active`, `pane_last`, `pane_dead`, `pane_in_mode`, `pane_synchronized`, `pane_passthrough` | Flags: active, the last one, its program exited, in copy mode, keys go to all, passthrough allowed. |

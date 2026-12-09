@@ -1,9 +1,10 @@
 import { Button } from "@heroui/react";
-import { ArrowLeft, AtSign, Hash, MessagesSquare, Paperclip, Reply, SendHorizontal, Users, X } from "lucide-react";
+import { ArrowLeft, AtSign, Hash, MessagesSquare, PanelLeftClose, PanelLeftOpen, Paperclip, Reply, SendHorizontal, Users, X } from "lucide-react";
 import { FileChip, GroupFiles } from "./Files";
+import { MicButton, joinSaid } from "./Voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getJson, post, q } from "../api";
-import { useVisible } from "../hooks";
+import { useStored, useVisible } from "../hooks";
 import { t } from "../i18n";
 
 // The group chat (docs/design/chat.md), as the page shows it: the channels
@@ -62,7 +63,7 @@ function Quote({ n, line, person }: { n: number; line?: Line; person: boolean })
     <span
       className={
         "mb-1 block truncate border-l-2 pl-2 text-[12px] " +
-        (person ? "border-accent-foreground/50 text-accent-foreground/80" : "border-separator text-muted")
+        (person ? "border-accent-foreground/50 text-accent-foreground/80" : "border-[var(--accent-2,var(--accent))] text-muted")
       }
     >
       ↩ {line ? quoteOf(line) : `#${n}`}
@@ -232,19 +233,61 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
     setOpen(id);
   };
   const showList = wide || !picked;
+  // On a wide screen the channels fold down to a strip of their marks (kept
+  // on this device, as the panes' list is).
+  const [foldedStored, setFolded] = useStored<boolean>("keepane-chat-rail", false);
+  const folded = wide && foldedStored;
+  if (showList && folded) {
+    return (
+      <div className="flex min-h-0 flex-1">
+        <aside className="thin-scroll flex min-h-0 w-[72px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-separator py-2.5" aria-label={t("Channels", "频道")}>
+          <Button id="chat-fold" isIconOnly variant="ghost" size="sm" aria-label={t("Show the channels", "展开频道栏")} aria-expanded={false} onPress={() => setFolded(false)}>
+            <PanelLeftOpen className="size-4.5" />
+          </Button>
+          <ul className="mt-1 flex flex-col items-center gap-1.5" data-chat-rail>
+            {(channels || []).map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() => pick(c.id)}
+                  aria-current={c.id === open ? "true" : undefined}
+                  aria-label={c.unread ? t(`#${c.name} · ${c.unread} unread`, `#${c.name} · ${c.unread} 条未读`) : `#${c.name}`}
+                  title={`#${c.name}`}
+                  className="relative grid size-14 place-items-center rounded-2xl outline-none hover:bg-surface aria-[current]:bg-surface aria-[current]:ring-1 aria-[current]:ring-separator focus-visible:ring-2 focus-visible:ring-focus"
+                >
+                  <ChannelMark name={c.name} />
+                  {c.unread ? (
+                    <span className="sweep absolute top-0.5 right-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold shadow-[0_0_0_2px_var(--background)]">
+                      {c.unread > 99 ? "99+" : c.unread}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        {picked ? <Conversation key={picked.id} channel={picked} wide={wide} readOnly={readOnly} onBack={() => setOpen(null)} onSaid={reload} /> : null}
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-0 flex-1">
       {showList ? (
         <aside
           className={
             "thin-scroll flex min-h-0 flex-col overflow-y-auto " +
-            (wide ? "w-[320px] shrink-0 border-r border-separator" : "flex-1")
+            (wide ? "w-[300px] shrink-0 border-r border-separator" : "flex-1")
           }
           aria-label={t("Channels", "频道")}
         >
-          <div className="flex items-center gap-2 px-4 pt-3 pb-2">
+          <div className="flex items-center gap-1.5 px-4 pt-3 pb-2">
             <MessagesSquare className="size-4.5 text-muted" />
-            <h2 className="flex-1 text-[15px] font-semibold">{t("Group chat", "群聊")}</h2>
+            <h2 className="flex-1 text-[17px] font-bold tracking-tight">{t("Group chat", "群聊")}</h2>
+            {wide ? (
+              <Button id="chat-fold" isIconOnly variant="ghost" size="sm" aria-label={t("Fold the channels away", "收起频道栏")} aria-expanded onPress={() => setFolded(true)}>
+                <PanelLeftClose className="size-4.5" />
+              </Button>
+            ) : null}
             {onClose ? (
               <Button isIconOnly variant="ghost" size="sm" aria-label={t("Back to the panes", "回到 pane 列表")} onPress={onClose}>
                 <X className="size-4.5" />
@@ -280,8 +323,16 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
   );
 }
 
+/** A channel's mark: `#` on its own colour. */
+function ChannelMark({ name, small }: { name: string; small?: boolean }) {
+  return (
+    <span className={"grid shrink-0 place-items-center text-white shadow-sm " + (small ? "size-8 rounded-[10px] " : "size-10 rounded-[13px] ") + channelColour(name).dot}>
+      <Hash className={small ? "size-4" : "size-4.5"} />
+    </span>
+  );
+}
+
 function ChannelRow({ c, active, onOpen }: { c: ChatChannel; active: boolean; onOpen: () => void }) {
-  const colour = channelColour(c.name);
   const latest = c.latest && c.latest.handle ? c.latest : null;
   return (
     <li>
@@ -292,12 +343,10 @@ function ChannelRow({ c, active, onOpen }: { c: ChatChannel; active: boolean; on
         aria-label={`#${c.name}`}
         className={
           "flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors " +
-          (active ? "bg-surface-secondary" : "hover:bg-surface")
+          (active ? "bg-surface shadow-sm ring-1 ring-separator" : "hover:bg-surface")
         }
       >
-        <span className={"grid size-10 shrink-0 place-items-center rounded-2xl text-white shadow-sm " + colour.dot}>
-          <Hash className="size-4.5" />
-        </span>
+        <ChannelMark name={c.name} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className={"truncate text-[15px] " + (c.unread ? "font-semibold" : "font-medium")}>{c.name}</span>
@@ -317,7 +366,7 @@ function ChannelRow({ c, active, onOpen }: { c: ChatChannel; active: boolean; on
             {c.unread ? (
               <span
                 aria-label={t(`${c.unread} unread`, `${c.unread} 条未读`)}
-                className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-foreground"
+                className="sweep grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold"
               >
                 {c.unread > 99 ? "99+" : c.unread}
               </span>
@@ -473,12 +522,24 @@ function Conversation({
             <ArrowLeft className="size-4.5" />
           </Button>
         ) : null}
-        <span className={"grid size-8 shrink-0 place-items-center rounded-xl text-white " + channelColour(channel.name).dot}>
-          <Hash className="size-4" />
-        </span>
+        <ChannelMark name={channel.name} small />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[15px] leading-tight font-semibold">{channel.name}</div>
           {channel.topic ? <div className="truncate text-xs text-muted">{channel.topic}</div> : null}
+        </div>
+        {/* Who is here now: the first few online, each its mark. */}
+        <div className="hidden items-center sm:flex" aria-hidden>
+          {staying
+            .filter((m) => m.online !== false)
+            .slice(0, 4)
+            .map((m) => (
+              <span
+                key={m.handle}
+                className={"-ml-1.5 grid size-6.5 place-items-center rounded-[9px] text-[10.5px] font-semibold text-white shadow-[0_0_0_2px_var(--background)] " + colourOf(m.handle, members).dot}
+              >
+                {m.handle.slice(0, 1).toUpperCase()}
+              </span>
+            ))}
         </div>
         <Button
           isIconOnly
@@ -495,9 +556,9 @@ function Conversation({
           <Paperclip className="size-4" />
         </Button>
         <Button
-          variant="ghost"
+          variant={showMembers ? "secondary" : "ghost"}
           size="sm"
-          className="gap-1.5 pointer-coarse:h-11"
+          className={"gap-1.5 pointer-coarse:h-11 " + (showMembers ? "text-accent" : "")}
           aria-label={t("Members", "成员")}
           aria-expanded={showMembers}
           onPress={() => {
@@ -636,10 +697,13 @@ function Bubbles({
   if (group.person) {
     return (
       <div className="flex flex-col items-end gap-1">
-        <span className="px-1 text-[11px] text-muted">{clock(group.at)}</span>
+        <span className="flex items-baseline gap-1.5 px-1 text-[11px] text-muted">
+          {clock(group.at)}
+          <b className="text-[13px] font-semibold text-foreground">{t("You", "你")}</b>
+        </span>
         {group.lines.map((l) => (
           <div key={l.seq} className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
-            <div className="max-w-full rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words text-accent-foreground shadow-sm">
+            <div className="sweep max-w-full rounded-[16px_4px_16px_16px] px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words shadow-[0_8px_22px_-14px_var(--accent)]">
               {l.re ? <Quote n={l.re} line={find(l.re)} person /> : null}
               {l.text}
               <Files line={l} channel={channel} />
@@ -650,23 +714,28 @@ function Bubbles({
       </div>
     );
   }
+  // Its state now, as a dot on its mark: busy, free, or gone.
+  const m = members.find((x) => x.handle === group.handle);
+  const state = !m || m.left || m.online === false ? null : m.busy ? "bg-accent" : "bg-success";
   return (
     <div className="flex gap-2.5">
-      <span className={"mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold text-white " + colour.dot} aria-hidden>
+      <span className={"relative mt-0.5 grid size-8 shrink-0 place-items-center rounded-[10px] text-sm font-semibold text-white " + colour.dot} aria-hidden>
         {group.handle.slice(0, 1).toUpperCase()}
+        {state ? <span className={"absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full shadow-[0_0_0_2px_var(--background)] " + state} /> : null}
       </span>
       <div className="flex min-w-0 flex-col items-start gap-1">
         <div className="flex items-baseline gap-2 px-1">
           <span className={"text-[13px] font-semibold " + colour.text}>{group.handle}</span>
-          {group.role ? <span className="text-xs text-muted">{group.role}</span> : null}
+          {group.role ? <span className="rounded-md bg-surface-secondary px-1.5 font-data text-[10.5px] text-muted">{group.role}</span> : null}
           <span className="text-[11px] text-muted">{clock(group.at)}</span>
         </div>
-        {group.lines.map((l) => (
+        {group.lines.map((l, i) => (
           <div key={l.seq} className="flex max-w-full flex-col items-start sm:max-w-[42rem]">
             <div
               className={
-                "max-w-full rounded-2xl rounded-tl-md bg-surface px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words shadow-sm " +
-                (calls(l) ? "ring-2 ring-accent/50" : "")
+                "max-w-full bg-surface px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words ring-1 ring-separator " +
+                (i === 0 ? "rounded-[4px_16px_16px_16px] " : "rounded-2xl ") +
+                (calls(l) ? "ring-2 ring-accent/60" : "")
               }
             >
               {l.re ? <Quote n={l.re} line={find(l.re)} person={false} /> : null}
@@ -689,7 +758,7 @@ function MemberList({ members, wide, onClose }: { members: Member[]; wide: boole
     <aside
       className={
         "thin-scroll min-h-0 overflow-y-auto border-l border-separator bg-background " +
-        (wide ? "w-[260px] shrink-0" : "absolute inset-x-0 bottom-0 top-auto z-20 max-h-[60%] rounded-t-3xl border-t shadow-2xl")
+        (wide ? "w-[250px] shrink-0" : "absolute inset-x-0 bottom-0 top-auto z-20 max-h-[60%] rounded-t-3xl border-t shadow-2xl")
       }
       aria-label={t("Members", "成员")}
     >
@@ -708,17 +777,8 @@ function MemberList({ members, wide, onClose }: { members: Member[]; wide: boole
           const colour = colourOf(m.handle, members);
           return (
             <li key={m.handle} className={"flex items-center gap-3 rounded-xl px-2 py-2 " + (on ? "" : "opacity-55")}>
-              <span className="relative">
-                <span className={"grid size-8 place-items-center rounded-full text-sm font-semibold text-white " + colour.dot}>
-                  {m.handle.slice(0, 1).toUpperCase()}
-                </span>
-                <span
-                  className={
-                    "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-background " +
-                    (!on ? "bg-zinc-400" : m.busy ? "bg-amber-500" : "bg-emerald-500")
-                  }
-                  title={m.left ? t("left", "已离开") : !on ? t("offline", "离线") : m.busy ? t("busy", "忙") : t("idle", "空闲")}
-                />
+              <span className={"grid size-8 shrink-0 place-items-center rounded-[10px] text-sm font-semibold text-white " + colour.dot}>
+                {m.handle.slice(0, 1).toUpperCase()}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-1.5">
@@ -733,6 +793,16 @@ function MemberList({ members, wide, onClose }: { members: Member[]; wide: boole
                       : t(`offline · was ${m.ident.place || "?"}`, `离线 · 原在 ${m.ident.place || "?"}`)}
                   {m.hear === "all" ? t(" · hears all", " · 收听全部") : ""}
                 </span>
+              </span>
+              {/* Its state in a word, on its colour. */}
+              <span
+                data-state
+                className={
+                  "shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold " +
+                  (!on ? "bg-surface-secondary text-muted" : m.busy ? "bg-accent/12 text-accent" : "bg-success/12 text-success")
+                }
+              >
+                {m.left ? t("left", "已离开") : !on ? t("offline", "离线") : m.busy ? t("busy", "忙") : t("idle", "空闲")}
               </span>
             </li>
           );
@@ -847,8 +917,8 @@ function Composer({
           </button>
         </div>
       ) : null}
-      <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-separator bg-surface px-3 py-1.5 focus-within:border-accent">
-        <AtSign className="mb-2 size-4 shrink-0 text-muted" aria-hidden />
+      <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-separator bg-surface px-3 py-1.5 shadow-[0_10px_30px_-20px_var(--accent)] focus-within:border-accent">
+        <AtSign className="mb-2.5 size-4 shrink-0 text-muted" aria-hidden />
         <textarea
           ref={area}
           rows={1}
@@ -890,16 +960,22 @@ function Composer({
             }
           }}
         />
-        <Button
-          isIconOnly
-          size="sm"
-          className="mb-0.5 rounded-full pointer-coarse:size-10"
+        <MicButton
+          className="rounded-xl"
+          onText={(said) => {
+            setText((now) => joinSaid(now, said));
+            setTimeout(() => area.current?.focus(), 0);
+          }}
+        />
+        <button
+          type="button"
+          className="sweep mb-0.5 grid size-9 shrink-0 place-items-center rounded-xl shadow-[0_6px_16px_-8px_var(--accent)] outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40 disabled:shadow-none pointer-coarse:size-10"
           aria-label={t("Send", "发送")}
-          isDisabled={!text.trim() || busy}
-          onPress={send}
+          disabled={!text.trim() || busy}
+          onClick={send}
         >
           <SendHorizontal className="size-4" />
-        </Button>
+        </button>
       </div>
     </div>
   );

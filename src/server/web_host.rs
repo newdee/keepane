@@ -60,6 +60,9 @@ pub(super) struct WebHost {
     drawn: usize,
     /// The firewall blocking this program, as said (the line, and the
     /// command that lifts it); None: not, or not known yet.
+    /// Why HTTPS is off though `web-tls` is on (its CA could not be read
+    /// or made), for `web-status`.
+    tls_off: Option<String>,
     firewall: Option<(String, String)>,
     /// The firewall's rules: how many times read, when next, one read under way.
     firewall_reads: usize,
@@ -173,6 +176,13 @@ impl WebHost {
         let mut lines = vec![first];
         for (ip, _) in self.served.iter().skip(1) {
             lines.push(format!("also {}", scanned(*ip, self.port, &self.key)));
+        }
+        // How it answers HTTPS, beside where it is served.
+        if let Some(tls) = &self.state.tls {
+            lines.extend(tls.status());
+        }
+        if let Some(why) = &self.tls_off {
+            lines.push(format!("https: off: {why}"));
         }
         let mut peers: Vec<&Peer> = self.peers.iter().collect();
         // Connected first; each group in the order they came.
@@ -303,8 +313,33 @@ impl Server {
         let generation = self.web_generation;
         let events = self.events.clone();
         let asks = self.events.clone();
+        // HTTPS on the same port, by keepane's local CA (made the first
+        // time): what fails leaves the page on HTTP, said in the log and by
+        // `web-status`.
+        let mut tls_off = None;
+        let tls = if self.opts.web_tls {
+            match crate::web::tls::Ca::load_or_make() {
+                Ok(ca) => {
+                    let tls = std::sync::Arc::new(crate::web::tls::Tls::new(ca));
+                    // By the Tailscale name too, when the person turned it on
+                    // (the name goes into public certificate logs).
+                    if self.opts.web_tls_tailscale {
+                        tls.keep_tailnet();
+                    }
+                    Some(tls)
+                }
+                Err(e) => {
+                    log::warn!("web: no HTTPS: {e:#}");
+                    tls_off = Some(format!("{e:#}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let state = std::sync::Arc::new(
             crate::web::State::new(&self.socket, &key, o.read_only)
+                .tls(tls)
                 .notify(move |seen| {
                     let _ = events.send(Event::Web(generation, seen));
                 })
@@ -332,6 +367,7 @@ impl Server {
             peers: Vec::new(),
             refused: Vec::new(),
             drawn: 0,
+            tls_off,
             firewall: None,
             firewall_reads: 0,
             firewall_next: Instant::now() + FIREWALL_AFTER[0],
@@ -654,13 +690,19 @@ mod tests {
         let first = text(s.web_start(here()));
         let url = crate::web::status_url(&first).expect(&first).to_string();
         assert!(url.starts_with("http://127.0.0.1:") && !url.contains(":0/"), "{url}");
-        assert!(url.contains("/#k=") && first.ends_with(" · 0 connected"), "{first}");
+        let head = first.lines().next().unwrap_or_default();
+        assert!(url.contains("/#k=") && head.ends_with(" · 0 connected"), "{first}");
         assert_eq!(crate::web::status_url(&text(s.web_start(Options::default()))), Some(url.as_str()));
         // The same flags again (a config read again): how it serves, too.
         assert_eq!(crate::web::status_url(&text(s.web_start(here()))), Some(url.as_str()));
         let again = text(s.web_start(Options { read_only: true, ..here() }));
         assert!(again.starts_with("error: web: already serving"), "{again}");
         assert_eq!(s.web.as_ref().map(|w| w.url().to_string()), Some(url));
+        // HTTPS off though web-tls is on (its CA damaged, say): why, beside
+        // where it is served.
+        s.web.as_mut().unwrap().tls_off = Some("ca.crt is damaged".into());
+        let said = s.web_status();
+        assert!(said.lines().any(|l| l == "https: off: ca.crt is damaged"), "{said}");
         assert_eq!(text(s.web_stop(None)), "ok");
         assert!(s.web.is_none());
         assert_eq!(text(s.web_stop(None)), "error: web: not running");

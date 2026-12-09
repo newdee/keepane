@@ -135,3 +135,29 @@ test("read-only full screen: the ways out float over the screen", async ({ app, 
     kp("web", "-b", "127.0.0.1", "-p", port);
   }
 });
+
+test("a pane sliding in on a phone gives the page no sideways scroll", async ({ app, browser }) => {
+  await app.open(page(portOf(app.baseUrl)));
+  const finger = await phone(browser);
+  try {
+    // Every animation held at its first frame: the pane opened stays where
+    // it starts, off the right of the screen.
+    await browser.evaluate(() => {
+      const s = document.createElement("style");
+      s.textContent = "*,*::before,*::after{animation-play-state:paused!important;animation-delay:0s!important}";
+      document.head.append(s);
+      return null;
+    });
+    await finger.tap(browser.locator("[data-pane]").first());
+    const sliding = () =>
+      browser.evaluate(() => {
+        const e = document.querySelector(".enter-push");
+        return e ? Math.round(e.getBoundingClientRect().left) : -1;
+      });
+    // It is sliding in (from the right edge), and the page does not scroll for it.
+    await expect.poll(sliding, { message: "a pane sliding in" }).toBeGreaterThanOrEqual(Math.round(390 * 0.9));
+    expect(await noSideScroll(browser), "no sideways scroll while it slides").toBe(true);
+  } finally {
+    await finger.close();
+  }
+});

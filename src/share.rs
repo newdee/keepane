@@ -12,7 +12,6 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 /// How long a share lasts unless `--for` says.
 pub const DEFAULT_FOR: Duration = Duration::from_secs(24 * 3600);
@@ -449,7 +448,12 @@ fn query_value(s: &str) -> String {
         .collect()
 }
 
-async fn head(stream: &mut TcpStream, status: u16, headers: &[(&str, String)], policy: Option<&str>) -> Result<()> {
+async fn head(
+    stream: &mut impl crate::web::Conn,
+    status: u16,
+    headers: &[(&str, String)],
+    policy: Option<&str>,
+) -> Result<()> {
     let reason = match status {
         200 => "OK",
         206 => "Partial Content",
@@ -474,7 +478,7 @@ async fn head(stream: &mut TcpStream, status: u16, headers: &[(&str, String)], p
     Ok(())
 }
 
-async fn plain(stream: &mut TcpStream, status: u16, text: &str, head_only: bool) -> Result<()> {
+async fn plain(stream: &mut impl crate::web::Conn, status: u16, text: &str, head_only: bool) -> Result<()> {
     let headers =
         [("Content-Type", "text/plain; charset=utf-8".to_string()), ("Content-Length", text.len().to_string())];
     head(stream, status, &headers, Some("sandbox")).await?;
@@ -486,7 +490,7 @@ async fn plain(stream: &mut TcpStream, status: u16, text: &str, head_only: bool)
 }
 
 /// A page of HTML from `share_page`, under its policy.
-async fn html(stream: &mut TcpStream, status: u16, page: &str, head_only: bool) -> Result<()> {
+async fn html(stream: &mut impl crate::web::Conn, status: u16, page: &str, head_only: bool) -> Result<()> {
     let headers =
         [("Content-Type", "text/html; charset=utf-8".to_string()), ("Content-Length", page.len().to_string())];
     head(stream, status, &headers, Some(crate::share_page::POLICY)).await?;
@@ -500,7 +504,7 @@ async fn html(stream: &mut TcpStream, status: u16, page: &str, head_only: bool) 
 /// A link that shares nothing now: a page saying so to a browser (ended, or
 /// never was; else its file is away and it comes back with it), the text to
 /// anything else.
-async fn ended(stream: &mut TcpStream, want: Want, why: &str, head_only: bool) -> Result<()> {
+async fn ended(stream: &mut impl crate::web::Conn, want: Want, why: &str, head_only: bool) -> Result<()> {
     if want == Want::Page {
         let page = if why == ENDED { crate::share_page::ended_page(why) } else { crate::share_page::away_page(why) };
         return html(stream, 404, &page, head_only).await;
@@ -515,7 +519,12 @@ async fn ended(stream: &mut TcpStream, want: Want, why: &str, head_only: bool) -
 /// the page. `?f=a/b` is a file or folder in a shared folder. The server is
 /// told when all of a download went (`web-share-sent`), and a view
 /// (`web-share-open … view`); a link for once ends on either.
-pub async fn serve(stream: &mut TcpStream, req: &crate::web::Request, peer: IpAddr, socket: &str) -> Result<()> {
+pub async fn serve(
+    stream: &mut impl crate::web::Conn,
+    req: &crate::web::Request,
+    peer: IpAddr,
+    socket: &str,
+) -> Result<()> {
     let head_only = req.method == "HEAD";
     if req.method != "GET" && !head_only {
         return plain(stream, 405, "GET", false).await;
@@ -770,7 +779,13 @@ enum Disposition {
 /// when asked, as a player seeks), an `.html` page under a sandbox
 /// that is not this site (`share_page::HTML_POLICY`), other text as text;
 /// nothing else.
-async fn send_raw(stream: &mut TcpStream, path: &Path, name: &str, range: Option<&str>, head_only: bool) -> Result<()> {
+async fn send_raw(
+    stream: &mut impl crate::web::Conn,
+    path: &Path,
+    name: &str,
+    range: Option<&str>,
+    head_only: bool,
+) -> Result<()> {
     use crate::web::preview::{Kind, kind};
     let mut head = vec![0u8; 8 * 1024];
     let n = match tokio::fs::File::open(path).await {
@@ -796,7 +811,7 @@ async fn send_raw(stream: &mut TcpStream, path: &Path, name: &str, range: Option
 /// A file, or the range of it asked for, as a download. Some(note) when the
 /// end of the file went out.
 async fn send_file(
-    stream: &mut TcpStream,
+    stream: &mut impl crate::web::Conn,
     path: &Path,
     name: &str,
     range: Option<&str>,
@@ -808,7 +823,7 @@ async fn send_file(
 
 #[allow(clippy::too_many_arguments)]
 async fn send_typed(
-    stream: &mut TcpStream,
+    stream: &mut impl crate::web::Conn,
     path: &Path,
     name: &str,
     range: Option<&str>,
@@ -867,7 +882,12 @@ async fn send_typed(
 
 /// A folder as a zip. Some(note) once all of it went: how many files, and
 /// what was left out.
-async fn send_folder(stream: &mut TcpStream, path: &Path, name: &str, head_only: bool) -> Result<Option<String>> {
+async fn send_folder(
+    stream: &mut impl crate::web::Conn,
+    path: &Path,
+    name: &str,
+    head_only: bool,
+) -> Result<Option<String>> {
     let zip_name = format!("{name}.zip");
     let headers =
         [("Content-Type", "application/octet-stream".to_string()), ("Content-Disposition", disposition(&zip_name))];

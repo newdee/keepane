@@ -46,7 +46,8 @@ export const localChromium = (): BrowserProvider => ({
       // full screen, for one).
       channel: "chromium",
       headless: true,
-      args: [`--remote-debugging-port=${port}`],
+      // A microphone that needs no asking and plays a tone (tests/voice.e2e.ts).
+      args: [`--remote-debugging-port=${port}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
     });
     const http = `http://127.0.0.1:${port}`;
     const id = `${port}`;

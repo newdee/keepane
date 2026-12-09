@@ -118,7 +118,7 @@ pub fn needs_yes(argv: &[String]) -> bool {
 }
 
 /// `list-panes -F` for the board: one pane a line, tab-separated.
-pub const PANE_FORMAT: &str = "#{pane_address}\t#{session_name}\t#{window_index}.#{pane_index}\t#{pane_id}\t#{pane_name}\t#{pane_work_mode}\t#{pane_idle}\t#{pane_inbox}\t#{pane_status}\t#{pane_current_command}\t#{pane_message}\t#{pane_dead}\t#{pane_current_path}\t#{pane_pid}\t#{pane_start_time}\t#{pane_activity}\t#{pane_width}\t#{pane_height}\t#{pane_dead_status}\t#{pane_unheard}\t#{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_tokens}\t#{agent_context}\t#{agent_cpu}\t#{agent_mem}\t#{agent_tools}\t#{agent_turns}\t#{git_branch}\t#{git_marks}\t#{pane_state}\t#{pane_ssh_host}\t#{pane_machine}\t#{pane_host}\t#{pane_watch}\t#{pane_there_id}\t#{pane_there_place}";
+pub const PANE_FORMAT: &str = "#{pane_address}\t#{session_name}\t#{window_index}.#{pane_index}\t#{pane_id}\t#{pane_name}\t#{pane_work_mode}\t#{pane_idle}\t#{pane_inbox}\t#{pane_status}\t#{pane_current_command}\t#{pane_message}\t#{pane_dead}\t#{pane_current_path}\t#{pane_pid}\t#{pane_start_time}\t#{pane_activity}\t#{pane_width}\t#{pane_height}\t#{pane_dead_status}\t#{pane_unheard}\t#{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_tokens}\t#{agent_context}\t#{agent_cpu}\t#{agent_mem}\t#{agent_tools}\t#{agent_turns}\t#{git_branch}\t#{git_marks}\t#{pane_state}\t#{pane_ssh_host}\t#{pane_machine}\t#{pane_host}\t#{pane_watch}\t#{pane_there_id}\t#{pane_there_place}\t#{agent_background}";
 
 /// The agent a pane runs, its figures as the `agent_*` formats write them.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -245,6 +245,9 @@ pub struct PaneRow {
     /// server too old to say.
     pub there_id: String,
     pub there_place: String,
+    /// How many things its agent still runs in the background
+    /// (`#{agent_background}`): its turn may be over, the work is not.
+    pub background: usize,
 }
 
 impl PaneRow {
@@ -292,6 +295,7 @@ impl PaneRow {
             host: f.get(34).copied().unwrap_or_default().to_string(),
             there_id: f.get(36).copied().unwrap_or_default().to_string(),
             there_place: f.get(37).copied().unwrap_or_default().to_string(),
+            background: f.get(38).and_then(|s| s.parse().ok()).unwrap_or(0),
         })
     }
 
@@ -333,7 +337,8 @@ impl PaneRow {
 
     /// The state, coloured: free green, busy yellow, exited red, someone
     /// typing cyan, no agent or not known dim; a `normal` pane (never free
-    /// or busy) nothing.
+    /// or busy) nothing. Then, yellow, how many things its agent still runs
+    /// in the background (`▶2`): free for a message, but not done.
     fn state_styled(&self) -> String {
         let colour = match self.state() {
             "idle" => "32",
@@ -343,7 +348,11 @@ impl PaneRow {
             "no-agent" | "unknown" => "2",
             _ => return String::new(),
         };
-        paint(colour, self.state())
+        let mut s = paint(colour, self.state());
+        if self.background > 0 && !self.dead {
+            s.push_str(&format!(" {}", paint("33", &format!("▶{}", self.background))));
+        }
+        s
     }
 
     /// The work mode, coloured: `ai` magenta, `shell` (it runs what it
@@ -2740,6 +2749,9 @@ impl Board {
                         title.push_str(&format!(" · {word}"));
                     }
                 }
+                if p.background > 0 && !p.dead {
+                    title.push_str(&format!(" · {} in the background", p.background));
+                }
                 (title, head)
             }
             None => ("[4] no panes".to_string(), Vec::new()),
@@ -4352,6 +4364,14 @@ mod tests {
         let r = PaneRow::parse(&format!("{line}\t0{agent}\tmain\t\tno-agent")).unwrap();
         assert_eq!(r.state_styled(), paint("2", "no-agent"));
         assert_eq!(PaneRow::parse(line).unwrap().state(), "idle", "an older server: by pane_idle");
+        // What its agent still runs in the background, after the state:
+        // free, not done; none, or an older server: the state alone.
+        let tail = "\troot@web1:2222\t\tdfine\t\t\t";
+        let r = PaneRow::parse(&format!("{line}\t0{agent}\tmain\t\tidle{tail}\t2")).unwrap();
+        assert_eq!((r.background, r.state_styled()), (2, format!("{} {}", paint("32", "idle"), paint("33", "▶2"))));
+        let r = PaneRow::parse(&format!("{line}\t0{agent}\tmain\t\tidle{tail}\t0")).unwrap();
+        assert_eq!(r.state_styled(), paint("32", "idle"));
+        assert_eq!(PaneRow::parse(&format!("{line}\t0{agent}\tmain\t\tidle")).unwrap().background, 0);
         // An `ssh` in it: where it goes, in place of the program's name;
         // none, or an older server: the program.
         let ssh = PaneRow::parse(&format!("{line}\t0{agent}\tmain\t\ttyping\troot@web1:2222")).unwrap();

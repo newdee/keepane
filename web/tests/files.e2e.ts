@@ -15,7 +15,7 @@ import { dialog, test } from "../e2e/fixtures.ts";
 import { EXE, SOCKET, keyOn, kp, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 
 type GroupFile = { file: string; name: string; size: number; seq: number; missing?: string };
-type Share = { id: number; state: string; name: string; path: string; until: number | null; links: string[] };
+type Share = { id: number; state: string; name: string; path: string; until: number | null; links: string[]; sent: number };
 
 let tok = "";
 let chan = "";
@@ -184,13 +184,24 @@ test("what this machine shares is listed newest first, shown, given more time an
   expect(at(folder)).toBeGreaterThanOrEqual(0);
   expect(at(folder)).toBeLessThan(at(share));
 
-  // Shown on its own page, as whoever has the link sees it: the link
-  // opens the share's preview page (a folder's too), not a dialog here.
+  // Shown as whoever has the link sees it (a folder too), in a window over
+  // this page, framed from this page's own origin; looking is not a download.
   const linkOf = (s: Share) => new URL(s.links[0]).pathname;
   for (const s of [share, folder]) {
-    const href = await list.getByRole("listitem", `#${s.id} ${s.name}`).getByRole("link", `查看 ${s.name}`).getAttribute("href");
-    expect(new URL(href!).pathname).toBe(linkOf(s));
+    await list.getByRole("listitem", `#${s.id} ${s.name}`).getByRole("button", `查看 ${s.name}`).click();
+    const win = dialog(screen, `${s.name}（链接里看到的样子）`);
+    await expect(win).toBeVisible();
+    const src = await browser.evaluate(() => document.querySelector("[data-share-frame]")?.getAttribute("src") ?? "");
+    expect(new URL(src).origin).toBe(new URL(base).origin);
+    expect(new URL(src).pathname).toBe(linkOf(s));
+    // What the frame shows: the share's page, as the server serves it.
+    const framed = await (await fetch(src, { headers: { Accept: "text/html" } })).text();
+    expect(framed).toContain(s.name);
+    if (s === share) expect(framed).toContain(`shared ${tok}`);
+    await win.getByRole("button", "关闭").click();
+    await expect(win).toBeHidden();
   }
+  expect(shares().find((s) => s.id === share.id)!.sent).toBe(0);
   // One that works once is shown here, so looking does not end it: its
   // bytes, as text, and it is still active on the server.
   const onceFile = path.join(dir, `once-${tok}.txt`);
@@ -252,7 +263,7 @@ test("a read-only page shows group files and shares but deletes, stops and exten
     await expect(panel.getByRole("button", `删除 ${notes.name}`)).toHaveCount(0);
     await browser.locator("#nav-shares").click();
     const row = screen.getByRole("region", "分享").getByRole("listitem", `#${share.id} ${share.name}`);
-    await expect(row.getByRole("link", `查看 ${share.name}`)).toBeVisible();
+    await expect(row.getByRole("button", `查看 ${share.name}`)).toBeVisible();
     await expect(row.getByRole("button", `停止 #${share.id}`)).toHaveCount(0);
     await expect(row.getByRole("button", `延长 #${share.id}`)).toHaveCount(0);
     // Nothing changed on the server.

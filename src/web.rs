@@ -22,10 +22,15 @@ use anyhow::{Context, Result, bail};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 pub mod preview;
+pub mod tls;
+
+/// A connection the page is served on: TCP, or TLS over it.
+pub trait Conn: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Conn for T {}
 
 pub const DEFAULT_PORT: u16 = 7681;
 /// Request line and headers together.
@@ -172,11 +177,18 @@ pub struct State {
     /// Handed a link stream's first handshake message (the server, which
     /// holds the link key); none: streams are not served.
     stream: Option<Box<dyn Fn(crate::server::link_feed::StreamAsk) + Send + Sync>>,
+    /// HTTPS on the same port (`web-tls`); none: HTTP only.
+    pub tls: Option<Arc<tls::Tls>>,
 }
 
 impl State {
     pub fn new(socket: &str, key: &str, read_only: bool) -> State {
-        State { socket: socket.into(), key: key.into(), read_only, notify: None, stream: None }
+        State { socket: socket.into(), key: key.into(), read_only, notify: None, stream: None, tls: None }
+    }
+
+    pub fn tls(mut self, tls: Option<Arc<tls::Tls>>) -> State {
+        self.tls = tls;
+        self
     }
 
     pub fn notify(mut self, f: impl Fn(Seen) + Send + Sync + 'static) -> State {
@@ -220,7 +232,22 @@ pub async fn run(socket: &str, args: &[String]) -> Result<i32> {
         eprint!("{err}");
         code
     };
+    // `keepane web voice`: speech to text for the page's microphone,
+    // installed on this machine (`crate::asr`); no server needed.
+    if args.first().map(String::as_str) == Some("voice") {
+        if args.len() > 1 {
+            bail!("web voice: takes nothing more");
+        }
+        crate::asr::install()?;
+        println!("Done: the page's microphone turns speech into text on this machine (reload the page).");
+        return Ok(0);
+    }
     let running = crate::client::server_running(&crate::ipc::pipe_name(socket));
+    // `keepane web ca [--forget]`: keepane's local CA, its fingerprint and
+    // where a phone gets it; or forgotten.
+    if args.first().map(String::as_str) == Some("ca") {
+        return ca_command(socket, running, &args[1..]).await;
+    }
     if let Some(sub @ ("status" | "stop")) = args.first().map(String::as_str) {
         if args.len() > 1 {
             bail!("web {sub}: takes nothing more");
@@ -267,6 +294,78 @@ pub async fn run(socket: &str, args: &[String]) -> Result<i32> {
 
 pub use crate::ipc::status_url;
 
+async fn ca_command(socket: &str, running: bool, args: &[String]) -> Result<i32> {
+    match args {
+        [] => {}
+        [f] if f == "--forget" => {
+            if tls::Ca::forget()? {
+                println!("Forgotten: keepane's local CA is gone, and no page is served by it any more.");
+                println!("A phone that installed it keeps it until it is removed there:");
+                println!("  iPhone: Settings › General › VPN & Device Management, the keepane profile, Remove.");
+                println!("  Android: Settings › Security › Encryption & credentials › User credentials.");
+                println!("`keepane web ca`, or the next `keepane web` (with web-tls on), makes a new one.");
+            } else {
+                println!("There is no local CA here ({}).", tls::dir().display());
+            }
+            return Ok(0);
+        }
+        _ => bail!("web ca: --forget, or nothing"),
+    }
+    let ca = tls::Ca::load_or_make()?;
+    println!("keepane's local CA: {}", tls::dir().join("ca.crt").display());
+    println!("SHA-256 {}", ca.fingerprint());
+    println!("It signs this machine's private addresses and .local names only (Name Constraints).");
+    // Where the page serves it: the address the phone scans, without the key.
+    let served = if running {
+        match crate::client::query(socket, &["web-status"]).await {
+            Ok((0, out, _)) => status_url(&out).map(|u| {
+                // Served with HTTPS (its status says how), or without.
+                (
+                    u.split('#').next().unwrap_or(u).trim_end_matches('/').to_string(),
+                    out.contains("by keepane's local CA"),
+                )
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match served {
+        Some((_, false)) => println!(
+            "The page is served without HTTPS (web-tls was off when it started, or see `keepane web status`): \
+             `keepane set -g web-tls on`, then `keepane web stop` and `keepane web`."
+        ),
+        Some((base, true)) => {
+            let url = format!("{base}/ca.crt");
+            println!("{}", qr_text(&url)?);
+            println!("On the phone, open: {url}");
+            println!("  iPhone: allow the download, then Settings › General › VPN & Device Management to install it,");
+            println!("  and Settings › General › About › Certificate Trust Settings to trust it.");
+            println!(
+                "  Android: Settings › Security › Encryption & credentials › Install a certificate › CA certificate."
+            );
+            println!(
+                "Check that the phone shows the same SHA-256. Then the page opens on https:// at the same address."
+            );
+        }
+        None => println!("The page is off: `keepane web` serves it at /ca.crt (and /ca.mobileconfig for an iPhone)."),
+    }
+    Ok(0)
+}
+
+/// The speech-to-text program and model to use (`crate::asr::paths`), the
+/// options read from the server; none while either is missing.
+async fn asr_paths(state: &State) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let get = |name: &'static str| async move {
+        match crate::client::query(&state.socket, &["show-options", "-gv", name]).await {
+            Ok((0, out, _)) => out.trim().to_string(),
+            _ => String::new(),
+        }
+    };
+    let (bin, model) = tokio::join!(get("web-asr-bin"), get("web-asr-model"));
+    crate::asr::paths(&bin, &model)
+}
+
 /// Answer HTTP on `listener` until the task is dropped: the connections go
 /// with it (a watching phone included).
 pub async fn serve(listener: TcpListener, state: Arc<State>) {
@@ -277,7 +376,7 @@ pub async fn serve(listener: TcpListener, state: Arc<State>) {
                 Ok((stream, peer)) => {
                     let state = state.clone();
                     conns.spawn(async move {
-                        let _ = connection(stream, peer.ip(), &state).await;
+                        let _ = accept(stream, peer.ip(), &state).await;
                     });
                 }
                 // Out of handles, a connection reset before it was taken:
@@ -290,6 +389,30 @@ pub async fn serve(listener: TcpListener, state: Arc<State>) {
             Some(_) = conns.join_next(), if !conns.is_empty() => {}
         }
     }
+}
+
+/// A connection taken: TLS when HTTPS is on and its first byte is a
+/// handshake's (looked at, not read), else HTTP as it always was.
+async fn accept(stream: TcpStream, peer: IpAddr, state: &State) -> Result<()> {
+    if let Some(tls) = &state.tls {
+        let mut first = [0u8; 1];
+        match tokio::time::timeout(READ_TIMEOUT, stream.peek(&mut first)).await {
+            Ok(Ok(1)) if first[0] == 0x16 => {
+                let local = stream.local_addr()?.ip();
+                let acceptor = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), stream);
+                let start = tokio::time::timeout(READ_TIMEOUT, acceptor).await??;
+                let sni = start.client_hello().server_name().map(str::to_string);
+                // No certificate for what it asked: the handshake just ends.
+                let Some(config) = tls.config(local, sni.as_deref()) else { return Ok(()) };
+                let stream = tokio::time::timeout(READ_TIMEOUT, start.into_stream(config)).await??;
+                return connection(stream, peer, state).await;
+            }
+            Ok(Ok(n)) if n > 0 => {}
+            // Closed, or nothing said in time: as reading the request would.
+            _ => return Ok(()),
+        }
+    }
+    connection(stream, peer, state).await
 }
 
 /// The address the phone should use: the one this machine reaches the
@@ -464,7 +587,15 @@ pub async fn read_request<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<R
     // A file sent in (`/api/upload`): its body is read as it is written,
     // never whole; its limit is the server's (`web-upload-max`).
     let upload = method == "POST" && (target == "/api/upload" || target.starts_with("/api/upload?"));
-    if !upload && length > if target.starts_with("/link/") { MAX_LINK_BODY } else { MAX_BODY } {
+    let limit = if target.starts_with("/link/") {
+        MAX_LINK_BODY
+    } else if target == "/api/transcribe" || target.starts_with("/api/transcribe?") {
+        // A recording to hear (`crate::asr`): up to two minutes of WAV.
+        crate::asr::MAX_WAV
+    } else {
+        MAX_BODY
+    };
+    if !upload && length > limit {
         bail!("request body too large");
     }
     let mut body = buf[head_end + 4..].to_vec();
@@ -531,7 +662,7 @@ impl Response {
     }
 }
 
-async fn connection(mut stream: TcpStream, peer: IpAddr, state: &State) -> Result<()> {
+async fn connection(mut stream: impl Conn, peer: IpAddr, state: &State) -> Result<()> {
     let req = match tokio::time::timeout(READ_TIMEOUT, read_request(&mut stream)).await {
         Ok(Ok(Some(r))) => r,
         Ok(Ok(None)) | Err(_) => return Ok(()),
@@ -580,7 +711,10 @@ async fn connection(mut stream: TcpStream, peer: IpAddr, state: &State) -> Resul
         }
         state.tell(Seen::Watching { peer, pane: pane.to_string(), open: true });
         let _watching = Watching(state, peer, pane.to_string());
-        return watch(&mut stream, state, pane, history, req.param("join") == Some("1")).await;
+        let r = watch(&mut stream, state, pane, history, req.param("join") == Some("1")).await;
+        // Over TLS what is still buffered goes out, and the close is said.
+        stream.shutdown().await.ok();
+        return r;
     }
     // Another machine keeping a copy of this one's sessions: the connection
     // is a link stream from here on (`crate::link_stream`).
@@ -590,7 +724,9 @@ async fn connection(mut stream: TcpStream, peer: IpAddr, state: &State) -> Resul
     // A file or a folder shared (`keepane share`): its own token, not the
     // key; sent as it is read.
     if req.path.starts_with("/s/") {
-        return crate::share::serve(&mut stream, &req, peer, &state.socket).await;
+        let r = crate::share::serve(&mut stream, &req, peer, &state.socket).await;
+        stream.shutdown().await.ok();
+        return r;
     }
     let resp = handle(&req, peer, state).await;
     write_response(&mut stream, &resp).await
@@ -607,7 +743,7 @@ const STREAM_SILENCE: Duration = Duration::from_secs(45);
 /// A link stream, the machine copied's end (`crate::link_stream`,
 /// `crate::server::link_feed`): the handshake goes to the server, which
 /// holds the key; then the feed's changes go out, as protobuf, encrypted.
-async fn link_stream(mut stream: TcpStream, peer: IpAddr, state: &State, req: &Request) -> Result<()> {
+async fn link_stream(mut stream: impl Conn, peer: IpAddr, state: &State, req: &Request) -> Result<()> {
     use crate::link_proto::{Ping, ToClient, ToServer, to_client, to_server};
     use crate::server::link_feed::{FeedItem, StreamAsk};
     let upgrade = req
@@ -626,6 +762,7 @@ async fn link_stream(mut stream: TcpStream, peer: IpAddr, state: &State, req: &R
         .await;
     };
     stream.write_all(crate::link_stream::SWITCHING.as_bytes()).await?;
+    stream.flush().await?;
     let msg1 = tokio::time::timeout(STREAM_HANDSHAKE, crate::link_stream::read_frame(&mut stream)).await??;
     let (tx, rx) = tokio::sync::oneshot::channel();
     ask_server(StreamAsk { peer, msg1, reply: tx });
@@ -635,7 +772,7 @@ async fn link_stream(mut stream: TcpStream, peer: IpAddr, state: &State, req: &R
     crate::link_stream::write_frame(&mut stream, &reply.msg2).await?;
     let Some((keys, mut feed)) = reply.open else { return Ok(()) };
     let (sealer, mut opener) = crate::link_stream::split(keys);
-    let (mut rd, mut wr) = stream.into_split();
+    let (mut rd, mut wr) = tokio::io::split(stream);
     // Frames read on a task of their own: a read cut short by the select
     // below would lose the frame's start.
     let (frames_tx, mut frames) = tokio::sync::mpsc::channel::<Result<Vec<u8>>>(16);
@@ -719,10 +856,11 @@ const WATCH_LONGEST: Duration = Duration::from_secs(30 * 60);
 /// Stream a pane's screen as server-sent events: `data: {"text":...}`
 /// whenever it may have changed (its output count or size moved), a
 /// comment to keep the line alive, and `event: gone` when the pane is.
-async fn watch(stream: &mut TcpStream, state: &State, pane: &str, history: u32, join: bool) -> Result<()> {
+async fn watch(stream: &mut impl Conn, state: &State, pane: &str, history: u32, join: bool) -> Result<()> {
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n\
                 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).await?;
+    stream.flush().await?;
     let query = |argv: Vec<String>| async move {
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         crate::client::query(&state.socket, &argv).await
@@ -750,14 +888,15 @@ async fn watch(stream: &mut TcpStream, state: &State, pane: &str, history: u32, 
         if stamp != last_stamp {
             if let Ok(json) = screen_json(&state.socket, pane, history, join).await {
                 let event = format!("data: {json}\n\n");
-                if stream.write_all(event.as_bytes()).await.is_err() {
+                // Flushed: over TLS a write may wait in its buffer.
+                if stream.write_all(event.as_bytes()).await.is_err() || stream.flush().await.is_err() {
                     return Ok(()); // the phone went away
                 }
                 last_stamp = stamp;
                 last_write = std::time::Instant::now();
             }
         } else if last_write.elapsed() >= WATCH_PING {
-            if stream.write_all(b": ping\n\n").await.is_err() {
+            if stream.write_all(b": ping\n\n").await.is_err() || stream.flush().await.is_err() {
                 return Ok(());
             }
             last_write = std::time::Instant::now();
@@ -952,7 +1091,7 @@ fn check_key(req: &Request, peer: IpAddr, state: &State) -> Option<Response> {
     (!ok).then(|| Response::text(401, "wrong key: scan the code again"))
 }
 
-async fn write_response(stream: &mut TcpStream, r: &Response) -> Result<()> {
+async fn write_response(stream: &mut impl Conn, r: &Response) -> Result<()> {
     let reason = match r.status {
         200 => "OK",
         400 => "Bad Request",
@@ -995,8 +1134,11 @@ const PAGE_PALETTE: [&str; 16] = [
 /// `/api/theme`: the theme's name, every name there is, and the colours a
 /// page draws a pane's text in: `fg`, `bg` and the 16 of the palette, from
 /// `window-style` (`fg=…,bg=…`) and `pane-colours`, the page's own where the
-/// theme leaves them to the terminal.
-fn theme_json(name: &str, names: &[&str], style: &str, colours: &str) -> String {
+/// theme leaves them to the terminal; and its two accents (`@accent`,
+/// `@accent2`), which a page draws its accents in as a sweep from one to
+/// the other: null both when the theme sets no second accent (the page
+/// keeps the blue of the panes).
+fn theme_json(name: &str, names: &[&str], style: &str, colours: &str, accents: (&str, &str)) -> String {
     let part = |k: &str| {
         style.split(',').find_map(|p| p.trim().strip_prefix(k)).filter(|v| v.starts_with('#')).map(String::from)
     };
@@ -1008,6 +1150,8 @@ fn theme_json(name: &str, names: &[&str], style: &str, colours: &str) -> String 
         "fg": part("fg=").unwrap_or_else(|| PAGE_FG.into()),
         "bg": part("bg=").unwrap_or_else(|| PAGE_BG.into()),
         "palette": palette,
+        "accent": accents.1.starts_with('#').then_some(accents.0).filter(|a| a.starts_with('#')),
+        "accent2": accents.0.starts_with('#').then_some(accents.1).filter(|a| a.starts_with('#')),
     })
     .to_string()
 }
@@ -1028,6 +1172,23 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
         }
         (true, "/icon.svg") => return Response::new(200, "image/svg+xml", ICON),
         (true, "/manifest.webmanifest") => return Response::new(200, "application/manifest+json", MANIFEST),
+        // keepane's local CA, to install on a phone (`web-tls`): public, no
+        // key; the certificate, or an iPhone's profile holding it.
+        (true, "/ca.crt") | (true, "/ca.mobileconfig") => {
+            let Some(tls) = &state.tls else {
+                return Response::text(404, "this page has no HTTPS (`keepane web status` says why)");
+            };
+            let Some(ca) = tls.ca() else {
+                return Response::text(404, "no local CA here (forgotten or damaged: `keepane web ca` makes one)");
+            };
+            let (mut r, name) = if req.path == "/ca.crt" {
+                (Response::new(200, "application/x-x509-ca-cert", ca.der.clone()), "keepane-ca.crt")
+            } else {
+                (Response::new(200, "application/x-apple-aspen-config", ca.mobileconfig()), "keepane-ca.mobileconfig")
+            };
+            r.headers = vec![("Content-Disposition", format!("attachment; filename=\"{name}\""))];
+            return r;
+        }
         _ => {}
     }
     if req.path.starts_with("/link/") {
@@ -1052,6 +1213,7 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                 | "/api/chat/group-file-rm"
                 | "/api/share/stop"
                 | "/api/share/extend"
+                | "/api/transcribe"
         )
     {
         return Response::text(405, "POST");
@@ -1061,11 +1223,25 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
         crate::client::query(&state.socket, &argv).await
     };
     match (get, req.path.as_str()) {
+        // `asr`: speech can be turned into text here (`keepane web voice`
+        // ran, or the options name the program and the model); never on a
+        // read-only page, which types nothing.
+        // `ca`: the local CA's fingerprint, for the page that installs it
+        // (null: no HTTPS by it here).
         (true, "/api/info") => Response::json(format!(
-            "{{\"readOnly\":{},\"host\":{},\"version\":{}}}",
+            "{{\"readOnly\":{},\"host\":{},\"version\":{},\"asr\":{},\"ca\":{},\"tailnet\":{}}}",
             state.read_only,
             json_str(&crate::sysinfo::hostname()),
-            json_str(env!("CARGO_PKG_VERSION"))
+            json_str(env!("CARGO_PKG_VERSION")),
+            !state.read_only && asr_paths(state).await.is_some(),
+            state
+                .tls
+                .as_ref()
+                .and_then(|t| t.ca())
+                .map(|c| json_str(&c.fingerprint()))
+                .unwrap_or_else(|| "null".into()),
+            // This machine's Tailscale name, when HTTPS answers by it.
+            state.tls.as_ref().and_then(|t| t.tailnet_name()).map(|n| json_str(&n)).unwrap_or_else(|| "null".into())
         )),
         (true, "/api/panes") => {
             // `tail=N`: each pane's last N lines too (`web-tails`), for the
@@ -1180,7 +1356,13 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                         Some(o) => o.lines().filter(|l| !l.is_empty()).collect(),
                         None => crate::config::THEME_NAMES.to_vec(),
                     };
-                    Response::json(theme_json(name.trim(), &names, style.trim(), colours.trim()))
+                    // Its accents: unset in a theme of the user's (an error), none.
+                    let said = |r: anyhow::Result<(i32, String, String)>| match r {
+                        Ok((0, v, _)) => v.trim().to_string(),
+                        _ => String::new(),
+                    };
+                    let (a1, a2) = (said(show("@accent").await), said(show("@accent2").await));
+                    Response::json(theme_json(name.trim(), &names, style.trim(), colours.trim(), (&a1, &a2)))
                 }
                 (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => Response::text(500, &format!("{e:#}")),
                 _ => Response::text(500, "theme: the server would not say"),
@@ -1302,9 +1484,29 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
         | (false, "/api/chat/group-file-rm")
         | (false, "/api/share/stop")
         | (false, "/api/share/extend")
+        | (false, "/api/transcribe")
             if state.read_only =>
         {
             Response::text(403, "read-only")
+        }
+        // What a recording says (`crate::asr`): the body a 16 kHz mono WAV,
+        // `lang` zh or en (else the model's guess); the text, as JSON.
+        (false, "/api/transcribe") => {
+            let lang = match req.param("lang") {
+                None | Some("") | Some("auto") => None,
+                Some(l @ ("zh" | "en")) => Some(l),
+                Some(_) => return Response::text(400, "lang: zh, en or auto"),
+            };
+            let Some(with) = asr_paths(state).await else {
+                return Response::text(
+                    404,
+                    "no speech to text on this machine: run `keepane web voice` there, or set web-asr-bin and web-asr-model",
+                );
+            };
+            match crate::asr::global().transcribe(with, req.body.clone(), lang).await {
+                Ok(text) => Response::json(format!("{{\"text\":{}}}", json_str(&text))),
+                Err((status, why)) => Response::text(status, &why),
+            }
         }
         // The terminal's theme, from the phone: `set -g theme`.
         (false, "/api/theme") => {
@@ -1778,14 +1980,14 @@ async fn upload_folder(dir: &std::path::Path) -> std::io::Result<()> {
 /// it is written; refused on a read-only page, past `web-upload-max`
 /// (before a byte is read), for another machine's pane. Cut short: what
 /// was written goes. The server says it on the status line.
-async fn upload(stream: &mut TcpStream, req: &Request, peer: IpAddr, state: &State) -> (Response, bool) {
+async fn upload(stream: &mut impl Conn, req: &Request, peer: IpAddr, state: &State) -> (Response, bool) {
     let mut read = false;
     let r = upload_into(stream, req, peer, state, &mut read).await;
     (r, read)
 }
 
 /// [`upload`]'s work; `read` set once its body is being read.
-async fn upload_into(stream: &mut TcpStream, req: &Request, peer: IpAddr, state: &State, read: &mut bool) -> Response {
+async fn upload_into(stream: &mut impl Conn, req: &Request, peer: IpAddr, state: &State, read: &mut bool) -> Response {
     if let Some(refused) = check_key(req, peer, state) {
         return refused;
     }
@@ -1918,7 +2120,8 @@ const PANE_FIELDS: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{windo
                            #{pane_activity}\t#{pane_last_line}\t#{pane_idle}\t#{pane_inbox}\t#{pane_unheard}\t#{pane_message}\t\
                            #{pane_dead_status}\t#{alternate_on}\t\
                            #{agent}\t#{agent_model}\t#{agent_cost}\t#{agent_context}\t#{agent_tokens}\t\
-                           #{agent_cpu}\t#{agent_mem}\t#{pane_state}\t#{pane_waiting_since}\t#{pane_waiting}\t#{pane_title}";
+                           #{agent_cpu}\t#{agent_mem}\t#{pane_state}\t#{pane_waiting_since}\t#{pane_waiting}\t\
+                           #{agent_background}\t#{agent_background_since}\t#{agent_background_text}\t#{pane_title}";
 
 /// The list-panes lines (tab-separated, in `PANE_FIELDS` order) as a JSON
 /// array; with `tails` (`web-tails`), each pane's as its `tail` (none for
@@ -1933,12 +2136,24 @@ fn panes_json_at(out: &str, now: u64, tails: Option<&serde_json::Value>) -> Stri
         .lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            if f.len() < 37 {
+            if f.len() < 40 {
                 return None;
             }
             // The title the program set (last: one with a tab in it is still
             // whole, the tab a space).
-            let title = f[36..].join(" ");
+            let title = f[39..].join(" ");
+            // What its agent still runs in the background (its turn may be
+            // over): how many, the oldest one, for how many seconds; null
+            // for none.
+            let background = match f[36].parse::<u64>() {
+                Ok(count) if count > 0 => serde_json::json!({
+                    "count": count,
+                    "text": f[38],
+                    "for": now.saturating_sub(f[37].parse::<u64>().unwrap_or(now)),
+                })
+                .to_string(),
+                _ => "null".to_string(),
+            };
             // What its agent waits on the person for, and for how many
             // seconds: both null when it waits for nothing.
             let (waiting, waited) = match f[34].parse::<u64>() {
@@ -1966,7 +2181,7 @@ fn panes_json_at(out: &str, now: u64, tails: Option<&serde_json::Value>) -> Stri
                 "{{\"id\":{},\"session\":{},\"window\":{},\"windowName\":{},\"pane\":{},\"command\":{},\
                  \"active\":{},\"windowActive\":{},\"cols\":{},\"rows\":{},\"dead\":{},\"attached\":{},\
                  \"activity\":{},\"bell\":{},\"silence\":{},\"name\":{},\"mode\":{},\"path\":{},\"quiet\":{},\"last\":{},\
-                 \"idle\":{},\"state\":{},\"inbox\":{},\"unheard\":{},\"working\":{},\"exit\":{},\"alt\":{},\"agent\":{},\"waiting\":{waiting},\"waited\":{waited},\
+                 \"idle\":{},\"state\":{},\"inbox\":{},\"unheard\":{},\"working\":{},\"exit\":{},\"alt\":{},\"agent\":{},\"waiting\":{waiting},\"waited\":{waited},\"background\":{background},\
                  \"title\":{}{tail}}}",
                 json_str(f[0]),
                 json_str(f[1]),
@@ -2328,6 +2543,45 @@ mod tests {
         }
     }
 
+    /// A recording to hear: behind the key, a POST, refused read-only, its
+    /// language one of two, its body up to two minutes of WAV (larger than
+    /// what can be typed); with nothing installed, said how to install it.
+    #[tokio::test]
+    async fn a_recording_is_heard_only_as_the_page_sends_it() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let s = State::new("keepane-web-test-no-server", "sekrit", false);
+        let ro = State::new("keepane-web-test-no-server", "sekrit", true);
+        let post = |q: Vec<(&str, &str)>| {
+            let mut r = req("POST", "/api/transcribe", Some("sekrit"));
+            r.query = q.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+            r
+        };
+        assert_eq!(handle(&req("POST", "/api/transcribe", None), ip, &s).await.status, 401);
+        assert_eq!(handle(&req("GET", "/api/transcribe", Some("sekrit")), ip, &s).await.status, 405);
+        assert_eq!(handle(&post(vec![]), ip, &ro).await.status, 403, "read-only types nothing");
+        let fr = handle(&post(vec![("lang", "fr")]), ip, &s).await;
+        assert_eq!((fr.status, String::from_utf8_lossy(&fr.body).as_ref()), (400, "lang: zh, en or auto"));
+        // No server to read the options from and (on a machine where it was
+        // never installed) nothing installed: how to get it.
+        if crate::asr::paths("", "").is_none() {
+            let none = handle(&post(vec![("lang", "zh")]), ip, &s).await;
+            assert_eq!(none.status, 404);
+            assert!(String::from_utf8_lossy(&none.body).contains("keepane web voice"));
+        }
+        let info = handle(&req("GET", "/api/info", Some("sekrit")), ip, &ro).await;
+        assert!(String::from_utf8_lossy(&info.body).contains("\"asr\":false"), "never read-only");
+        // The body's limit: two minutes of WAV here, what can be typed elsewhere.
+        let head = |path: &str, n: usize| format!("POST {path} HTTP/1.1\r\nContent-Length: {n}\r\n\r\n");
+        let big = head("/api/transcribe?lang=zh", MAX_BODY + 1);
+        let mut body = big.into_bytes();
+        body.resize(body.len() + MAX_BODY + 1, 0);
+        assert!(read_request(&mut body.as_slice()).await.is_ok(), "a recording larger than typing");
+        let over = head("/api/transcribe", crate::asr::MAX_WAV + 1);
+        assert!(read_request(&mut over.as_bytes()).await.is_err(), "longer than two minutes");
+        let typed = head("/api/send", MAX_BODY + 1);
+        assert!(read_request(&mut typed.as_bytes()).await.is_err());
+    }
+
     #[tokio::test]
     async fn the_key_guards_everything_but_the_page() {
         let ip: IpAddr = "127.0.0.1".parse().unwrap();
@@ -2454,21 +2708,21 @@ mod tests {
         let qr = qr_text("http://192.168.1.23:7681/#k=AAAAAAAAAAAAAAAAAAAAAA").unwrap();
         assert!(qr.lines().count() > 10 && qr.contains('█'), "{qr}");
         let json = panes_json_at(
-            "%3\tdev\t0\tbuild\t1\tcargo\t1\t0\t80\t24\t0\t1\t1\t0\t1\tbuilder\tshell\t~/src\t1000\ttests: 42 passed\t0\t2\t0\t7\t\t0\t\t\t\t\t\t\t\ttyping\t1000\tClaude needs your permission to use Bash\t✳ fix\tthe login\n\
-             %4\tdev\t0\tbuild\t2\tclaude\t0\t0\t80\t24\t1\t1\t0\t0\t0\t\tai\t~/src\t1060\t\t0\t3\t1\t\t2\t1\tclaude\tclaude-opus-5-5\t$2.10\t34%\t1.2M\t12%\t812M\texited\t0\t\t\nshort line\n",
+            "%3\tdev\t0\tbuild\t1\tcargo\t1\t0\t80\t24\t0\t1\t1\t0\t1\tbuilder\tshell\t~/src\t1000\ttests: 42 passed\t0\t2\t0\t7\t\t0\t\t\t\t\t\t\t\ttyping\t1000\tClaude needs your permission to use Bash\t0\t0\t\t✳ fix\tthe login\n\
+             %4\tdev\t0\tbuild\t2\tclaude\t0\t0\t80\t24\t1\t1\t0\t0\t0\t\tai\t~/src\t1060\t\t0\t3\t1\t\t2\t1\tclaude\tclaude-opus-5-5\t$2.10\t34%\t1.2M\t12%\t812M\texited\t0\t\t2\t1000\tgh run watch 7\t\nshort line\n",
             1060,
             None,
         );
         assert_eq!(
             json,
-            r#"[{"id":"%3","session":"dev","window":0,"windowName":"build","pane":1,"command":"cargo","active":true,"windowActive":false,"cols":80,"rows":24,"dead":false,"attached":true,"activity":true,"bell":false,"silence":true,"name":"builder","mode":"shell","path":"~/src","quiet":60,"last":"tests: 42 passed","idle":false,"state":"typing","inbox":2,"unheard":false,"working":7,"exit":null,"alt":false,"agent":null,"waiting":"Claude needs your permission to use Bash","waited":60,"title":"✳ fix the login"},{"id":"%4","session":"dev","window":0,"windowName":"build","pane":2,"command":"claude","active":false,"windowActive":false,"cols":80,"rows":24,"dead":true,"attached":true,"activity":false,"bell":false,"silence":false,"name":"","mode":"ai","path":"~/src","quiet":0,"last":"","idle":false,"state":"exited","inbox":3,"unheard":true,"working":0,"exit":2,"alt":true,"agent":{"kind":"claude","model":"claude-opus-5-5","cost":"$2.10","context":"34%","tokens":"1.2M","cpu":"12%","mem":"812M"},"waiting":null,"waited":null,"title":""}]"#
+            r#"[{"id":"%3","session":"dev","window":0,"windowName":"build","pane":1,"command":"cargo","active":true,"windowActive":false,"cols":80,"rows":24,"dead":false,"attached":true,"activity":true,"bell":false,"silence":true,"name":"builder","mode":"shell","path":"~/src","quiet":60,"last":"tests: 42 passed","idle":false,"state":"typing","inbox":2,"unheard":false,"working":7,"exit":null,"alt":false,"agent":null,"waiting":"Claude needs your permission to use Bash","waited":60,"background":null,"title":"✳ fix the login"},{"id":"%4","session":"dev","window":0,"windowName":"build","pane":2,"command":"claude","active":false,"windowActive":false,"cols":80,"rows":24,"dead":true,"attached":true,"activity":false,"bell":false,"silence":false,"name":"","mode":"ai","path":"~/src","quiet":0,"last":"","idle":false,"state":"exited","inbox":3,"unheard":true,"working":0,"exit":2,"alt":true,"agent":{"kind":"claude","model":"claude-opus-5-5","cost":"$2.10","context":"34%","tokens":"1.2M","cpu":"12%","mem":"812M"},"waiting":null,"waited":null,"background":{"count":2,"text":"gh run watch 7","for":60},"title":""}]"#
         );
         assert_eq!(panes_json("", None), "[]");
         // Asked with each pane's last lines (`tail=N`): each its own, after
         // the rest; a pane `web-tails` did not give (made in between), none
         // (the page shows its last line); not asked, the list as it was.
-        let two = "%3\tdev\t0\tw\t0\tsh\t1\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t\n\
-                   %4\tdev\t0\tw\t1\tsh\t0\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t\n";
+        let two = "%3\tdev\t0\tw\t0\tsh\t1\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t0\t0\t\t\n\
+                   %4\tdev\t0\tw\t1\tsh\t0\t1\t80\t24\t0\t1\t0\t0\t0\t\t\t~\t0\t\t0\t0\t0\t\t\t0\t\t\t\t\t\t\t\t-\t0\t\t0\t0\t\t\n";
         let tails = serde_json::json!({"%3": ["one", "two \"2\""], "%4": "not a list", "%9": ["gone"]});
         let with = panes_json_at(two, 0, Some(&tails));
         let v: serde_json::Value = serde_json::from_str(&with).unwrap();
@@ -2492,6 +2746,9 @@ mod tests {
             agent_mem: "9M".into(),
             pane_waiting: "Allow it?".into(),
             pane_waiting_since: 5,
+            agent_background: 1,
+            agent_background_since: 15,
+            agent_background_text: "gh run watch 42 --exit-status".into(),
             ..Default::default()
         };
         let line = crate::format::plain(&crate::format::expand(
@@ -2503,6 +2760,10 @@ mod tests {
         ));
         let v: serde_json::Value = serde_json::from_str(&panes_json_at(&line, 65, None)).unwrap();
         assert_eq!((&v[0]["waiting"], &v[0]["waited"]), (&serde_json::json!("Allow it?"), &serde_json::json!(60)));
+        assert_eq!(
+            v[0]["background"],
+            serde_json::json!({"count": 1, "text": "gh run watch 42 --exit-status", "for": 50})
+        );
         assert_eq!(
             (&v[0]["id"], &v[0]["title"], &v[0]["agent"]),
             (

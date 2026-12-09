@@ -1,6 +1,7 @@
 //! keepane: persistent terminal panes, each with its own inbox (a terminal multiplexer).
 
 pub mod agentdef;
+pub mod asr;
 pub mod client;
 pub mod command;
 pub mod completion;

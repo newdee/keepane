@@ -241,6 +241,18 @@ pub struct Options {
     pub web_upload_dir: String,
     /// The largest file the phone page takes (`web-upload-max`).
     pub web_upload_max: u64,
+    /// The speech-to-text program and model the phone page's microphone
+    /// uses (`web-asr-bin`, `web-asr-model`): empty, the ones `keepane web
+    /// voice` installed (`crate::asr`).
+    pub web_asr_bin: String,
+    pub web_asr_model: String,
+    /// The phone page on HTTPS too, on the same port (`web-tls`): its
+    /// certificate from keepane's own local CA (docs/design/voice-https.md).
+    pub web_tls: bool,
+    /// HTTPS by the machine's Tailscale name too (`web-tls-tailscale`): its
+    /// certificate from `tailscale cert`, which puts the name in public
+    /// Certificate Transparency logs, so off until the person turns it on.
+    pub web_tls_tailscale: bool,
     /// Keep what happens to messages and panes in a JSON Lines file a day.
     pub event_log: bool,
     /// Days the event log keeps.
@@ -350,6 +362,10 @@ pub const THEMES: &[(&str, &str)] = &[
     ("terminal", include_str!("../themes/terminal.conf")),
     ("tokyo-night", include_str!("../themes/tokyo-night.conf")),
     ("tokyo-day", include_str!("../themes/tokyo-day.conf")),
+    ("prism", include_str!("../themes/prism.conf")),
+    ("citrus", include_str!("../themes/citrus.conf")),
+    ("aurora", include_str!("../themes/aurora.conf")),
+    ("synth-day", include_str!("../themes/synth-day.conf")),
     ("nord", include_str!("../themes/nord.conf")),
     ("gruvbox-dark", include_str!("../themes/gruvbox-dark.conf")),
     ("catppuccin-mocha", include_str!("../themes/catppuccin-mocha.conf")),
@@ -361,6 +377,10 @@ pub const THEME_NAMES: &[&str] = &[
     "terminal",
     "tokyo-night",
     "tokyo-day",
+    "prism",
+    "citrus",
+    "aurora",
+    "synth-day",
     "nord",
     "gruvbox-dark",
     "catppuccin-mocha",
@@ -537,6 +557,10 @@ pub const PERSONS: &[&str] = &[
     "feishu-domain",
     "feishu-notify",
     "settings-file",
+    "web-asr-bin",
+    "web-asr-model",
+    "web-tls",
+    "web-tls-tailscale",
 ];
 
 /// The options whose value is a secret: shown as `SECRET_SHOWN`, and taken
@@ -648,6 +672,10 @@ pub const SHOWABLE: &[&str] = &[
     "link-agents-limit",
     "web-upload-dir",
     "web-upload-max",
+    "web-asr-bin",
+    "web-asr-model",
+    "web-tls",
+    "web-tls-tailscale",
     "hint-open",
     "theme",
     "window-style",
@@ -789,6 +817,10 @@ impl Default for Options {
             link_agents_limit: 1024 * 1024 * 1024,
             web_upload_dir: WEB_UPLOAD_DIR.into(),
             web_upload_max: 2 * 1024 * 1024 * 1024,
+            web_asr_bin: String::new(),
+            web_asr_model: String::new(),
+            web_tls: true,
+            web_tls_tailscale: false,
             event_log: true,
             event_log_days: 30,
             event_log_max: 20 * 1024 * 1024,
@@ -1053,6 +1085,10 @@ pub const KNOWN: &[&str] = &[
     "visual-activity",
     "visual-bell",
     "web-upload-dir",
+    "web-asr-bin",
+    "web-asr-model",
+    "web-tls",
+    "web-tls-tailscale",
     "web-upload-max",
     "window-size",
     "window-status-current-format",
@@ -1110,6 +1146,8 @@ const BOOLEAN: &[&str] = &[
     "update-check",
     "visual-activity",
     "visual-bell",
+    "web-tls",
+    "web-tls-tailscale",
 ];
 
 /// Expand an option name the way command names expand: an exact name wins,
@@ -1583,6 +1621,10 @@ impl Options {
                 self.web_upload_dir = v.to_string();
             }
             "web-upload-max" => self.web_upload_max = parse_size(name, value, 1024, 64 * 1024 * 1024 * 1024)?,
+            "web-asr-bin" => self.web_asr_bin = value.trim().to_string(),
+            "web-asr-model" => self.web_asr_model = value.trim().to_string(),
+            "web-tls" => self.web_tls = parse_bool(value)?,
+            "web-tls-tailscale" => self.web_tls_tailscale = parse_bool(value)?,
             "done-webhook" => {
                 let v = value.trim();
                 let ok = v.is_empty()
@@ -1805,6 +1847,10 @@ impl Options {
             "link-agents-limit" => size_name(self.link_agents_limit),
             "web-upload-dir" => self.web_upload_dir.clone(),
             "web-upload-max" => size_name(self.web_upload_max),
+            "web-asr-bin" => self.web_asr_bin.clone(),
+            "web-asr-model" => self.web_asr_model.clone(),
+            "web-tls" => onoff(self.web_tls),
+            "web-tls-tailscale" => onoff(self.web_tls_tailscale),
             "done-webhook-format" => self.done_webhook_format.clone(),
             // A secret is not shown: only whether it is set.
             "done-webhook-secret" => secret_shown(&self.done_webhook_secret),
@@ -2105,7 +2151,7 @@ mod tests {
                 theme_settings(text).unwrap().into_iter().map(|(n, _)| n).filter(|n| n.starts_with('@')).collect();
             assert_eq!(
                 names,
-                ["@paper", "@ink", "@bar", "@soft", "@muted", "@line", "@accent", "@warn", "@pick"],
+                ["@paper", "@ink", "@bar", "@soft", "@muted", "@line", "@accent", "@accent2", "@warn", "@pick"],
                 "{theme}"
             );
             assert!(
@@ -2645,6 +2691,10 @@ mod tests {
                 ("paper", 10),
                 ("tokyo-night", 13),
                 ("tokyo-day", 13),
+                ("prism", 11),
+                ("citrus", 11),
+                ("aurora", 11),
+                ("synth-day", 11),
                 ("nord", 13),
                 ("gruvbox-dark", 13),
                 ("catppuccin-mocha", 13),
@@ -2724,7 +2774,7 @@ mod tests {
             );
             seen += 1;
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 14);
     }
 
     /// `terminal` leaves every colour to the terminal: the panes its default

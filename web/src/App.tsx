@@ -1,7 +1,9 @@
 import { Button, Chip, Dropdown, Header, Label, Separator, Toast, toast } from "@heroui/react";
-import { Check, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, Sun, SwatchBook } from "lucide-react";
+import { setAsr } from "./components/Voice";
+import { HttpsSheet, httpsOffered, useHttpsUpgrade } from "./components/Https";
+import { Check, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, ShieldCheck, Sun, SwatchBook } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, keptPane, post, q, startPane, startPlace, type DoneItem, type Info, type Pane, type Renamed } from "./api";
+import { getJson, key, keptPane, post, q, startPlace, type DoneItem, type Info, type Pane, type Renamed } from "./api";
 import {
   useDone,
   useFullscreen,
@@ -32,6 +34,10 @@ const THEME_NAMES: Record<string, string> = {
   paper: "Paper",
   "tokyo-night": "Tokyo Night",
   "tokyo-day": "Tokyo Day",
+  prism: "Prism",
+  citrus: "Citrus",
+  aurora: "Aurora",
+  "synth-day": "Synth Day",
   nord: "Nord",
   "gruvbox-dark": "Gruvbox Dark",
   "catppuccin-mocha": "Catppuccin Mocha",
@@ -159,6 +165,12 @@ export default function App() {
     }
   };
   const goPlace = (p: Place) => {
+    // The list folded to a strip, and a place of the list asked for: it
+    // unfolds, to show that place (the strip is the same for both).
+    if (rail && (p === "now" || p === "panes")) {
+      setRail(false);
+      if (p === place) return;
+    }
     if (p === place && !(current && !wide && (p === "now" || p === "panes"))) return;
     setPlaceStored(p);
     // On a phone a place starts at its top: out of the pane.
@@ -176,12 +188,10 @@ export default function App() {
       try {
         const i = await getJson<Info>("/api/info");
         setInfo(i);
+        setAsr(!!i.asr);
         document.title = `keepane · ${i.host}`;
         if (keptPane) setCurrent(keptPane);
-        else {
-          history.replaceState({}, "");
-          if (startPane) open(startPane);
-        }
+        else history.replaceState({}, "");
       } catch (e) {
         setFatal((e as Error).message);
       }
@@ -402,6 +412,9 @@ export default function App() {
   };
   const listCol = "thin-scroll min-h-0 overflow-y-auto select-none [-webkit-touch-callout:none] ";
 
+  // On http with keepane's CA there: to https once this device trusts it.
+  useHttpsUpgrade(info?.ca, info?.tailnet, key, current);
+  const [httpsOpen, setHttpsOpen] = useState(false);
   const settings = (
     <Settings
       lang={lang}
@@ -415,6 +428,7 @@ export default function App() {
       themes={term.theme.names}
       theme={term.theme.name}
       readOnly={!!info?.readOnly}
+      onHttps={httpsOffered(info?.ca) ? () => setHttpsOpen(true) : undefined}
       setTheme={async (n) => {
         try {
           await term.set(n);
@@ -428,6 +442,14 @@ export default function App() {
   const badges = { now: waiting.length, chat: unread };
   const sessions = new Set(list.map((p) => p.session)).size;
   const enterClass = (how: Enter["how"][]) => (how.includes(enter.how) ? "enter-" + enter.how : "");
+
+  // On a wide screen, at the head of either place of the list: fold it
+  // away to a strip.
+  const foldButton = (
+    <Button id="sidebar-toggle" isIconOnly variant="ghost" size="sm" aria-label={t("Fold the list away", "收起列表")} aria-expanded onPress={() => setRail(true)}>
+      <PanelLeftClose className="size-4.5" />
+    </Button>
+  );
 
   // The list column's head: this machine, how much it holds, a new session;
   // on a phone the settings too, on a wide screen the fold.
@@ -450,17 +472,7 @@ export default function App() {
         </Button>
       ) : null}
       {wide ? (
-        <Button
-          id="sidebar-toggle"
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          aria-label={t("Fold the list away", "收起列表")}
-          aria-expanded
-          onPress={() => setRail(true)}
-        >
-          <PanelLeftClose className="size-4.5" />
-        </Button>
+        foldButton
       ) : (
         <>
           <Latency ms={latency} small />
@@ -515,7 +527,7 @@ export default function App() {
                 onOpen={(id) => (wide && current ? go(id) : open(id))}
                 onAll={() => goPlace("panes")}
                 reload={reload}
-                head={wide ? null : (
+                head={wide ? foldButton : (
                   <>
                     <Latency ms={latency} small />
                     {settings}
@@ -595,7 +607,13 @@ export default function App() {
   const tabs = !wide && !(panesPlace && current);
 
   return (
-    <div className={"flex h-full bg-background text-foreground " + (wide ? "flex-row" : "flex-col")} onTouchStart={onEdgeStart} onTouchEnd={onEdgeEnd}>
+    <div
+      // `overflow-x-clip`: what slides in (a pane, a place) is outside the
+      // screen while it moves; no sideways scroll for it meanwhile.
+      className={"flex h-full overflow-x-clip bg-background text-foreground " + (wide ? "flex-row" : "flex-col")}
+      onTouchStart={onEdgeStart}
+      onTouchEnd={onEdgeEnd}
+    >
       <Toast.Provider placement={wide ? "bottom end" : "top"} />
       {wide && !(focus && current) ? (
         <NavRail
@@ -644,6 +662,7 @@ export default function App() {
       <Switcher open={switcher} onClose={() => setSwitcher(false)} panes={list} current={current} onPick={go} />
       <InboxSheet pane={inbox} onClose={() => setInbox(null)} panes={list} readOnly={!!info?.readOnly} />
       <RenameDialog ask={ask} onDone={renamed} />
+      {info?.ca ? <HttpsSheet open={httpsOpen} onClose={() => setHttpsOpen(false)} fingerprint={info.ca} /> : null}
       <ConfirmClose
         open={!!closing}
         onDone={closed}
@@ -663,6 +682,7 @@ function Settings({
   theme,
   setTheme,
   readOnly,
+  onHttps,
 }: {
   lang: Lang;
   setLang: (l: Lang) => void;
@@ -672,6 +692,8 @@ function Settings({
   theme: string;
   setTheme: (n: string) => void;
   readOnly: boolean;
+  /** HTTPS by keepane's CA is there and the page is not on it: how to. */
+  onHttps?: () => void;
 }) {
   // The one place for how the page looks: its colours (the terminal's, its
   // own light or dark, the system's), the language, the terminal's theme.
@@ -687,8 +709,18 @@ function Settings({
             if (key.startsWith("mode:")) setMode(key.slice(5) as Mode);
             else if (key.startsWith("lang:")) setLang(key.slice(5) as Lang);
             else if (key.startsWith("theme:")) setTheme(key.slice(6));
+            else if (key === "https") onHttps?.();
           }}
         >
+          {onHttps ? (
+            <Dropdown.Section>
+              <Dropdown.Item key="https" id="https" textValue={t("HTTPS: install the certificate", "HTTPS：装证书")}>
+                <ShieldCheck className="size-4 text-success" />
+                <Label>{t("HTTPS: install the certificate", "HTTPS：装证书")}</Label>
+              </Dropdown.Item>
+            </Dropdown.Section>
+          ) : null}
+          {onHttps ? <Separator /> : null}
           <Dropdown.Section>
             <Header>{t("This page's colours", "页面颜色")}</Header>
             {(

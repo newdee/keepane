@@ -185,6 +185,12 @@ pub struct Context {
     pub agent_mem: String,
     pub agent_tools: String,
     pub agent_turns: String,
+    /// What its agent still runs in the background (its turn may be over,
+    /// the pane free for a message): how many, the oldest one on one line,
+    /// since when (unix seconds; 0 when none).
+    pub agent_background: usize,
+    pub agent_background_text: String,
+    pub agent_background_since: i64,
     /// Where the pane's `ssh` goes (`root@web1:2222`), empty when it runs
     /// none (server `sshhosts`).
     pub pane_ssh_host: String,
@@ -419,6 +425,9 @@ impl Context {
             "agent_mem" => self.agent_mem.clone(),
             "agent_tools" => self.agent_tools.clone(),
             "agent_turns" => self.agent_turns.clone(),
+            "agent_background" => self.agent_background.to_string(),
+            "agent_background_text" => self.agent_background_text.clone(),
+            "agent_background_since" => self.agent_background_since.to_string(),
             "pane_ssh_host" => self.pane_ssh_host.clone(),
             "pane_machine" => self.pane_machine.clone(),
             "pane_host" => self.pane_host.clone(),

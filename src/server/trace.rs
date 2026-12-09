@@ -112,7 +112,7 @@ pub struct Span {
 
 impl Span {
     /// A step that starts now; the rest as most steps are.
-    fn new(id: String, parent: Option<String>, kind: SpanKind, name: String, start: i64) -> Span {
+    pub(super) fn new(id: String, parent: Option<String>, kind: SpanKind, name: String, start: i64) -> Span {
         Span {
             id,
             parent,

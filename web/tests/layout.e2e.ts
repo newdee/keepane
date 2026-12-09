@@ -122,6 +122,22 @@ test("desktop: right click, Shift+F10, closing a pane, the strip", async ({ app,
   await browser.locator("#sidebar-toggle").tap();
   await expect.poll(() => cards(browser)).toBeGreaterThanOrEqual(4);
   expect(await rails(browser)).toBe(0);
+
+  // Folded in one place of the list, the other asked for: it unfolds to
+  // show it. "现在" folds as well, and its own tab brings it back.
+  await browser.locator("#sidebar-toggle").tap();
+  await expect.poll(() => rails(browser)).toBeGreaterThanOrEqual(4);
+  await browser.locator("#nav-now").tap();
+  await expect(browser.locator("[data-now]")).toBeVisible();
+  expect(await rails(browser)).toBe(0);
+  await browser.locator("#sidebar-toggle").tap();
+  await expect.poll(() => rails(browser), { message: "现在 folded to the strip" }).toBeGreaterThanOrEqual(4);
+  await expect(browser.locator("[data-now]")).toHaveCount(0);
+  await browser.locator("#nav-now").tap();
+  await expect(browser.locator("[data-now]")).toBeVisible();
+  expect(await rails(browser)).toBe(0);
+  await browser.locator("#nav-panes").tap();
+  await expect.poll(() => cards(browser)).toBeGreaterThanOrEqual(4);
 });
 
 test("tablet: swipe the list away and back; across the screen, the next pane", async ({ app, browser }) => {
