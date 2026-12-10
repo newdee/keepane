@@ -109,6 +109,7 @@
 | `web-tls` | `on` | `off`：只用 HTTP，和现在一样 |
 | `web-tls-tailscale` | `off` | `on`：申请 Tailscale 证书（机器名会进公开的证书日志） |
 | `web-asr-bin`、`web-asr-model` | 空 | 指向已有的 CrispASR 和模型；空时用 `web voice` 装的 |
+| `web-asr-source` | `huggingface` | `web voice` 先从哪里下载模型：`huggingface`（设了 `HF_ENDPOINT` 就用它）或 `hf-mirror`；连不上换另一个，最后是 keepane 自己的 Release `asr-models-1`（2026-12-10 加，用户要求国内能用镜像）。`web voice --from` 只管这一次 |
 | `keepane web voice` | — | 下载并核对 CrispASR 和模型 |
 | `keepane web ca [--forget]` | — | CA 的二维码和指纹；删掉 CA |
 

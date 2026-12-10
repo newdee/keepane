@@ -89,6 +89,10 @@ pub fn complete(
             owned(&["ca", "status", "stop", "voice"])
         } else if canon == "web" && rest.len() == 2 && rest[1] == "ca" {
             owned(&["--forget"])
+        } else if canon == "web" && rest.len() == 2 && rest[1] == "voice" {
+            owned(&["--from"])
+        } else if canon == "web" && rest.len() == 3 && rest[1] == "voice" && prev == "--from" {
+            owned(crate::config::ASR_SOURCES)
         } else if canon == "link" && rest.len() == 1 && !current.starts_with('-') {
             owned(&[
                 "add",
@@ -481,6 +485,10 @@ mod tests {
         assert!(offer(&["web", "status"], "").is_empty());
         assert_eq!(offer(&["web"], ""), ["ca", "status", "stop", "voice"]);
         assert_eq!(offer(&["web", "ca"], ""), ["--forget"]);
+        assert_eq!(offer(&["web", "voice"], ""), ["--from"]);
+        assert_eq!(offer(&["web", "voice", "--from"], ""), ["huggingface", "hf-mirror"]);
+        assert_eq!(offer(&["web", "voice", "--from"], "hf"), ["hf-mirror"]);
+        assert!(offer(&["web", "voice", "--from", "hf-mirror"], "").is_empty());
         assert_eq!(offer(&["web"], "--r"), ["--read-only"]);
         assert_eq!(offer(&["link"], "a"), ["add", "allow", "attach"]);
         // keepane's agents, then the defined ones (the shipped codewhale);

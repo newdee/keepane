@@ -239,10 +239,23 @@ pub async fn run(socket: &str, args: &[String]) -> Result<i32> {
     // `keepane web voice`: speech to text for the page's microphone,
     // installed on this machine (`crate::asr`); no server needed.
     if args.first().map(String::as_str) == Some("voice") {
-        if args.len() > 1 {
-            bail!("web voice: takes nothing more");
-        }
-        crate::asr::install()?;
+        let source = match &args[1..] {
+            [] => {
+                // The server's `web-asr-source`, when one runs; else the default.
+                let asked = if crate::client::server_running(&crate::ipc::pipe_name(socket)) {
+                    crate::client::query(socket, &["show-options", "-gv", "web-asr-source"]).await.ok()
+                } else {
+                    None
+                };
+                match asked {
+                    Some((0, out, _)) if crate::config::ASR_SOURCES.contains(&out.trim()) => out.trim().to_string(),
+                    _ => crate::config::ASR_SOURCES[0].to_string(),
+                }
+            }
+            [flag, s] if flag == "--from" && crate::config::ASR_SOURCES.contains(&s.as_str()) => s.clone(),
+            _ => bail!("web voice: --from {}, or nothing", crate::config::ASR_SOURCES.join("|")),
+        };
+        crate::asr::install(&source)?;
         println!("Done: the page's microphone turns speech into text on this machine (reload the page).");
         return Ok(0);
     }

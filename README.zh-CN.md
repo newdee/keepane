@@ -685,7 +685,7 @@ keepane web
 keepane web voice
 ```
 
-它下载 CrispASR 和语音模型（约 500 MB，固定版本，核对 SHA-256），放进 keepane 的数据目录；也可以用 `web-asr-bin`、`web-asr-model` 指向已有的。按住话筒说话、说完松开，或者点一下、说话、再点一下：文字进输入框（边打边发的 pane 马上收到），语言跟页面语言。第一次录音时电脑才启动模型（不到 1 秒），空闲 10 分钟后停掉。一次最长 120 秒。普通 HTTP 下浏览器不让网页录音，这时话筒打开手机自带的录音。
+它下载 CrispASR 和语音模型（约 500 MB，固定版本，核对 SHA-256），放进 keepane 的数据目录；也可以用 `web-asr-bin`、`web-asr-model` 指向已有的。国内网络用 `keepane web voice --from hf-mirror` 从 hf-mirror.com 下载模型（`set -g web-asr-source hf-mirror` 记住这个选择，设置板里也能切）；一个来源连不上（连两次、每次 20 秒都连不上，或一分钟内低于 1 KB/s），自动换另一个，最后从 keepane 自己的 GitHub Release 下载。不管从哪里下载，都核对 SHA-256。按住话筒说话、说完松开，或者点一下、说话、再点一下：文字进输入框（边打边发的 pane 马上收到），语言跟页面语言。第一次录音时电脑才启动模型（不到 1 秒），空闲 10 分钟后停掉。一次最长 120 秒。普通 HTTP 下浏览器不让网页录音，这时话筒打开手机自带的录音。
 
 在 Windows 的终端里，按住右 Ctrl 说话，松开后文字打进当前 pane，不带回车。录音时 pane 上有一个浮框显示声音。点一下右 Ctrl 就一直录，再点一下结束；Esc 取消。macOS 和 Linux 的终端不报告单独按下的右 Ctrl，在那里给 `voice` 绑一个键（`keepane bind-key -n F8 voice`）。
 

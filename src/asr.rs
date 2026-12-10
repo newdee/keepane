@@ -63,9 +63,33 @@ fn asset() -> Option<&'static Asset> {
 /// The model: Cohere Transcribe 2 Nano, 8-bit (Apache-2.0), at a pinned
 /// revision.
 const MODEL_FILE: &str = "cohere-transcribe-2-nano-q8_0.gguf";
-const MODEL_URL: &str = "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/3288e3c84a0c6deb017035da4ff25406c2874f4e/cohere-transcribe-2-nano-q8_0.gguf";
+/// Its path on Hugging Face and on any mirror of it, at that revision.
+const MODEL_PATH: &str = "cstr/cohere-transcribe-2.0-nano-GGUF/resolve/3288e3c84a0c6deb017035da4ff25406c2874f4e/cohere-transcribe-2-nano-q8_0.gguf";
 const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
 const MODEL_SIZE: u64 = 504_498_240;
+const HUGGING_FACE: &str = "https://huggingface.co";
+const HF_MIRROR: &str = "https://hf-mirror.com";
+/// The same file on keepane's own release, tried when neither answers.
+const MODEL_OWN: &str =
+    "https://github.com/newdee/keepane/releases/download/asr-models-1/cohere-transcribe-2-nano-q8_0.gguf";
+
+/// Where the model is downloaded from, in the order tried: the source
+/// picked (`web-asr-source`, or `--from`: `hf-mirror`, else Hugging Face or
+/// the `HF_ENDPOINT` set), the other one, then keepane's own release. The
+/// same file each time (its SHA-256 is checked).
+fn model_urls(source: &str, hf_endpoint: Option<&str>) -> Vec<String> {
+    let hf = hf_endpoint.map(|e| e.trim().trim_end_matches('/')).filter(|e| !e.is_empty()).unwrap_or(HUGGING_FACE);
+    let bases = if source == "hf-mirror" { [HF_MIRROR, hf, HUGGING_FACE] } else { [hf, HF_MIRROR, HUGGING_FACE] };
+    let mut urls: Vec<String> = Vec::new();
+    for b in bases {
+        let u = format!("{b}/{MODEL_PATH}");
+        if !urls.contains(&u) {
+            urls.push(u);
+        }
+    }
+    urls.push(MODEL_OWN.to_string());
+    urls
+}
 
 /// The longest recording taken, in seconds, and so the largest body: 16 kHz
 /// mono 16-bit, plus room for the WAV header.
@@ -110,11 +134,24 @@ fn sha256_of(path: &Path) -> Result<String> {
 }
 
 /// `url` into `to` with curl (the system's, as keepane's other downloads),
-/// its progress shown; then checked against `sha256`, or removed.
-fn fetch(url: &str, to: &Path, sha256: &str) -> Result<()> {
+/// its progress shown; then checked against `sha256`, or removed. A source
+/// that does not answer gives up soon (20 s to connect, under 1 KB/s for a
+/// minute; tried `retries` times more), so the next can be tried.
+fn fetch(url: &str, to: &Path, sha256: &str, retries: u8) -> Result<()> {
     let part = to.with_extension("part");
     let status = std::process::Command::new("curl")
-        .args(["-fL", "--retry", "2", "-#", "-o"])
+        .args([
+            "-fL",
+            "--retry",
+            &retries.to_string(),
+            "--connect-timeout",
+            "20",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
+        ])
+        .args(["-#", "-o"])
         .arg(&part)
         .arg(url)
         .status()
@@ -132,10 +169,34 @@ fn fetch(url: &str, to: &Path, sha256: &str) -> Result<()> {
     Ok(())
 }
 
+/// The model from the first of `urls` that gives it whole and right (its
+/// SHA-256 `sha256`); else
+/// each one's failure, and what to do.
+fn fetch_model(urls: &[String], to: &Path, sha256: &str) -> Result<()> {
+    let mut failed = Vec::new();
+    for (i, url) in urls.iter().enumerate() {
+        if i > 0 {
+            println!("  trying {url}");
+        }
+        // Once more each: the next source is there.
+        match fetch(url, to, sha256, 1) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                eprintln!("  {e:#}");
+                failed.push(format!("  {e:#}"));
+            }
+        }
+    }
+    bail!(
+        "the model could not be downloaded from any source:\n{}\nDownload {MODEL_FILE} yourself and `keepane set -g web-asr-model PATH`",
+        failed.join("\n")
+    )
+}
+
 /// `keepane web voice`: CrispASR and the model, each fetched once and
 /// checked by its SHA-256 (about 520 MB in all); what is there already and
-/// right is kept.
-pub fn install() -> Result<()> {
+/// right is kept. The model from `source` first (`web-asr-source`).
+pub fn install(source: &str) -> Result<()> {
     let a = asset().with_context(|| {
         format!(
             "CrispASR has no build for {}/{}: set web-asr-bin and web-asr-model to your own",
@@ -152,7 +213,8 @@ pub fn install() -> Result<()> {
     } else {
         println!("CrispASR {VERSION} ({}):", a.file);
         let archive = dir.join(a.file);
-        fetch(&format!("{RELEASES}/{VERSION}/{}", a.file), &archive, a.sha256)?;
+        // Its one source: twice more.
+        fetch(&format!("{RELEASES}/{VERSION}/{}", a.file), &archive, a.sha256, 2)?;
         // tar reads both the zip (Windows' own bsdtar) and the tar.gz.
         let status = std::process::Command::new("tar")
             .arg("-xf")
@@ -173,8 +235,9 @@ pub fn install() -> Result<()> {
     if size == MODEL_SIZE && sha256_of(&model)? == MODEL_SHA256 {
         println!("The model: there ({})", model.display());
     } else {
-        println!("The model, Cohere Transcribe 2 Nano Q8_0 (481 MB):");
-        fetch(MODEL_URL, &model, MODEL_SHA256)?;
+        let urls = model_urls(source, std::env::var("HF_ENDPOINT").ok().as_deref());
+        println!("The model, Cohere Transcribe 2 Nano Q8_0 (481 MB), from {}:", urls[0]);
+        fetch_model(&urls, &model, MODEL_SHA256)?;
         println!("  {}", model.display());
     }
     Ok(())
@@ -504,6 +567,59 @@ mod tests {
         assert_eq!(unchunk(b"5\r\nhello\r\n7\r\n, world\r\n0\r\n\r\n"), b"hello, world");
         assert_eq!(unchunk(b"0\r\n\r\n"), b"");
         assert_eq!(unchunk(b"zz\r\n"), b"", "not a size: nothing");
+    }
+
+    /// The model's sources in order: the one picked, the other, keepane's
+    /// own release last; `HF_ENDPOINT` stands for Hugging Face; none twice.
+    #[test]
+    fn the_model_comes_from_the_source_picked_then_the_others() {
+        let at = |b: &str| format!("{b}/{MODEL_PATH}");
+        assert_eq!(model_urls("huggingface", None), [at(HUGGING_FACE), at(HF_MIRROR), MODEL_OWN.to_string()]);
+        assert_eq!(model_urls("hf-mirror", None), [at(HF_MIRROR), at(HUGGING_FACE), MODEL_OWN.to_string()]);
+        let mine = "https://hf.example.cn";
+        assert_eq!(
+            model_urls("huggingface", Some("https://hf.example.cn/")),
+            [at(mine), at(HF_MIRROR), at(HUGGING_FACE), MODEL_OWN.to_string()]
+        );
+        assert_eq!(
+            model_urls("hf-mirror", Some(mine)),
+            [at(HF_MIRROR), at(mine), at(HUGGING_FACE), MODEL_OWN.to_string()]
+        );
+        assert_eq!(model_urls("hf-mirror", Some("https://hf-mirror.com")), model_urls("hf-mirror", None), "once");
+        assert_eq!(model_urls("huggingface", Some(" ")), model_urls("huggingface", None), "blank: unset");
+        assert_eq!(
+            model_urls("huggingface", None)[0],
+            "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/3288e3c84a0c6deb017035da4ff25406c2874f4e/cohere-transcribe-2-nano-q8_0.gguf",
+            "the pinned revision, as before"
+        );
+    }
+
+    /// A source that cannot be reached, or gives another file, gives way to
+    /// the next; the first right one is kept; none right: each one's
+    /// failure and what to do, and no file left.
+    #[test]
+    fn a_source_that_fails_gives_way_to_the_next() {
+        let dir = std::env::temp_dir().join(format!("keepane-asr-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_url =
+            |p: &Path| format!("file:///{}", p.display().to_string().replace('\\', "/").trim_start_matches('/'));
+        let (good, other) = (dir.join("good.bin"), dir.join("other.bin"));
+        std::fs::write(&good, b"the model").unwrap();
+        std::fs::write(&other, b"not the model").unwrap();
+        let sha = sha256_of(&good).unwrap();
+        let missing = file_url(&dir.join("missing.bin"));
+        let to = dir.join("got.gguf");
+        let urls = [missing.clone(), file_url(&other), file_url(&good)];
+        fetch_model(&urls, &to, &sha).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"the model");
+        assert!(!to.with_extension("part").exists(), "no part left");
+        std::fs::remove_file(&to).unwrap();
+        let err = format!("{:#}", fetch_model(&[missing, file_url(&other)], &to, &sha).unwrap_err());
+        assert!(err.contains("missing.bin") && err.contains("SHA-256"), "each failure: {err}");
+        assert!(err.contains("web-asr-model"), "what to do: {err}");
+        assert!(!to.exists() && !to.with_extension("part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The options name the program and the model; empty, the installed

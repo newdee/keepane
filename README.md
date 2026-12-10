@@ -1677,7 +1677,10 @@ keepane web voice
 
 It downloads CrispASR and its speech model (about 500 MB, a fixed version,
 its SHA-256 checked) into keepane's data directory; `web-asr-bin` and
-`web-asr-model` point at ones you have. Hold the microphone while you
+`web-asr-model` point at ones you have. In mainland China,
+`keepane web voice --from hf-mirror` takes the model from hf-mirror.com
+(`set -g web-asr-source hf-mirror` keeps that choice); a source that does
+not answer gives way to the other, then to keepane's own release. Hold the microphone while you
 speak and let go, or tap it, speak, and tap it again: the words go into the
 box (a pane whose box sends as you type gets them at once), in the page's
 language. The computer starts the model on the first recording (under a

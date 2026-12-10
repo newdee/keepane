@@ -14365,6 +14365,37 @@ async fn queued_messages_go_with_the_pane_between_a_person_and_an_agent() {
     h.cli(&["kill-server"]).await;
 }
 
+/// Where `keepane web voice` downloads the model from: `web-asr-source`
+/// takes `huggingface` (the default) or `hf-mirror`, nothing else, and is
+/// the person's; `web voice` takes `--from` one of them, or nothing (these
+/// are refused before anything is downloaded).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_source_is_one_of_two_and_the_persons() {
+    let h = Harness::start("asrsource").await;
+    h.cli(&["new", "-d", "-s", "s"]).await;
+    assert_eq!(h.cli(&["show-options", "-gv", "web-asr-source"]).await.1.trim(), "huggingface");
+    assert_eq!(h.cli(&["set", "-g", "web-asr-source", "hf-mirror"]).await.0, 0);
+    assert_eq!(h.cli(&["show-options", "-gv", "web-asr-source"]).await.1.trim(), "hf-mirror");
+    let (code, _, err) = h.cli(&["set", "-g", "web-asr-source", "https://example.com"]).await;
+    assert!(code != 0 && err.contains("huggingface, hf-mirror"), "{code} {err}");
+    let a = pane_id(&h, "s:0.0").await;
+    assert_eq!(h.cli(&["set-work-mode", "-t", &format!("%{a}"), "ai"]).await.0, 0);
+    let (code, _, err) = h.cli_in(Some(a), &["set", "-g", "web-asr-source", "huggingface"]).await;
+    assert!(code != 0 && err.contains("is the person's to change"), "{code} {err}");
+    assert_eq!(h.cli(&["show-options", "-gv", "web-asr-source"]).await.1.trim(), "hf-mirror");
+    // `web voice` is the client's: run as the program (a socket no server is on).
+    for argv in [&["web", "voice", "--from", "nope"][..], &["web", "voice", "--from"], &["web", "voice", "now"]] {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_keepane"))
+            .args(["-L", "test-asrsource-none"])
+            .args(argv)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && err.contains("--from huggingface|hf-mirror, or nothing"), "{argv:?}: {err}");
+    }
+    h.cli(&["kill-server"]).await;
+}
+
 /// A Y2K theme's status line, as the server expands it for a pane: nothing
 /// about an agent (and no stray `}` or `,`) for a shell; `● [在线]` once an
 /// agent runs there; in an `ai` pane `● [忙碌中]` while it works, `● [在线]`

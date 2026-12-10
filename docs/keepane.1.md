@@ -443,7 +443,15 @@ The page's microphone, by the pane's box and the chat's, turns speech into
 text on this computer, nothing sent anywhere else: `keepane web voice`
 downloads CrispASR and its model once (about 500 MB, a fixed version, its
 SHA-256 checked) into the data directory, or `web-asr-bin` and
-`web-asr-model` name ones already there. The server starts it on the
+`web-asr-model` name ones already there. The model comes from Hugging
+Face; `keepane web voice --from hf-mirror` (or `set -g web-asr-source
+hf-mirror`, read from the running server) takes it from hf-mirror.com
+first, which mainland China reaches; `HF_ENDPOINT`, when set, stands for
+Hugging Face. A source that does not answer (twice 20 seconds to connect,
+or under 1 KB/s for a minute) gives way to the next: the other one
+(Hugging Face itself too, after an `HF_ENDPOINT`), then keepane's own
+GitHub release (`asr-models-1`); the SHA-256 is checked
+whichever it came from. The server starts it on the
 first recording (under a second), at most 2 recordings at once of at most
 120 seconds each (`/api/transcribe?lang=zh|en|auto`, a 16 kHz mono WAV the
 page makes), and stops it after 10 idle minutes and with the server. The
@@ -1209,6 +1217,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `web-upload-max` | `2G` | The largest file the phone page takes. |
 | `web-asr-bin` | empty | The speech-to-text program the microphones use, the phone page's and Right Ctrl's (empty: `keepane web voice`'s). |
 | `web-asr-model` | empty | Its model file (empty: `keepane web voice`'s). |
+| `web-asr-source` | `huggingface` | Where `keepane web voice` downloads the model first: `huggingface` (or `HF_ENDPOINT`) or `hf-mirror`; then the other, then keepane's own release. |
 | `web-tls` | `on` | The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`). |
 | `web-tls-tailscale` | `off` | HTTPS by this machine's Tailscale name (`tailscale cert`; the name goes into public certificate logs). |
 | `hint-open` | empty | What opens a path picked in `hints` (empty: VS Code, `$EDITOR`, the desktop). |

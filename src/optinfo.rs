@@ -219,6 +219,12 @@ pub const OPTIONS: &[OptInfo] = &[
         "The speech-to-text program the microphones use, the phone page's and Right Ctrl's (empty: `keepane web voice`'s).",
     ),
     o("web-asr-model", 7, Text, "Its model file (empty: `keepane web voice`'s)."),
+    o(
+        "web-asr-source",
+        7,
+        Choice,
+        "Where `keepane web voice` downloads the model first: `huggingface` (or `HF_ENDPOINT`) or `hf-mirror`; then the other, then keepane's own release.",
+    ),
     o("web-tls", 7, Bool, "The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`)."),
     o(
         "web-tls-tailscale",

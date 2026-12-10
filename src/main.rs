@@ -47,7 +47,7 @@ Resume after a reboot (sessions autosave to the data directory's sessions folder
 Upgrading:  version (this keepane and the server's)   update [--check]   restart-server (sessions move to this version)
 On a phone:  web [--port N] [--bind IP[,IP...]] [--read-only] [--keep-key]   (prints a QR code; scan it on the same network;
   served again when the sessions are restored, until `web stop`)
-  web voice   (speech to text for the page's microphone, on this machine: CrispASR and a 481 MB model, checked by SHA-256)
+  web voice [--from huggingface|hf-mirror]   (speech to text for the page's microphone, on this machine: CrispASR and a 481 MB model, checked by SHA-256; the model from hf-mirror.com first with --from hf-mirror or web-asr-source)
   web ca [--forget]   (keepane's local CA for the page's HTTPS: its fingerprint and a code to install it on a phone; or forgotten)
   share PATH [--for 2h] [--once]   (a file or a folder by a link and a QR code; 24h unless --for; kept, back on the same link at the next start)   share [-l [-J]]   share stop ID|--all   share extend ID [--for 7d]   share again ID
 History (what panes printed, a file a day, 30 days):  choose-history [-s text] (prefix /; -s or / there: every day's lines that hold it)

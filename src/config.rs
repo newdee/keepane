@@ -246,6 +246,10 @@ pub struct Options {
     /// voice` installed (`crate::asr`).
     pub web_asr_bin: String,
     pub web_asr_model: String,
+    /// Where `keepane web voice` downloads the model from first
+    /// (`web-asr-source`): `huggingface` (or the `HF_ENDPOINT` set) or
+    /// `hf-mirror`; then the other, then keepane's own release.
+    pub web_asr_source: String,
     /// The phone page on HTTPS too, on the same port (`web-tls`): its
     /// certificate from keepane's own local CA (docs/design/voice-https.md).
     pub web_tls: bool,
@@ -299,6 +303,9 @@ pub struct Options {
 
 /// What `dashboard-icons` can be.
 pub const DASHBOARD_ICONS: &[&str] = &["emoji", "nerd"];
+
+/// What `web-asr-source` can be.
+pub const ASR_SOURCES: &[&str] = &["huggingface", "hf-mirror"];
 
 /// What `chat-layout` can be.
 pub const CHAT_LAYOUTS: &[&str] = &["plain", "im"];
@@ -575,6 +582,7 @@ pub const PERSONS: &[&str] = &[
     "settings-file",
     "web-asr-bin",
     "web-asr-model",
+    "web-asr-source",
     "web-tls",
     "web-tls-tailscale",
 ];
@@ -690,6 +698,7 @@ pub const SHOWABLE: &[&str] = &[
     "web-upload-max",
     "web-asr-bin",
     "web-asr-model",
+    "web-asr-source",
     "web-tls",
     "web-tls-tailscale",
     "hint-open",
@@ -836,6 +845,7 @@ impl Default for Options {
             web_upload_max: 2 * 1024 * 1024 * 1024,
             web_asr_bin: String::new(),
             web_asr_model: String::new(),
+            web_asr_source: "huggingface".into(),
             web_tls: true,
             web_tls_tailscale: false,
             event_log: true,
@@ -1106,6 +1116,7 @@ pub const KNOWN: &[&str] = &[
     "web-upload-dir",
     "web-asr-bin",
     "web-asr-model",
+    "web-asr-source",
     "web-tls",
     "web-tls-tailscale",
     "web-upload-max",
@@ -1270,6 +1281,7 @@ pub fn option_values(name: &str) -> &'static [&'static str] {
         "choose-tree-style" => &["chart", "list", "tree"],
         "dashboard-icons" => DASHBOARD_ICONS,
         "chat-layout" => CHAT_LAYOUTS,
+        "web-asr-source" => ASR_SOURCES,
         "clock-mode-style" => &["12", "24"],
         "clock-mode-animation" => CLOCK_ANIMATIONS,
         "clock-mode-look" => CLOCK_LOOKS,
@@ -1643,6 +1655,7 @@ impl Options {
             "web-upload-max" => self.web_upload_max = parse_size(name, value, 1024, 64 * 1024 * 1024 * 1024)?,
             "web-asr-bin" => self.web_asr_bin = value.trim().to_string(),
             "web-asr-model" => self.web_asr_model = value.trim().to_string(),
+            "web-asr-source" => self.web_asr_source = one_of(name, value, ASR_SOURCES)?,
             "web-tls" => self.web_tls = parse_bool(value)?,
             "web-tls-tailscale" => self.web_tls_tailscale = parse_bool(value)?,
             "done-webhook" => {
@@ -1870,6 +1883,7 @@ impl Options {
             "web-upload-max" => size_name(self.web_upload_max),
             "web-asr-bin" => self.web_asr_bin.clone(),
             "web-asr-model" => self.web_asr_model.clone(),
+            "web-asr-source" => self.web_asr_source.clone(),
             "web-tls" => onoff(self.web_tls),
             "web-tls-tailscale" => onoff(self.web_tls_tailscale),
             "done-webhook-format" => self.done_webhook_format.clone(),
