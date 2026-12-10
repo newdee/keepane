@@ -280,6 +280,11 @@ pub struct Options {
     /// system's own, the default) or `nerd` (a Nerd Font's icons, for a
     /// terminal drawn in one).
     pub dashboard_icons: String,
+    /// How the board's group chat draws what is said (`chat-layout`):
+    /// `plain`, a bubble with the name in its top edge; `im`, the name and
+    /// time on a line above a filled bubble, the person's on the right, as
+    /// a messenger draws it.
+    pub chat_layout: String,
     /// Days a group chat line is kept (`chat-days`; 0 keeps them all).
     pub chat_days: u32,
     /// The most bytes one file sent with a chat line holds
@@ -294,6 +299,9 @@ pub struct Options {
 
 /// What `dashboard-icons` can be.
 pub const DASHBOARD_ICONS: &[&str] = &["emoji", "nerd"];
+
+/// What `chat-layout` can be.
+pub const CHAT_LAYOUTS: &[&str] = &["plain", "im"];
 
 /// What `clock-mode-animation` can be.
 pub const CLOCK_ANIMATIONS: &[&str] = &[
@@ -370,6 +378,10 @@ pub const THEMES: &[(&str, &str)] = &[
     ("gruvbox-dark", include_str!("../themes/gruvbox-dark.conf")),
     ("catppuccin-mocha", include_str!("../themes/catppuccin-mocha.conf")),
     ("dracula", include_str!("../themes/dracula.conf")),
+    ("y2k-sky", include_str!("../themes/y2k-sky.conf")),
+    ("y2k-candy", include_str!("../themes/y2k-candy.conf")),
+    ("y2k-goth", include_str!("../themes/y2k-goth.conf")),
+    ("y2k-netcafe", include_str!("../themes/y2k-netcafe.conf")),
 ];
 pub const THEME_NAMES: &[&str] = &[
     "paper-dark",
@@ -385,6 +397,10 @@ pub const THEME_NAMES: &[&str] = &[
     "gruvbox-dark",
     "catppuccin-mocha",
     "dracula",
+    "y2k-sky",
+    "y2k-candy",
+    "y2k-goth",
+    "y2k-netcafe",
 ];
 
 /// A name `theme` can take from `theme-path`: not a built-in one, and only
@@ -682,6 +698,7 @@ pub const SHOWABLE: &[&str] = &[
     "pane-colours",
     "choose-tree-style",
     "dashboard-icons",
+    "chat-layout",
     "chat-days",
     "chat-file-max-size",
     "settings-file",
@@ -839,6 +856,7 @@ impl Default for Options {
             .to_vec(),
             choose_tree_style: "chart".into(),
             dashboard_icons: "emoji".into(),
+            chat_layout: "plain".into(),
             chat_days: 30,
             chat_file_max_size: 25 * 1024 * 1024,
             settings_file: String::new(),
@@ -990,6 +1008,7 @@ pub const KNOWN: &[&str] = &[
     "base-index",
     "chat-days",
     "chat-file-max-size",
+    "chat-layout",
     "choose-tree-style",
     "clock-mode-animation",
     "clock-mode-colour",
@@ -1250,6 +1269,7 @@ pub fn option_values(name: &str) -> &'static [&'static str] {
         "theme" => THEME_NAMES,
         "choose-tree-style" => &["chart", "list", "tree"],
         "dashboard-icons" => DASHBOARD_ICONS,
+        "chat-layout" => CHAT_LAYOUTS,
         "clock-mode-style" => &["12", "24"],
         "clock-mode-animation" => CLOCK_ANIMATIONS,
         "clock-mode-look" => CLOCK_LOOKS,
@@ -1692,6 +1712,7 @@ impl Options {
             "pane-colours" => self.pane_colours = parse_colours(value)?,
             "choose-tree-style" => self.choose_tree_style = one_of(name, value, &["chart", "tree", "list"])?,
             "dashboard-icons" => self.dashboard_icons = one_of(name, value, DASHBOARD_ICONS)?,
+            "chat-layout" => self.chat_layout = one_of(name, value, CHAT_LAYOUTS)?,
             "chat-days" => {
                 self.chat_days =
                     value.trim().parse().map_err(|_| format!("bad chat-days '{value}' (days; 0 keeps every line)"))?
@@ -1867,6 +1888,7 @@ impl Options {
             "pane-colours" => self.pane_colours.iter().map(|c| color_name(*c)).collect::<Vec<_>>().join(" "),
             "choose-tree-style" => self.choose_tree_style.clone(),
             "dashboard-icons" => self.dashboard_icons.clone(),
+            "chat-layout" => self.chat_layout.clone(),
             "chat-days" => self.chat_days.to_string(),
             "chat-file-max-size" => size_name(self.chat_file_max_size),
             "settings-file" => self.settings_file.clone(),
@@ -2698,7 +2720,11 @@ mod tests {
                 ("nord", 13),
                 ("gruvbox-dark", 13),
                 ("catppuccin-mocha", 13),
-                ("dracula", 13)
+                ("dracula", 13),
+                ("y2k-sky", 13),
+                ("y2k-candy", 13),
+                ("y2k-goth", 13),
+                ("y2k-netcafe", 13)
             ]
         );
     }
@@ -2774,7 +2800,7 @@ mod tests {
             );
             seen += 1;
         }
-        assert_eq!(seen, 14);
+        assert_eq!(seen, 18);
     }
 
     /// `terminal` leaves every colour to the terminal: the panes its default

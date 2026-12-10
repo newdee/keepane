@@ -39,7 +39,7 @@ keepane 有 97 个选项（`show-options -g` 列出的，`config::SHOWABLE`）�
 - 当前框的边框是绿色（和 dashboard 的聚焦面板一样），当前项反色。
 - 名字前的标记：`●` 改了还没写进文件；`◦` 和默认值不同。
 - 框只能放大或还原：`z` 放大到整个板，`z` 或 `Esc` 还原，光标停在原来那一项。鼠标点框的标题行也一样（再点一次还原）；标题右边写这个框有几项，筛选时写 `剩下/全部`。
-- 放大后每项多显示默认值和来源（第 7 节）；底部写当前项的说明（至多两行）和它能填什么（可选值、步长或写法）。
+- 放大后每项多显示默认值和来源（第 7 节）；底部写当前项的说明（至多两行）和它能填什么（可选值、步长或写法）。可选值一行放不下时（`theme` 有 17 套内置主题，再加用户自己的），以当前值为中心显示放得下的几个，两边省掉的写 `…`。
 - 9 个组和它们的选项写在 `src/optinfo.rs`，一个选项属于一个组。
 
 | 框 | 选项 |
@@ -50,7 +50,7 @@ keepane 有 97 个选项（`show-options -g` 列出的，`config::SHOWABLE`）�
 | 4 Windows and panes | mouse、history-limit、base-index、pane-base-index、remain-on-exit、keep-zoom、undo-kill-time、window-size、pane-timestamps、default-shell、default-command、default-terminal |
 | 5 Sessions and history | autosave、restore-on-start、sessions-dir、save-history、log-history、log-history-days、log-history-dir |
 | 6 Alerts | monitor-*、visual-*、notify、display-time、done-* |
-| 7 Agents and messages | agent-pane-limit、agent-commands、agent-cost、message-*、chat-days、chat-file-max-size |
+| 7 Agents and messages | agent-pane-limit、agent-commands、agent-cost、message-*、chat-days、chat-layout、chat-file-max-size |
 | 8 Machines, web, Feishu | link-*、web-upload-*、feishu-* |
 | 9 System | update-check、plugin-path、event-log*、git-command、hint-open、settings-file |
 

@@ -172,6 +172,9 @@ pub struct ChatPage {
     /// machine's comes a moment later than this one's), unless the person
     /// picks another first (`pick_at`). Nothing is told meanwhile.
     pub wanted: Option<String>,
+    /// `chat-layout im`: the name and time on a line above a filled bubble,
+    /// the person's on the right, as a messenger draws them.
+    pub im: bool,
 }
 
 /// What `chat-pick` printed: the channel picked last, none when empty.
@@ -451,8 +454,9 @@ impl ChatPage {
     }
 
     /// A line of what was said with each `@handle` of a member (or `@you`,
-    /// the person) in that one's colour, bold.
-    fn tint_mentions(&self, line: &str) -> String {
+    /// the person) in that one's colour, bold; on a filled ground (`im`)
+    /// bold only, ended so that the ground stays.
+    fn tint_mentions(&self, line: &str, im: bool) -> String {
         let mut out = String::new();
         let mut rest = line;
         while let Some(i) = rest.find('@') {
@@ -461,7 +465,9 @@ impl ChatPage {
             let end = after.find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')).unwrap_or(after.len());
             let word = &after[..end];
             let known = word == "you" || self.members.iter().any(|m| m.handle == word);
-            if known && !word.is_empty() {
+            if known && !word.is_empty() && im {
+                out.push_str(&format!("\x1b[1m@{word}\x1b[22m"));
+            } else if known && !word.is_empty() {
                 let c = if word == "you" { PERSON } else { self.colour(word) };
                 out.push_str(&paint(&format!("1;{c}"), &format!("@{word}")));
             } else {
@@ -520,7 +526,7 @@ impl ChatPage {
                 out.push(event(l));
                 continue;
             }
-            let body = wrap(&l.text, w - 4);
+            let body = wrap(&l.text, self.body_width(w));
             let called = !is_person(&l.handle) && mentions(&l.text).contains(&"you");
             match &mut open {
                 Some(b) if b.handle == l.handle && close_in_time(b.last, l.when) => {
@@ -554,6 +560,9 @@ impl ChatPage {
     /// top edge's words), the person's against the right edge. A heavy left
     /// side: it names the person (`@you`).
     fn bubble(&self, b: &Bubble, w: usize) -> Vec<String> {
+        if self.im {
+            return self.bubble_im(b, w);
+        }
         let c = self.colour(&b.handle);
         let role = if b.role.is_empty() { String::new() } else { format!(" {}", paint(c, &b.role)) };
         let head = format!(" {}{role}{} ", paint(&format!("1;{c}"), &b.handle), paint("2", &format!(" · {}", b.at)));
@@ -567,9 +576,54 @@ impl ChatPage {
             vec![format!("{pad}{}{head}{}", paint(c, "╭─"), paint(c, &format!("{}╮", "─".repeat(inner - 1 - head_w))))];
         let side = if b.called { "┃" } else { "│" };
         for l in &b.body {
-            out.push(format!("{pad}{} {} {}", paint(c, side), fit(&self.tint_mentions(l), inner - 2), paint(c, "│")));
+            out.push(format!(
+                "{pad}{} {} {}",
+                paint(c, side),
+                fit(&self.tint_mentions(l, false), inner - 2),
+                paint(c, "│")
+            ));
         }
         out.push(format!("{pad}{}", paint(c, &format!("╰{}╯", "─".repeat(inner)))));
+        out.into_iter().map(|l| fit(&l, w)).collect()
+    }
+
+    /// The columns a bubble's text is wrapped in: `w` less the frame and a
+    /// space each side; with `im`, four fifths of `w` (a messenger's bubble
+    /// leaves the other side open), less a space each side.
+    fn body_width(&self, w: usize) -> usize {
+        if self.im { (w * 4 / 5).saturating_sub(2).min(w - 4) } else { w - 4 }
+    }
+
+    /// A bubble with `chat-layout im`: a line with the name (in its colour,
+    /// bold), the role and the time, then the text on a filled ground, a
+    /// space each side. Another's is bright white on black, the pair every
+    /// theme keeps readable (its key hint rows); the person's is the panes'
+    /// ink and paper swapped, against the right edge, its time before its
+    /// name. A bubble that names the person (`@you`) says so: a bold `@`.
+    fn bubble_im(&self, b: &Bubble, w: usize) -> Vec<String> {
+        let c = self.colour(&b.handle);
+        let mine = is_person(&b.handle);
+        let name = paint(&format!("1;{c}"), &b.handle);
+        let at = paint("2", &b.at);
+        let head = if mine {
+            format!("{at} {name}")
+        } else {
+            let role = if b.role.is_empty() { String::new() } else { format!(" {}", paint(c, &b.role)) };
+            let called = if b.called { format!(" {}", paint("1;33", "@")) } else { String::new() };
+            format!("{name}{role} {at}{called}")
+        };
+        let (head, head_w) = clip(&head, w);
+        let mut out = vec![if mine { format!("{}{head}", " ".repeat(w - head_w)) } else { head }];
+        let body_w = b.body.iter().map(|l| width_of(l)).max().unwrap_or(0);
+        let inner = (body_w + 2).min(w);
+        let pad = if mine { " ".repeat(w - inner) } else { String::new() };
+        let ground = if mine { "7" } else { "40;97" };
+        for l in &b.body {
+            // `clip` ends a styled text with a reset: the ground set again
+            // there, or the columns after it would go without.
+            let cell = fit(&self.tint_mentions(l, true), inner - 2).replace("\x1b[0m", &format!("\x1b[0;{ground}m"));
+            out.push(format!("{pad}{}", paint(ground, &format!(" {cell} "))));
+        }
         out.into_iter().map(|l| fit(&l, w)).collect()
     }
 }
@@ -1012,7 +1066,10 @@ impl Board {
                     start -= 1;
                 }
                 let shown: String = chars[start..].iter().collect();
-                fit(&format!("{} {}{}", paint("1;32", "›"), self.chat.tint_mentions(&shown), "\x1b[7m \x1b[0m"), w)
+                fit(
+                    &format!("{} {}{}", paint("1;32", "›"), self.chat.tint_mentions(&shown, false), "\x1b[7m \x1b[0m"),
+                    w,
+                )
             }
             None => fit(&paint("2", "› s says something · @ names a member"), w),
         });
@@ -1160,7 +1217,7 @@ mod tests {
         assert_eq!((p.colour("lead"), p.colour("tester"), p.colour("you@DFINE")), ("36", "35", "1"));
         let gone = p.colour("gone");
         assert!(PALETTE.contains(&gone) && p.colour("gone") == gone);
-        let tinted = p.tint_mentions("@you look, @lead, mail a@b @nobody");
+        let tinted = p.tint_mentions("@you look, @lead, mail a@b @nobody", false);
         assert!(tinted.contains("\x1b[1;1m@you\x1b[0m") && tinted.contains("\x1b[1;36m@lead\x1b[0m"), "{tinted:?}");
         assert!(tinted.ends_with(" mail a@b @nobody"), "{tinted:?}");
         let d = plain(&p, 40);
@@ -1193,12 +1250,63 @@ mod tests {
             .enumerate()
             .map(|(i, t)| line(i as u64 + 1, at, "say", ["lead", "you@DFINE", "tester"][i % 3], t))
             .collect();
-        let p = page(&lines, 2);
-        for w in 1..=90 {
-            for l in p.drawn(w) {
-                assert_eq!(width_of(&l), w, "at {w}: {l:?}");
+        let mut p = page(&lines, 2);
+        for im in [false, true] {
+            p.im = im;
+            for w in 1..=90 {
+                for l in p.drawn(w) {
+                    assert_eq!(width_of(&l), w, "at {w}, im {im}: {l:?}");
+                }
             }
         }
+    }
+
+    /// `chat-layout im`: who and when on a line of its own, the text on a
+    /// filled ground under it (another's bright white on black, the
+    /// person's ink and paper swapped, against the right edge), no frame; a
+    /// bubble at most four fifths as wide; `@you` marked on the name line.
+    /// `plain` (the default) draws as before.
+    #[test]
+    fn the_im_layout_puts_the_name_above_a_filled_bubble() {
+        let at = "2026-11-17T14:00:00.000+08:00";
+        let long = "a line long enough to be wrapped well before the far edge of the panel";
+        let mut p = page(
+            &[
+                line(1, at, "say", "tester", "@you look"),
+                line(2, at, "say", "tester", "and a longer second line"),
+                line(3, at, "say", "you@DFINE", "ok"),
+                line(4, "2026-11-17T14:30:00.000+08:00", "say", "lead", long),
+            ],
+            0,
+        );
+        assert!(!p.im, "plain unless set");
+        p.im = true;
+        let d = plain(&p, 40);
+        assert!(!d.iter().any(|l| l.contains('╭') || l.contains('│')), "no frame: {d:#?}");
+        let head = d.iter().position(|l| l.starts_with("tester 14:00 @")).expect("tester's name line, @you marked");
+        assert!(d[head + 1].starts_with(" @you look "), "its text under it: {d:#?}");
+        let mine = d.iter().position(|l| l.trim_end().ends_with("14:00 you@DFINE")).expect("the person's name line");
+        assert!(d[mine].starts_with("   "), "against the right edge: {:?}", d[mine]);
+        assert_eq!(d[mine + 1], format!("{} ok ", " ".repeat(36)), "the text too");
+        let raw = p.drawn(40);
+        // `@you` bold, the ground kept to the bubble's end.
+        // Shorter than the bubble's next line: its padding on the ground too.
+        let called = raw.iter().find(|l| l.contains("@you\x1b[22m")).expect("@you bold");
+        let pad = " ".repeat(width_of("and a longer second line") - width_of("@you look"));
+        assert!(
+            called.starts_with(&format!("\x1b[40;97m \x1b[1m@you\x1b[22m look\x1b[0;40;97m{pad} \x1b[0m")),
+            "another's: bright white on black, to the bubble's end: {called:?}"
+        );
+        assert!(raw.iter().any(|l| l.contains("\x1b[7m ok \x1b[0m")), "the person's: reversed");
+        assert!(raw.iter().any(|l| l.starts_with("\x1b[1;36mlead\x1b[0m")), "the name in its colour, bold");
+        // The long one wraps within four fifths of the panel.
+        let first = d.iter().position(|l| l.starts_with(" a line long")).unwrap();
+        let body: Vec<&String> = d[first..].iter().take_while(|l| l.starts_with(' ') && !l.trim().is_empty()).collect();
+        assert!(body.len() >= 3, "wrapped: {body:#?}");
+        assert!(body.iter().all(|l| width_of(l.trim_end()) <= 32), "4/5 of 40: {body:#?}");
+        // Back to plain: the framed bubbles.
+        p.im = false;
+        assert!(plain(&p, 40).iter().any(|l| l.trim_start().starts_with('╭')));
     }
 
     #[test]

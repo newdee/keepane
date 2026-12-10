@@ -42,6 +42,10 @@ const THEME_NAMES: Record<string, string> = {
   "gruvbox-dark": "Gruvbox Dark",
   "catppuccin-mocha": "Catppuccin Mocha",
   dracula: "Dracula",
+  "y2k-sky": "Y2K Sky",
+  "y2k-candy": "Y2K Candy",
+  "y2k-goth": "Y2K Goth",
+  "y2k-netcafe": "Y2K Netcafe",
 };
 /** A swipe: at least this far across, in px, within this long, in ms. */
 const SWIPE_PX = 70;

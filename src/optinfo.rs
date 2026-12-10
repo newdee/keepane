@@ -68,7 +68,7 @@ pub const OPTIONS: &[OptInfo] = &[
         "theme",
         0,
         Choice,
-        "The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `prism`, `citrus`, `aurora`, `synth-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`) or a `NAME.conf` of `theme-path`.",
+        "The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `prism`, `citrus`, `aurora`, `synth-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`, `y2k-sky`, `y2k-candy`, `y2k-goth`, `y2k-netcafe`) or a `NAME.conf` of `theme-path`.",
     ),
     o("theme-path", 0, Text, "Where `theme` finds themes of your own: `NAME.conf` files."),
     o("window-style", 0, Style, "The panes' own colours."),
@@ -199,6 +199,12 @@ pub const OPTIONS: &[OptInfo] = &[
     o("message-max-size", 6, Size, "The most bytes one message holds."),
     o("message-wait-max", 6, Number(30), "The longest `-w`, in seconds."),
     o("chat-days", 6, Number(1), "Days a group chat line is kept (0: all)."),
+    o(
+        "chat-layout",
+        6,
+        Choice,
+        "The group chat's look: `plain` (the name in a bubble's edge) or `im` (name and time above a filled bubble, yours on the right).",
+    ),
     o("chat-file-max-size", 6, Size, "The most bytes one file sent with a chat line holds (`chat-say --file`)."),
     // 8 Machines, web, Feishu
     o("link-clone-dir", 7, Text, "Where a repository another machine clones here goes."),

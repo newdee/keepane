@@ -631,23 +631,31 @@ fn glob_matches(pattern: &str, text: &str, ignore_case: bool) -> bool {
     go(&p, &t)
 }
 
-/// Split on commas that are not inside `#{...}`, `#(...)` or `#[...]`.
+/// Split on commas that are not inside `#{...}`, `#(...)` or `#[...]`. Each
+/// of those is closed by its own bracket only: a `]` or `)` in the text
+/// (`● [online]`) closes nothing.
 fn split_top_level(s: &str) -> Vec<String> {
     let mut out = vec![String::new()];
-    let mut depth = 0usize;
+    // The brackets that close what is open, the innermost last.
+    let mut open: Vec<char> = Vec::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '#' if matches!(chars.peek(), Some('{') | Some('(') | Some('[')) => {
-                depth += 1;
+                let o = chars.next().unwrap();
+                open.push(match o {
+                    '{' => '}',
+                    '(' => ')',
+                    _ => ']',
+                });
                 out.last_mut().unwrap().push(c);
-                out.last_mut().unwrap().push(chars.next().unwrap());
+                out.last_mut().unwrap().push(o);
             }
-            '}' | ')' | ']' if depth > 0 => {
-                depth -= 1;
+            '}' | ')' | ']' if open.last() == Some(&c) => {
+                open.pop();
                 out.last_mut().unwrap().push(c);
             }
-            ',' if depth == 0 && out.len() < 3 => out.push(String::new()),
+            ',' if open.is_empty() && out.len() < 3 => out.push(String::new()),
             c => out.last_mut().unwrap().push(c),
         }
     }
@@ -823,6 +831,54 @@ mod tests {
             assert!(plain(&segs).ends_with(&format!("build {state} ")), "{state}: {:?}", plain(&segs));
             let s = segs.iter().find(|s| s.text == state).unwrap().style;
             assert_eq!(s.fg, Color::Idx(colour), "{state}");
+        }
+    }
+
+    /// A `]`, `)` or `}` in a branch's text closes nothing: only the
+    /// bracket of what is open does (`#{`, `#(`, `#[`, nested).
+    #[test]
+    fn brackets_in_a_branch_s_text_close_nothing() {
+        let mut cache = ShellCache::default();
+        let mut t = |f: &str, active: bool| {
+            let c = Context { pane_active: active, ..ctx() };
+            plain(&expand(f, &c, &mut cache, Style::default(), now()))
+        };
+        assert_eq!(t("#{?pane_active,#{?pane_active,B [x],C},D}!", true), "B [x]!");
+        assert_eq!(t("#{?pane_active,#{?pane_active,B [x],C},D}!", false), "D!");
+        assert_eq!(t("#{?pane_active,#{?pane_active,(b) x,C},D}!", false), "D!");
+        assert_eq!(t("#{?pane_active,#[fg=red,bold]a] b,c}", true), "a] b");
+        assert_eq!(t("#{?#{==:#{session_name},main},yes (main),no}", true), "yes (main)");
+        assert_eq!(t("#{?pane_active,#{?pane_active,a,b},c}", false), "c", "nested, no text brackets: as before");
+    }
+
+    /// The Y2K themes' status line says the pane's agent as a messenger
+    /// says a friend: waiting on you, busy, else online, in each theme's
+    /// words; nothing for a pane with no agent.
+    #[test]
+    fn the_y2k_themes_say_the_agent_as_a_friend_list_does() {
+        let words = [
+            ("y2k-sky.conf", ["[在线]", "[忙碌中]", "[等你回话]"]),
+            ("y2k-candy.conf", ["[在线]", "[忙碌中]", "[等你回话]"]),
+            ("y2k-netcafe.conf", ["[在线]", "[忙碌中]", "[等你回话]"]),
+            ("y2k-goth.conf", ["[在線]", "[忙碌ф]", "[等伱囘話]"]),
+        ];
+        let mut cache = ShellCache::default();
+        for (file, [online, busy, waiting]) in words {
+            let path = format!("{}/themes/{file}", env!("CARGO_MANIFEST_DIR"));
+            let mut o = crate::config::Options::default();
+            for (name, value) in crate::config::theme_settings(&std::fs::read_to_string(path).unwrap()).unwrap() {
+                o.set(&name, &value).unwrap();
+            }
+            let mut say = |agent: &str, state: &str, waits: &str| {
+                let c = Context { agent: agent.into(), pane_state: state.into(), pane_waiting: waits.into(), ..ctx() };
+                plain(&expand(&o.status_right, &c, &mut cache, Style::default(), now()))
+            };
+            let shown =
+                |text: &str| [online, busy, waiting].into_iter().filter(|w| text.contains(w)).collect::<Vec<_>>();
+            assert_eq!(shown(&say("", "-", "")), Vec::<&str>::new(), "{file}: no agent");
+            assert_eq!(shown(&say("claude", "idle", "")), [online], "{file}: idle");
+            assert_eq!(shown(&say("claude", "busy", "")), [busy], "{file}: busy");
+            assert_eq!(shown(&say("claude", "busy", "waits for you")), [waiting], "{file}: waiting");
         }
     }
 

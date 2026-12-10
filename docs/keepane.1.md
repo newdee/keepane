@@ -893,7 +893,7 @@ what keepane can use from `~/.tmux.conf` (or any config), once, and writes
 the rest commented out with why. The default look is Paper Dark, ink on
 dark paper with one accent in cinnabar; the themes in the repository's
 `themes/` directory (`plain.conf` is tmux's look) are ordinary config files
-to source. Thirteen are built in: `set -g theme paper` switches to the light
+to source. Seventeen are built in: `set -g theme paper` switches to the light
 one, `paper-dark` back; `terminal` leaves every colour to the terminal
 (its own text, background and palette: a translucent window shows through);
 `tokyo-night` (the default up to 0.37) and its light `tokyo-day`; four
@@ -901,7 +901,13 @@ more light ones with a second accent, which the phone page draws as a
 sweep from one to the other: `prism` (violet into teal), `citrus` (blood
 orange into magenta), `aurora` (teal into indigo), `synth-day` (hot pink
 into sea blue); `nord`,
-`gruvbox-dark`, `catppuccin-mocha`, `dracula`.
+`gruvbox-dark`, `catppuccin-mocha`, `dracula`; and four Y2K ones, after
+2008's netcafes and messengers, each writing the current pane's agent on
+the status line as a messenger shows a friend (a dot and `[在线]`, `[忙碌中]`
+or `[等你回话]`; busy as an `ai` pane's `#{pane_state}` says, so a `normal`
+pane's agent is always `[在线]`): `y2k-sky` (sky-blue bars on white) and `y2k-candy` (candy
+pink), light; `y2k-goth` (black, hot pink and violet, its words in
+火星文) and `y2k-netcafe` (a CRT's green-cyan on blue-grey), dark.
 A theme of your own is a `NAME.conf` in `theme-path` (`~/.keepane/themes`),
 lines of `set -g` as the built-in ones are, of the options a theme sets;
 what it leaves out is `paper-dark`'s, and `set -g theme NAME` reads the
@@ -1206,13 +1212,14 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `web-tls` | `on` | The phone page on HTTPS too, same port, by keepane's own local CA (`keepane web ca`). |
 | `web-tls-tailscale` | `off` | HTTPS by this machine's Tailscale name (`tailscale cert`; the name goes into public certificate logs). |
 | `hint-open` | empty | What opens a path picked in `hints` (empty: VS Code, `$EDITOR`, the desktop). |
-| `theme` | `paper-dark` | The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `prism`, `citrus`, `aurora`, `synth-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`) or a `NAME.conf` of `theme-path`. |
+| `theme` | `paper-dark` | The theme last set: a built-in one (`paper`, `paper-dark`, `terminal`, `tokyo-night`, `tokyo-day`, `prism`, `citrus`, `aurora`, `synth-day`, `nord`, `gruvbox-dark`, `catppuccin-mocha`, `dracula`, `y2k-sky`, `y2k-candy`, `y2k-goth`, `y2k-netcafe`) or a `NAME.conf` of `theme-path`. |
 | `theme-path` | `~/.keepane/themes` | Where `theme` finds themes of your own: `NAME.conf` files. |
 | `window-style` | *(theme)* | The panes' own colours. |
 | `pane-colours` | *(theme)* | The 16 colours drawn for a program's first 16. |
 | `choose-tree-style` | `chart` | How `choose-tree` shows at first: `chart`, `tree` or `list`. |
 | `dashboard-icons` | `emoji` | The dashboard's `[0] Files` marks: `emoji` or `nerd`. |
 | `chat-days` | `30` | Days a group chat line is kept (0: all). |
+| `chat-layout` | `plain` | The group chat's look: `plain` (the name in a bubble's edge) or `im` (name and time above a filled bubble, yours on the right). |
 | `chat-file-max-size` | `25M` | The most bytes one file sent with a chat line holds (`chat-say --file`). |
 | `settings-file` | empty | Where the settings board writes, run after the config file (empty: `~/.keepane/settings.conf`; none when `KEEPANE_CONFIG` or `-f` names the config). |
 | `synchronize-panes` | `off` | Keys typed go to every pane of the window. |

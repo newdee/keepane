@@ -835,7 +835,7 @@ impl Board {
             return out;
         }
         let (doc, takes) = match items[pick] {
-            Item::Opt(o) => (format!(" {}", o.doc), self.takes(o)),
+            Item::Opt(o) => (format!(" {}", o.doc), self.takes(o, inner.saturating_sub(1))),
             Item::Bind(j) => {
                 let b = &self.binds[j];
                 let back = match &b.base {
@@ -892,11 +892,11 @@ impl Board {
         out
     }
 
-    /// What an option takes, in a line.
-    fn takes(&self, o: &OptInfo) -> String {
+    /// What an option takes, in a line `width` wide.
+    fn takes(&self, o: &OptInfo, width: usize) -> String {
         match o.kind {
             Kind::Bool => "on or off: Space or ←/→".into(),
-            Kind::Choice => format!("{}  (←/→; Enter types another)", self.steps(o).join(" · ")),
+            Kind::Choice => self.choices(o, width),
             Kind::Number(step) => format!("a number: ←/→ by {step}, Enter types it"),
             Kind::Size => "bytes, as 64K, 200M, 2G: Enter types it".into(),
             Kind::Colour => "a colour: ←/→ through the 16 names, Enter types #rrggbb or colourN".into(),
@@ -907,6 +907,47 @@ impl Board {
             Kind::Key => "Enter, then the new key".into(),
             Kind::Text => "Enter types it".into(),
         }
+    }
+
+    /// A choice's steps on a line `width` wide: all of them when they fit,
+    /// else those around the value it has now, `…` where some are left out,
+    /// so the one set and its neighbours stay in sight (`theme` names 17
+    /// built-in themes, then the user's own).
+    fn choices(&self, o: &OptInfo, width: usize) -> String {
+        const TAIL: &str = "  (←/→; Enter types another)";
+        let steps = self.steps(o);
+        let room = width.saturating_sub(width_of(TAIL));
+        let line = |lo: usize, hi: usize| {
+            let mut s = steps[lo..hi].join(" · ");
+            if lo > 0 {
+                s = format!("… · {s}");
+            }
+            if hi < steps.len() {
+                s.push_str(" · …");
+            }
+            s
+        };
+        if steps.is_empty() || width_of(&line(0, steps.len())) <= room {
+            return format!("{}{TAIL}", steps.join(" · "));
+        }
+        let now = self.rows.get(o.name).map(|r| r.value.as_str());
+        let at = steps.iter().position(|s| Some(s.as_str()) == now).unwrap_or(0);
+        let (mut lo, mut hi) = (at, at + 1);
+        loop {
+            let mut grew = false;
+            if hi < steps.len() && width_of(&line(lo, hi + 1)) <= room {
+                hi += 1;
+                grew = true;
+            }
+            if lo > 0 && width_of(&line(lo - 1, hi)) <= room {
+                lo -= 1;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+        }
+        format!("{}{TAIL}", line(lo, hi))
     }
 
     fn head(&self) -> String {

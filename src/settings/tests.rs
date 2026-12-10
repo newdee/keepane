@@ -226,8 +226,35 @@ fn the_theme_steps_through_the_users_own_themes_too() {
     assert_eq!(b.picked().unwrap().name, "theme");
     assert_eq!(b.key(special(KeyCode::Left)), set("theme", "mine"), "back from the first: the user's, last");
     b.key(k('z'));
+    // Seventeen built-in themes and the user's do not fit the line: it shows
+    // those around the one set, so paper-dark (the first) and its next ones.
     let text = read(&b);
-    assert!(text.contains("dracula · mine"), "zoomed, the box says what it takes: {text}");
+    assert!(text.contains(" paper-dark · paper · terminal · "), "from the first: {text}");
+    assert!(text.contains(" · …  (←/→; Enter types another)") && !text.contains("mine"), "the rest left out: {text}");
+    // Set to the user's own (the server says so): it and the ones before it.
+    for o in v["options"].as_array_mut().unwrap() {
+        if o["name"] == "theme" {
+            o["value"] = serde_json::json!("mine");
+        }
+    }
+    b.set_settings(&v.to_string());
+    let text = read(&b);
+    assert!(text.contains("y2k-netcafe · mine  (←/→"), "the user's, last, in sight: {text}");
+    assert!(text.contains(" … · ") && !text.contains("paper-dark · paper ·"), "the first ones left out: {text}");
+}
+
+/// A choice whose steps fit its line is shown whole, no `…`.
+#[test]
+fn a_short_choice_is_shown_whole() {
+    let mut b = Board::new(160, 45);
+    b.set_settings(&json_of(&Options::default(), None));
+    let o = crate::optinfo::info("status-position").expect("status-position");
+    let line = b.choices(o, 150);
+    assert_eq!(line, "bottom · top  (←/→; Enter types another)");
+    // The theme list at a narrow width: around the value, never wider.
+    let t = crate::optinfo::info("theme").expect("theme");
+    let narrow = b.choices(t, 60);
+    assert!(crate::settings::width_of(&narrow) <= 60 && narrow.starts_with("paper-dark · "), "{narrow}");
 }
 
 fn keepane_themes() -> Vec<String> {
@@ -241,7 +268,11 @@ fn arrows_pick_what_can_be_picked() {
     let mut b = board(160, 45);
     assert_eq!(b.picked().unwrap().name, "theme");
     assert_eq!(b.key(k('l')), set("theme", "paper"));
-    assert_eq!(b.key(special(KeyCode::Left)), set("theme", "dracula"), "back from the first goes round");
+    assert_eq!(
+        b.key(special(KeyCode::Left)),
+        set("theme", "y2k-netcafe"),
+        "back from the first goes round to the last"
+    );
     go(&mut b, "pane-frames");
     assert_eq!(b.key(k(' ')), set("pane-frames", "on"));
     assert_eq!(b.key(special(KeyCode::Enter)), set("pane-frames", "on"), "Enter flips on/off too");

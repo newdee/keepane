@@ -412,6 +412,9 @@ colour (the first six to join a channel never share one; one member's
 lines within 5 minutes share a bubble; yours against the right edge;
 a heavy left side when it names `@you`), each `@name` in that one's
 colour, a rule at each new day and where what you had not read begins.
+`set -g chat-layout im` draws it as a messenger does (the phone page always
+does): each one's name and time on a line of its own, the text under it on
+a filled ground, yours against the right edge.
 An offline member is a faint `○` in `[2]`, with where it was last. At
 the bottom of `[4]` is a line to type in: `s` on `[1]`, `[2]` or `[4]`
 (or `i` on `[4]`) starts it; a `@` lists the members it may name
@@ -2517,7 +2520,7 @@ source-file ~/.keepane/themes/dracula.conf
 source-file ~/.keepane/themes/plain.conf   # tmux's look instead
 ```
 
-Thirteen themes are built in, to switch with one option (or from the phone's
+Seventeen themes are built in, to switch with one option (or from the phone's
 page): `paper-dark`, the default, and `paper`, its light one (white paper,
 as the code on dfine.tech by day); `terminal`, every colour the terminal's
 own (its text, background and palette, so a translucent window or the
@@ -2526,7 +2529,11 @@ terminal's own theme shows through, and keepane changes with it);
 light ones with two accents, which the phone's page draws as a sweep from
 one to the other: `prism` (violet into teal), `citrus` (blood orange into
 magenta), `aurora` (teal into indigo) and `synth-day` (hot pink into sea
-blue); and `nord`, `gruvbox-dark`, `catppuccin-mocha` and `dracula`. The others draw the
+blue); `nord`, `gruvbox-dark`, `catppuccin-mocha` and `dracula`; and four Y2K
+ones after 2008's netcafes and messengers, which write the current pane's
+agent on the status line as a messenger shows a friend (`[在线]`, `[忙碌中]`,
+`[等你回话]`): `y2k-sky`, `y2k-candy` (light), `y2k-goth`, `y2k-netcafe`
+(dark). All but `terminal` draw the
 panes on a background of their own, which a terminal paints over its
 translucency.
 

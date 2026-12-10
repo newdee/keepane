@@ -4065,7 +4065,11 @@ async fn a_theme_draws_the_panes_and_the_page_can_set_it() {
             "nord",
             "gruvbox-dark",
             "catppuccin-mocha",
-            "dracula"
+            "dracula",
+            "y2k-sky",
+            "y2k-candy",
+            "y2k-goth",
+            "y2k-netcafe"
         ])
     );
     let (code, body) = http(addr, "POST", "/api/theme?name=solarized", "k", "").await;
@@ -12873,6 +12877,46 @@ async fn the_channel_picked_is_kept_by_the_server_and_only_the_person_moves_it()
     h.cli(&["kill-server"]).await;
 }
 
+/// `chat-layout`: the board's chat draws framed bubbles (`plain`, the
+/// default) and, once `im` is set, as a messenger does, on the board that
+/// is open (it asks each refresh); back to `plain`, framed again. A value
+/// it does not know is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_s_chat_takes_the_layout_set_while_it_is_open() {
+    let h = Harness::start("chatlayout").await;
+    h.cli(&["new", "-d", "-s", "s"]).await;
+    h.cli(&["chat-new", "ops"]).await;
+    assert_eq!(h.cli(&["chat-say", "ops", "hello from the person"]).await.0, 0);
+    assert_eq!(h.cli(&["chat-pick", "ops"]).await.0, 0);
+    assert_eq!(h.cli(&["show-options", "-gv", "chat-layout"]).await.1.trim(), "plain");
+    let exe = env!("CARGO_BIN_EXE_keepane");
+    let (code, _, err) = h.cli(&["new", "-d", "-s", "board", "-x", "160", "-y", "40", exe, "dashboard"]).await;
+    assert_eq!(code, 0, "{err}");
+    h.wait_capture("board:0", "the board", |t| t.contains("[1] Panes")).await;
+    h.cli(&["send-keys", "-t", "board:0", ">"]).await;
+    // The person's bubble, framed, its name in the top edge.
+    let framed = |t: &str| t.lines().any(|l| l.contains("╭─ you@")) && t.contains("hello from the person");
+    h.wait_capture("board:0", "a framed bubble", framed).await;
+    assert_eq!(h.cli(&["set", "-g", "chat-layout", "im"]).await.0, 0);
+    // The name on a line of its own (time first: the person's, on the
+    // right), the text under it, no frame.
+    let im = |t: &str| {
+        let lines: Vec<&str> = t.lines().collect();
+        lines.windows(2).any(|w| {
+            w[0].contains(" you@")
+                && !w[0].contains('╭')
+                && w[1].contains(" hello from the person ")
+                && !w[1].contains("│ hello")
+        }) && !t.contains("╭─ you@")
+    };
+    h.wait_capture("board:0", "as a messenger", im).await;
+    assert_eq!(h.cli(&["set", "-g", "chat-layout", "plain"]).await.0, 0);
+    h.wait_capture("board:0", "framed again", framed).await;
+    let (code, _, err) = h.cli(&["set", "-g", "chat-layout", "qq"]).await;
+    assert!(code != 0 && err.contains("plain, im"), "{code} {err}");
+    h.cli(&["kill-server"]).await;
+}
+
 /// The person's options (`config::PERSONS`) stay theirs: an agent's pane
 /// reads them and cannot change them, not by `set`, `set -a`, `set -u`, a
 /// short name, nor a file it sources (whose other lines still run); it
@@ -14318,6 +14362,52 @@ async fn queued_messages_go_with_the_pane_between_a_person_and_an_agent() {
         assert!(log.contains(&want), "{want} not in the event log:\n{log}");
     }
     assert!(!log.contains(&format!(r#""ev":"via","id":{shell},"#)), "the shell's stayed:\n{log}");
+    h.cli(&["kill-server"]).await;
+}
+
+/// A Y2K theme's status line, as the server expands it for a pane: nothing
+/// about an agent (and no stray `}` or `,`) for a shell; `● [在线]` once an
+/// agent runs there; in an `ai` pane `● [忙碌中]` while it works, `● [在线]`
+/// again after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_y2k_theme_says_the_panes_agent_as_a_friend_list_does() {
+    let h = Harness::start("y2kstatus").await;
+    h.cli(&["new", "-d", "-s", "d"]).await;
+    let p = pane_id(&h, "d:0.0").await;
+    let t = format!("%{p}");
+    assert_eq!(h.cli(&["set", "-g", "theme", "y2k-sky"]).await.0, 0);
+    let right = h.cli(&["show-options", "-gv", "status-right"]).await.1.trim_end_matches(['\r', '\n']).to_string();
+    let words = ["[在线]", "[忙碌中]", "[等你回话]"];
+    let said = |s: &str| words.iter().filter(|w| s.contains(*w)).count();
+    let shell = ask_pane(&h, p, &right).await;
+    assert!(said(&shell) == 0 && !shell.contains('}') && !shell.starts_with(','), "a shell: {shell:?}");
+    let toy = toy_agent();
+    h.cli(&["send-keys", "-t", &t, &toy.display().to_string(), "Enter"]).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut refused = 0;
+    while !h.cli(&["list-agents"]).await.1.contains(&format!("%{p} d:0.0 toy ")) {
+        // Linux "Text file busy": again, as in the test below.
+        let screen = h.cli(&["capture-pane", "-p", "-t", &t]).await.1;
+        if screen.matches("Text file busy").count() > refused {
+            refused += 1;
+            h.cli(&["send-keys", "-t", &t, &toy.display().to_string(), "Enter"]).await;
+        }
+        assert!(Instant::now() < deadline, "the toy agent not seen:\n{screen}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // A `normal` pane: busy or free is not known (`-`); the agent is there.
+    let there = ask_pane(&h, p, &right).await;
+    assert!(there.contains("● [在线]") && said(&there) == 1, "{there:?}");
+    // An `ai` pane: as its agent says.
+    h.cli(&["set-work-mode", "-t", &t, "ai"]).await;
+    assert_eq!(h.cli_in(Some(p), &["pane-ready", "-q", "--agent", "toy"]).await.0, 0);
+    let online = ask_pane(&h, p, &right).await;
+    assert!(online.contains("● [在线]") && said(&online) == 1, "{online:?}");
+    assert_eq!(h.cli_in(Some(p), &["pane-busy", "-q", "--agent", "toy"]).await.0, 0);
+    let busy = ask_pane(&h, p, &right).await;
+    assert!(busy.contains("● [忙碌中]") && said(&busy) == 1, "{busy:?}");
+    assert_eq!(h.cli_in(Some(p), &["pane-ready", "-q", "--agent", "toy"]).await.0, 0);
+    assert!(ask_pane(&h, p, &right).await.contains("● [在线]"));
     h.cli(&["kill-server"]).await;
 }
 

@@ -3961,6 +3961,7 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
             }
             // Asked each time, so a `set` (a theme) while the board is open shows.
             board.files.icons = files::Icons::parse(&ask(&owned(&["show-options", "-gv", "dashboard-icons"])).1);
+            board.chat.im = ask(&owned(&["show-options", "-gv", "chat-layout"])).1.trim() == "im";
             // The picked line as keepane's lists draw it, and the ground of a
             // picture's frame: the theme's (an older server: reverse, none).
             let (code, mode, _) = ask(&owned(&["show-options", "-gv", "mode-style"]));
