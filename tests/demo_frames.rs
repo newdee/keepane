@@ -738,8 +738,8 @@ fn record_ssh() {
     rec.hold(2);
     // A window on the web server.
     let fake = fake.to_string_lossy().into_owned();
-    let status = std::process::Command::new(&d.exe)
-        .args(["-L", &socket, "new-window", "-d", "-n", "web-1", &fake, "deploy@web-1.prod"])
+    let status = keepane_at(&d.exe, &socket, &d.project())
+        .args(["new-window", "-d", "-n", "web-1", &fake, "deploy@web-1.prod"])
         .args(["/k", "prompt deploy@web-1:~$$$S"])
         .status()
         .expect("new-window");
@@ -769,8 +769,9 @@ fn record_chart() {
     let out_dir = std::env::var("KEEPANE_DEMO_OUT6").unwrap_or_else(|_| "target/demo-frames-6".into());
     let mut d = Demo::start("demo6", &out_dir, "");
     let (rec, socket) = (&mut d.rec, d.socket.clone());
+    let project = d.tmp.join("project");
     let kp = |args: &[&str]| {
-        let out = std::process::Command::new(&d.exe).args(["-L", &socket]).args(args).output().expect("keepane");
+        let out = keepane_at(&d.exe, &socket, &project).args(args).output().expect("keepane");
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
     rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
@@ -1145,6 +1146,693 @@ fn record_tour() {
     d.finish();
 }
 
+// The 1.10 promo video (target/intro-video-2): one recording per part, each
+// an ignored test like the others. The machine is called "laptop" on screen
+// (`#H`, the machine names of links), never this one's name; the stand-in
+// agent shows what is typed into it (DEMO_AGENT_ECHO).
+
+/// The promo's language, for what is said into the microphone: zh or en.
+fn promo_lang() -> String {
+    std::env::var("KEEPANE_PROMO_LANG").unwrap_or_else(|_| "zh".into())
+}
+
+/// Where the promo's files are (the microphone's recordings).
+fn promo_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/intro-video-2")
+}
+
+fn promo_start(socket: &str, out_dir: &str, conf: &str, cols: u16, rows: u16) -> Demo {
+    unsafe {
+        std::env::set_var("COMPUTERNAME", "laptop");
+        std::env::set_var("DEMO_AGENT_ECHO", "1");
+    }
+    Demo::start_sized(socket, out_dir, conf, cols, rows)
+}
+
+/// Speech to text as installed on this machine (`keepane voice` put it
+/// under %LOCALAPPDATA%\keepane\asr): the real CrispASR hears the clip.
+fn asr_conf() -> String {
+    let base = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA")).join("keepane/asr");
+    let bin = base.join("crispasr-windows-x86_64-cpu/crispasr.exe");
+    let model = std::fs::read_dir(&base)
+        .expect("keepane/asr")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|e| e == "gguf"))
+        .expect("a speech model in keepane/asr");
+    assert!(bin.exists(), "{}", bin.display());
+    format!("set -g web-asr-bin '{}'\nset -g web-asr-model '{}'\n", bin.display(), model.display())
+}
+
+/// Right Ctrl as Windows Terminal sends it (win32-input-mode, which ConPTY
+/// reads into a key record): down (the enhanced key, right Ctrl pressed) or
+/// up.
+fn right_ctrl(down: bool) -> String {
+    format!("\x1b[17;29;0;{};{};1_", u8::from(down), if down { 0x0104 } else { 0x0100 })
+}
+
+/// Esc pressed and let go, as a key record (a bare ESC byte waits for more).
+const ESC_KEY: &str = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+
+/// Part 2: speak into a pane. Right Ctrl held over the agent's pane, the
+/// words typed there without Enter; Enter, and it works; a tap that records
+/// until the next, cancelled by Esc.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_voice() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PVOICE").unwrap_or_else(|_| "target/promo-voice".into());
+    stand_in_agents();
+    let mic = promo_dir().join(format!("mic/mic-{}.wav", promo_lang()));
+    assert!(mic.exists(), "{}", mic.display());
+    unsafe { std::env::set_var("KEEPANE_MIC_FILE", &mic) };
+    let conf = format!(
+        "{}set -g pane-border-status top\nset -g pane-border-format \" #{{pane_name}} \"\nset -g display-time 5000\n",
+        asr_conf()
+    );
+    let mut d = promo_start("pvoice", &out_dir, &conf, TOUR_COLS, TOUR_ROWS);
+    let (rec, socket) = (&mut d.rec, d.socket.clone());
+    // Setting up off the picture: the take starts with the agent waiting.
+    rec.quiet = true;
+
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    // Speech to text starts on first use and loads its model: once off the
+    // picture, its words cleared from the prompt.
+    rec.key(&right_ctrl(true));
+    rec.wait_for("warm-up recording", |s| s.contents().contains("recording 0:02"), 20);
+    rec.key(&right_ctrl(false));
+    rec.wait_for("warm-up heard", |s| s.contents().contains("✓ into"), 120);
+    rec.key("\x03");
+    rec.type_line("keepane rename-pane shell; clear");
+    rec.pump(Duration::from_millis(1500));
+    rec.hold(3);
+    rec.key("\x02%");
+    rec.hold(2);
+    rec.type_line("claude fixer");
+    rec.until("the agent", |s| s.contents().contains("waiting for a message"), 20);
+    rec.quiet = false;
+    rec.hold(6);
+
+    // Held: the box over the pane, the time, the sound.
+    rec.key(&right_ctrl(true));
+    rec.until("recording", |s| s.contents().contains("● recording"), 10);
+    rec.until("said", |s| s.contents().contains("recording 0:04"), 10);
+    rec.key(&right_ctrl(false));
+    rec.until("typed there", |s| s.contents().contains("✓ into"), 60);
+    rec.hold(10);
+    rec.key("\r");
+    rec.until("fixed", |s| s.contents().contains("fixed: parse_line"), 30);
+    rec.hold(8);
+
+    // A tap: it records until the next; Esc cancels it.
+    rec.key(&right_ctrl(true));
+    rec.key(&right_ctrl(false));
+    rec.until("tapped on", |s| s.contents().contains("Right Ctrl again"), 10);
+    rec.hold(10);
+    rec.key(ESC_KEY);
+    rec.until("cancelled", |s| s.contents().contains("cancelled"), 10);
+    rec.hold(8);
+
+    d.finish();
+}
+
+/// The phone beside the terminal in this frame on (compose.ps1 reads `side`).
+fn promo_phone(rec: &mut Recorder, phone: &mut Phone, frames: u32) {
+    let shot = phone.shot();
+    rec.phone(0, "", &shot);
+    rec.hold(frames);
+}
+
+/// Part 3: the phone page. `keepane web` and its code; the phone opens the
+/// agent's pane, holds the microphone (the browser hears the clip as its
+/// microphone, the computer's speech to text hears it), the words go there;
+/// then a light theme, the page following it.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_phone() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PPHONE").unwrap_or_else(|_| "target/promo-phone".into());
+    stand_in_agents();
+    let lang = promo_lang();
+    let mic = promo_dir().join(format!("mic/mic-{lang}.wav"));
+    assert!(mic.exists(), "{}", mic.display());
+    unsafe {
+        std::env::set_var("KEEPANE_PHONE_MIC", &mic);
+        std::env::set_var("KEEPANE_PHONE_LANG", if lang == "zh" { "zh-CN" } else { "en" });
+        // The page follows the terminal's theme (its "term" look).
+        std::env::set_var("KEEPANE_PHONE_MODE", "term");
+    }
+    let conf = format!("{}set -g pane-border-status top\nset -g pane-border-format \" #{{pane_name}} \"\n", asr_conf());
+    let mut d = promo_start("pphone", &out_dir, &conf, TOUR_COLS, TOUR_ROWS);
+    let (rec, socket) = (&mut d.rec, d.socket.clone());
+    rec.quiet = true;
+
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    rec.type_line("keepane rename-pane shell; clear");
+    rec.pump(Duration::from_millis(800));
+    rec.key("\x02%");
+    rec.pump(Duration::from_millis(800));
+    rec.type_line("claude fixer");
+    rec.wait_for("the agent", |s| s.contents().contains("waiting for a message"), 20);
+    rec.key("\x02o");
+    rec.key("\x02z");
+    rec.pump(Duration::from_millis(800));
+    rec.quiet = false;
+    rec.hold(3);
+    rec.type_line("keepane web --bind 127.0.0.1 --port 7691");
+    rec.until("the code", |s| s.contents().contains("Scan with"), 20);
+    rec.hold(10);
+    let status =
+        std::process::Command::new(&d.exe).args(["-L", &socket, "web", "status"]).output().expect("web status");
+    let url = keepane::web::status_url(&String::from_utf8_lossy(&status.stdout)).expect("serving").to_string();
+    let rec = &mut d.rec;
+    rec.key("\x02z");
+    rec.hold(2);
+    let mut phone = Phone::start(&out_dir);
+    phone.step(&format!("{{\"do\":\"open\",\"url\":{}}}", json_string(&url)));
+    phone.step("{\"do\":\"goto\",\"place\":\"panes\"}");
+    promo_phone(rec, &mut phone, 8);
+    phone.step("{\"do\":\"tap\",\"name\":\"claude\"}");
+    promo_phone(rec, &mut phone, 6);
+    // Held: the page records what the microphone hears.
+    // As long as the clip (the browser plays it round again after).
+    let wav = std::fs::read(&mic).expect("the clip");
+    let byte_rate = u32::from_le_bytes(wav[28..32].try_into().unwrap()) as f64;
+    let clip = Duration::from_secs_f64((wav.len() - 44) as f64 / byte_rate);
+    phone.step("{\"do\":\"press\"}");
+    let pressed = Instant::now();
+    while pressed.elapsed() + Duration::from_millis(700) < clip {
+        promo_phone(rec, &mut phone, 2);
+    }
+    std::thread::sleep(clip.saturating_sub(pressed.elapsed()));
+    phone.step("{\"do\":\"release\"}");
+    rec.until("said there", |s| s.contents().contains("bug"), 20);
+    promo_phone(rec, &mut phone, 10);
+    // Send (the box empty): Enter, and the agent works.
+    phone.step("{\"do\":\"send\"}");
+    rec.until("fixed", |s| s.contents().contains("fixed: parse_line"), 30);
+    promo_phone(rec, &mut phone, 8);
+
+    // A light theme: the terminal and the page with it (typed in the shell).
+    let _ = std::process::Command::new(&d.exe).args(["-L", &socket, "select-pane", "-t", "work:0.0"]).status();
+    let rec = &mut d.rec;
+    rec.hold(2);
+    rec.type_line("keepane set -g theme synth-day; clear");
+    rec.hold(4);
+    // The page asks for the theme every ten seconds: the wait not shown.
+    rec.pump(Duration::from_secs(11));
+    promo_phone(rec, &mut phone, 12);
+    drop(phone);
+    d.finish();
+}
+
+/// A second machine for the promo, off the picture: a server of its own
+/// (its own files, called "build-box"), serving its web port on this
+/// machine only. Killed and its files removed when dropped.
+struct OtherMachine {
+    exe: String,
+    socket: String,
+    dir: std::path::PathBuf,
+    /// Its panes' folder as a drive of its own: no path of this machine on
+    /// the screen.
+    drive: Option<Drive>,
+}
+
+impl OtherMachine {
+    fn start(exe: &str, socket: &str, port: u16) -> OtherMachine {
+        let dir = std::env::temp_dir().join(format!("keepane-{socket}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).expect("the other machine's folder");
+        let drive = Drive::map(&dir.join("work"));
+        let prompt = dir.join("prompt.ps1");
+        std::fs::write(
+            &prompt,
+            format!(
+                "function global:prompt {{ 'PS> ' }}\nSet-Location {}\\\n{}\n",
+                drive.0,
+                keepane::config::PROMPT_HOOK
+            ),
+        )
+        .expect("prompt");
+        let theme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/themes/paper-dark.conf")).unwrap();
+        std::fs::write(
+            dir.join("keepane.conf"),
+            format!(
+                "set -g default-command \"pwsh.exe -NoLogo -NoProfile -NoExit -File {}\"\n{theme}\n",
+                prompt.display()
+            ),
+        )
+        .expect("config");
+        let m = OtherMachine { exe: exe.to_string(), socket: socket.to_string(), dir, drive: Some(drive) };
+        let _ = m.cli(&["kill-server"]);
+        assert!(m.cli(&["new", "-d", "-s", "ci"]), "its server");
+        assert!(m.cli(&["web-start", "-p", &port.to_string(), "-b", "127.0.0.1"]), "its web port");
+        m
+    }
+
+    fn command(&self, args: &[&str]) -> std::process::Command {
+        let mut c = std::process::Command::new(&self.exe);
+        c.args(["-L", &self.socket])
+            .args(args)
+            .current_dir(self.dir.join("work"))
+            .env("COMPUTERNAME", "build-box")
+            .env("KEEPANE_SESSIONS_DIR", self.dir.join("sessions"))
+            .env("KEEPANE_LOG_DIR", self.dir.join("logs"))
+            .env("KEEPANE_CONFIG", self.dir.join("keepane.conf"))
+            .env_remove("KEEPANE")
+            .env_remove("KEEPANE_PANE");
+        c
+    }
+
+    fn cli(&self, args: &[&str]) -> bool {
+        self.command(args).status().is_ok_and(|s| s.success())
+    }
+
+    fn out(&self, args: &[&str]) -> String {
+        String::from_utf8_lossy(&self.command(args).output().expect("keepane").stdout).into_owned()
+    }
+}
+
+impl Drop for OtherMachine {
+    fn drop(&mut self) {
+        let _ = self.cli(&["kill-server"]);
+        std::thread::sleep(Duration::from_millis(500));
+        drop(self.drive.take());
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Part 4: panes on another machine. Paired off the picture (each trusts
+/// the other's key, all of it given); its sessions under its name in the
+/// tree, a message to its agent, then the dashboard: its panes, busy, the
+/// inbox.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_machines() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PMACH").unwrap_or_else(|_| "target/promo-machines".into());
+    stand_in_agents();
+    let zh = promo_lang() == "zh";
+    let conf = "set -g pane-border-status top\nset -g pane-border-format \" #{pane_name} \"\n";
+    let mut d = promo_start("pmach", &out_dir, conf, TOUR_COLS, TOUR_ROWS);
+    let exe = d.exe.clone();
+    let other = OtherMachine::start(&exe, "pmach-buildbox", 7693);
+    // On the build box: the tests running, an agent waiting for work.
+    assert!(other.cli(&["rename-pane", "-t", "ci:0.0", "tests"]));
+    assert!(other.cli(&[
+        "send-keys",
+        "-t",
+        "ci:0.0",
+        "1..400 | % { \"test case_$_ ... ok\"; Start-Sleep -Milliseconds 300 }",
+        "Enter"
+    ]));
+    assert!(other.cli(&["split-window", "-h", "-t", "ci:0.0"]));
+    assert!(other.cli(&["rename-pane", "-t", "ci:0.1", "claude"]));
+    assert!(other.cli(&["set-work-mode", "-t", "ci:0.1", "ai"]));
+    assert!(other.cli(&["send-keys", "-t", "ci:0.1", "claude fixer", "Enter"]));
+    let (rec, socket) = (&mut d.rec, d.socket.clone());
+    rec.quiet = true;
+
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    rec.type_line("keepane rename-pane shell; clear");
+    rec.pump(Duration::from_millis(800));
+    // Paired: each machine trusts the other's key and gives it all.
+    let project = d.project();
+    let here = |args: &[&str]| {
+        let o = keepane_at(&exe, &socket, &project).args(args).output().expect("keepane");
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    here(&["web-start", "-p", "7692", "-b", "127.0.0.1"]);
+    let key_here = here(&["link-id"]).split_whitespace().next().unwrap().to_string();
+    let key_there = other.out(&["link-id"]).split_whitespace().next().unwrap().to_string();
+    here(&["link-trust", "127.0.0.1:7693", &key_there]);
+    assert!(other.cli(&["link-trust", "127.0.0.1:7692", &key_here]));
+    here(&["link-allow", "127.0.0.1:7693", "--full"]);
+    assert!(other.cli(&["link-allow", "127.0.0.1:7692", "--full"]));
+    let rec = &mut d.rec;
+    rec.quiet = false;
+    rec.hold(3);
+
+    // The tree: this machine's sessions, then the build box's.
+    rec.key("\x02w");
+    rec.until("the build box", |s| s.contents().contains("build-box"), 15);
+    rec.hold(6);
+    // Over to the build box: its session, window and panes.
+    rec.key("l");
+    rec.hold(10);
+    rec.key("q");
+    rec.hold(2);
+
+    // A message to its agent, from here.
+    rec.type_line("clear");
+    let task = if zh {
+        "修一下解析器的 bug，然后跑一遍测试"
+    } else {
+        "fix the blank line bug, then run the tests"
+    };
+    rec.type_line(&format!("keepane send-message --to 127.0.0.1:7693/%claude '{task}'"));
+    rec.until("sent", |s| s.contents().contains("forwarded") || s.contents().contains("delivered"), 15);
+    rec.hold(8);
+
+    // The dashboard: the build box's panes with these, busy, the inbox.
+    rec.key("\x02v");
+    rec.until("the dashboard", |s| s.contents().contains("[1] Panes"), 15);
+    rec.hold(4);
+    for _ in 0..3 {
+        rec.key("j");
+        rec.hold(4);
+    }
+    rec.hold(8);
+    rec.key("q");
+    rec.hold(2);
+    drop(other);
+    d.finish();
+}
+
+/// Part 5: the group chat. A channel on this machine; one member here, one
+/// on the build box (joined over link); their lines in bubbles, then the
+/// messenger look; a reply in a thread, a file, the person's line.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_chat() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PCHAT").unwrap_or_else(|_| "target/promo-chat".into());
+    let zh = promo_lang() == "zh";
+    let lines = if zh {
+        [
+            "parse_line 修好了：空行不再算一个字段，补了两个测试。",
+            "收到，我在 build-box 上跑全量测试。",
+            "412 个测试全过。Linux 上也没问题。",
+            "好，报告附上。",
+            "测试报告",
+            "辛苦了，合并吧",
+        ]
+    } else {
+        [
+            "parse_line is fixed: a blank line is no field now, two tests added.",
+            "On it: running the whole suite on build-box.",
+            "All 412 tests pass. Linux is fine too.",
+            "Great, here is the report.",
+            "Test report",
+            "thanks, merge it",
+        ]
+    };
+    let mut d = promo_start("pchat", &out_dir, "set -g chat-days 0\n", CHAT_COLS, CHAT_ROWS);
+    let exe = d.exe.clone();
+    let other = OtherMachine::start(&exe, "pchat-buildbox", 7695);
+    let socket = d.socket.clone();
+    let project = d.project();
+    let here = |args: &[&str]| {
+        let o = keepane_at(&exe, &socket, &project).args(args).output().expect("keepane");
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    // Typed into a pane off the picture (its own window), as its program would.
+    let type_here = |pane: &str, line: &str| here(&["send-keys", "-t", pane, line, "Enter"]);
+    let said = |text: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let all = String::from_utf8_lossy(
+                &std::process::Command::new(&exe)
+                    .args(["-L", &socket, "chat-read", "release", "--all", "--peek", "-J"])
+                    .output()
+                    .expect("chat-read")
+                    .stdout,
+            )
+            .into_owned();
+            if all.contains(text) {
+                return all;
+            }
+            assert!(Instant::now() < deadline, "not said: {text}\n{all}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let rec = &mut d.rec;
+    rec.quiet = true;
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    rec.type_line("keepane rename-pane shell; clear");
+    rec.pump(Duration::from_millis(800));
+
+    // Off the picture: paired, the channel, its two members.
+    here(&["web-start", "-p", "7694", "-b", "127.0.0.1"]);
+    let key_here = here(&["link-id"]).split_whitespace().next().unwrap().to_string();
+    let key_there = other.out(&["link-id"]).split_whitespace().next().unwrap().to_string();
+    here(&["link-trust", "127.0.0.1:7695", &key_there]);
+    assert!(other.cli(&["link-trust", "127.0.0.1:7694", &key_here]));
+    here(&["link-allow", "127.0.0.1:7695", "--full"]);
+    assert!(other.cli(&["link-allow", "127.0.0.1:7694", "--full"]));
+    let topic = if zh { "parse_line 空行 bug" } else { "the parse_line blank line bug" };
+    here(&["chat-new", "release", "--topic", topic]);
+    here(&["new-window", "-d", "-t", "work:1", "-n", "team"]);
+    here(&["rename-pane", "-t", "work:1.0", "fixer"]);
+    type_here("work:1.0", "keepane chat-join release --as fixer; clear");
+    assert!(other.cli(&["rename-pane", "-t", "ci:0.0", "reviewer"]));
+    assert!(other.cli(&[
+        "send-keys",
+        "-t",
+        "ci:0.0",
+        "keepane chat-join 127.0.0.1:7694/release --as reviewer; clear",
+        "Enter"
+    ]));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !here(&["chat-who", "release"]).contains("reviewer") {
+        assert!(Instant::now() < deadline, "the build box's member did not join");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    type_here("work:1.0", &format!("keepane chat-say release '{}'", lines[0]));
+    said(lines[0]);
+    let there_say = |text: &str| {
+        assert!(other.cli(&[
+            "send-keys",
+            "-t",
+            "ci:0.0",
+            &format!("keepane chat-say 127.0.0.1:7694/release '{text}'"),
+            "Enter"
+        ]));
+    };
+    there_say(lines[1]);
+    said(lines[1]);
+
+    // The chat page: bubbles, the members online.
+    rec.key("\x02v");
+    rec.wait_for("the dashboard", |s| s.contents().contains("[1] Panes"), 15);
+    rec.key(">");
+    rec.until("the channels", |s| s.contents().contains("#release"), 15);
+    rec.hold(2);
+    for _ in 0..4 {
+        if rec.parser.screen().contents().contains("[4] #release") {
+            break;
+        }
+        rec.key("j");
+        rec.hold(2);
+    }
+    rec.until("the channel", |s| s.contents().contains("[4] #release"), 5);
+    rec.quiet = false;
+    rec.hold(8);
+    there_say(lines[2]);
+    said(lines[2]);
+    rec.hold(8);
+
+    // The messenger look: names above filled bubbles, the person's right.
+    here(&["set", "-g", "chat-layout", "im"]);
+    rec.hold(10);
+
+    // A reply in the build box member's thread, with a file.
+    let all = said(lines[2]);
+    let v: serde_json::Value = serde_json::from_str(&all).expect("chat-read -J");
+    let seq = v["lines"]
+        .as_array()
+        .and_then(|ls| ls.iter().find(|x| x["text"].as_str() == Some(lines[2]))?["seq"].as_u64())
+        .unwrap_or_else(|| panic!("the line's number: {all}"));
+    type_here("work:1.0", &format!("keepane chat-say release --re {seq} '{}'", lines[3]));
+    said(lines[3]);
+    rec.hold(8);
+    let report = if zh { "测试报告.md" } else { "test-report.md" };
+    type_here(
+        "work:1.0",
+        &format!("'# {}' | Set-Content {report}; keepane chat-say release --file {report} '{}'", lines[4], lines[4]),
+    );
+    said(report);
+    rec.hold(10);
+
+    // The person says something, from the board.
+    rec.key("s");
+    rec.hold(2);
+    rec.type_text("@fixer ");
+    rec.type_text(lines[5]);
+    rec.hold(2);
+    rec.key("\r");
+    rec.until("said", |s| s.contents().contains(lines[5]), 10);
+    rec.hold(12);
+    rec.key("q");
+    rec.hold(2);
+    drop(other);
+    d.finish();
+}
+
+/// Part 6: sharing. `keepane share` of a folder: its link and code; the
+/// phone opens it (the folder's page, a picture, a video in the browser's
+/// player); a file for once; the phone page's Shares.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_share() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PSHARE").unwrap_or_else(|_| "target/promo-share".into());
+    let zh = promo_lang() == "zh";
+    unsafe {
+        std::env::set_var("KEEPANE_PHONE_LANG", if zh { "zh-CN" } else { "en" });
+        std::env::set_var("KEEPANE_PHONE_MODE", "term");
+    }
+    let mut d = promo_start("pshare", &out_dir, "", TOUR_COLS, TOUR_ROWS);
+    // What is shared: a folder of pictures and a video, and notes.
+    let img = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/img");
+    // Away from the user's folders: `share` says the path it resolved, and
+    // a drive letter stands for it on the screen.
+    let public = std::path::PathBuf::from(std::env::var("PUBLIC").unwrap_or_else(|_| r"C:\Users\Public".into()))
+        .join("keepane-demo");
+    let _ = std::fs::remove_dir_all(&public);
+    let folder = public.join("screenshots");
+    std::fs::create_dir_all(&folder).unwrap();
+    for f in ["dashboard.png", "chart.png", "keepane-clock.mp4"] {
+        std::fs::copy(img.join(f), folder.join(f)).expect("a picture");
+    }
+    let notes = if zh {
+        "# 发布说明\n\n- 语音输入\n- 手机页面重做\n"
+    } else {
+        "# Release notes\n\n- Speak in the terminal\n- A new phone page\n"
+    };
+    std::fs::write(public.join("notes.md"), notes).unwrap();
+    let shared = Drive::map(&public);
+    let exe = d.exe.clone();
+    let socket = d.socket.clone();
+    let project = d.project();
+    let here = |args: &[&str]| {
+        let o = keepane_at(&exe, &socket, &project).args(args).output().expect("keepane");
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let rec = &mut d.rec;
+    rec.quiet = true;
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    rec.type_line("clear");
+    // The page on this machine only: the links on its address.
+    let status = here(&["web-start", "-p", "7696", "-b", "127.0.0.1"]);
+    let page = keepane::web::status_url(&status).expect("serving").to_string();
+    rec.pump(Duration::from_millis(800));
+    rec.quiet = false;
+    rec.hold(2);
+    rec.type_line(&format!("keepane share {}\\screenshots", shared.0));
+    rec.until("the code", |s| s.contents().contains("/s/"), 15);
+    rec.hold(12);
+    let shares: serde_json::Value = serde_json::from_str(&here(&["share", "-l", "-J"])).expect("share -l -J");
+    let link = shares["shares"]
+        .as_array()
+        .and_then(|a| a.iter().find_map(|s| s["links"].as_array()?.first()?.as_str().map(String::from)))
+        .unwrap_or_else(|| panic!("a link: {shares}"));
+
+    let mut phone = Phone::start(&out_dir);
+    phone.step(&format!("{{\"do\":\"visit\",\"url\":{}}}", json_string(&link)));
+    promo_phone(rec, &mut phone, 8);
+    phone.step(&format!("{{\"do\":\"visit\",\"url\":{}}}", json_string(&format!("{link}?f=dashboard.png"))));
+    promo_phone(rec, &mut phone, 8);
+    phone.step(&format!(
+        "{{\"do\":\"visit\",\"url\":{},\"ms\":2000}}",
+        json_string(&format!("{link}?f=keepane-clock.mp4"))
+    ));
+    promo_phone(rec, &mut phone, 8);
+
+    // For once: it asks first, and ends when seen.
+    rec.type_line("clear");
+    rec.type_line(&format!("keepane share {}\\notes.md --once", shared.0));
+    rec.until("the second code", |s| s.contents().contains("/s/"), 15);
+    rec.hold(8);
+    let shares: serde_json::Value = serde_json::from_str(&here(&["share", "-l", "-J"])).expect("share -l -J");
+    let once = shares["shares"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .filter(|s| s["once"] == true)
+                .find_map(|s| s["links"].as_array()?.first()?.as_str().map(String::from))
+        })
+        .unwrap_or_else(|| panic!("the link for once: {shares}"));
+    phone.step(&format!("{{\"do\":\"visit\",\"url\":{}}}", json_string(&once)));
+    promo_phone(rec, &mut phone, 8);
+    phone.step(&format!("{{\"do\":\"open\",\"url\":{}}}", json_string(&page)));
+    phone.step("{\"do\":\"goto\",\"place\":\"shares\"}");
+    promo_phone(rec, &mut phone, 12);
+    drop(phone);
+    d.finish();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&public);
+}
+
+/// Part 7: the settings board (prefix g), then the themes one by one as the
+/// cursor goes (`pick-theme`), down to the Y2K ones, an agent beside.
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_promo_themes() {
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT_PTHEME").unwrap_or_else(|_| "target/promo-themes".into());
+    stand_in_agents();
+    let conf = "set -g pane-border-status top\nset -g pane-border-format \" #{pane_name} \"\n";
+    let mut d = promo_start("ptheme", &out_dir, conf, TOUR_COLS, TOUR_ROWS);
+    let socket = d.socket.clone();
+    let rec = &mut d.rec;
+    rec.quiet = true;
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s work"));
+    rec.wait_for("session", |s| s.contents().contains("0:pwsh*"), 30);
+    rec.type_line("keepane rename-pane shell; clear");
+    rec.pump(Duration::from_millis(800));
+    rec.key("\x02%");
+    rec.pump(Duration::from_millis(800));
+    rec.type_line("keepane set-work-mode ai; claude fixer");
+    rec.wait_for("the agent", |s| s.contents().contains("waiting for a message"), 20);
+    rec.key("\x02o");
+    rec.quiet = false;
+    rec.hold(3);
+
+    // The settings board: every option by group, keys too.
+    rec.key("\x02g");
+    rec.until("the settings", |s| s.contents().contains("Settings") || s.contents().contains("settings"), 15);
+    rec.hold(6);
+    for _ in 0..6 {
+        rec.key("j");
+        rec.hold(2);
+    }
+    rec.hold(6);
+    rec.key("q");
+    rec.hold(2);
+
+    // The themes, each shown as the cursor reaches it.
+    // From the command prompt (prefix :): the menu is the client's.
+    rec.key("\x02:");
+    rec.hold(2);
+    rec.type_line("pick-theme");
+    rec.hold(6);
+    for i in 0..16 {
+        rec.key("j");
+        // The light ones and the Y2K ones a little longer.
+        rec.hold(if (3..11).contains(&i) { 3 } else { 6 });
+    }
+    rec.hold(4);
+    // Back up to the first Y2K theme, chosen.
+    for _ in 0..3 {
+        rec.key("k");
+        rec.hold(3);
+    }
+    rec.key("\r");
+    rec.hold(6);
+    // Over to the agent's pane: the status line says it as a friend list does.
+    rec.key("\x02o");
+    rec.hold(14);
+    d.finish();
+}
+
 /// The clock (prefix t) over a pane running a build: each time it is put
 /// on, the next of what moves under it (`clock-mode-animation cycle`, set), the
 /// monitor, the rain, the bars, all going with the machine.
@@ -1194,8 +1882,9 @@ Remove-Item $file -ErrorAction SilentlyContinue
     )
     .expect("build script");
     let (rec, socket) = (&mut d.rec, d.socket.clone());
+    let project = d.tmp.join("project");
     let kp = |args: &[&str]| {
-        let out = std::process::Command::new(&d.exe).args(["-L", &socket]).args(args).output().expect("keepane");
+        let out = keepane_at(&d.exe, &socket, &project).args(args).output().expect("keepane");
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
 
@@ -1479,8 +2168,14 @@ impl Demo {
             raw: Vec::new(),
             child,
             side: String::new(),
+            quiet: false,
         };
         Demo { rec, tmp, exe, socket: socket.to_string(), _drives: [drive, data, bin] }
+    }
+
+    /// The recording's project folder (its own drive on the screen).
+    fn project(&self) -> std::path::PathBuf {
+        self.tmp.join("project")
     }
 
     /// Kill the server (and with it every pane) and the scratch directory.
@@ -1507,6 +2202,16 @@ impl Drop for Demo {
     }
 }
 
+/// keepane for a recording's server, run from the recording's project folder:
+/// a pane it makes (`new-window`, `split-window`) starts there, not in the
+/// folder the test runs in (the repository, where the panes' programs would
+/// leave their files).
+fn keepane_at(exe: &str, socket: &str, dir: &std::path::Path) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    c.args(["-L", socket]).current_dir(dir);
+    c
+}
+
 struct Recorder {
     parser: vt100::Parser,
     rx: mpsc::Receiver<Vec<u8>>,
@@ -1518,6 +2223,9 @@ struct Recorder {
     /// What the panel beside the terminal shows in each frame from now (a
     /// JSON object, "side" in the frame), for the tour; empty: no panel.
     side: String,
+    /// Set: the steps go on, no frame kept (a take's setting up, off the
+    /// picture).
+    quiet: bool,
 }
 
 impl Recorder {
@@ -1611,6 +2319,9 @@ impl Recorder {
 
     /// One frame: every row as runs of identically styled text.
     fn snapshot(&mut self) {
+        if self.quiet {
+            return;
+        }
         self.frame += 1;
         let path = format!("{}/f{:04}.json", self.out_dir, self.frame);
         std::fs::write(path, self.frame_json()).expect("write frame");

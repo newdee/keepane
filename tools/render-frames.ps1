@@ -213,8 +213,14 @@ foreach ($file in $frames) {
             $cells = if ($text.IndexOf([char]0) -ge 0) { Split-Cells $text } else { $null }
             $w = $cellW * $(if ($cells) { $cells.Count } else { $text.Length })
             if ("$($run.bg)" -ne "default" -or $run.i) {
+                # Whole pixels, not smoothed: smoothed edges let the window's
+                # dark ground through between runs and rows (a light theme
+                # shows it as grey lines).
                 $b = New-Object System.Drawing.SolidBrush $bg
-                $g.FillRectangle($b, [float]($pad + $x), [float]($barH + $pad + $y * $cellH), [float]$w, [float]$cellH)
+                $x0 = [int][math]::Round($pad + $x); $x1 = [int][math]::Round($pad + $x + $w)
+                $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
+                $g.FillRectangle($b, $x0, [int]($barH + $pad + $y * $cellH), $x1 - $x0, [int]$cellH)
+                $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
                 $b.Dispose()
             }
             $b = New-Object System.Drawing.SolidBrush $fg

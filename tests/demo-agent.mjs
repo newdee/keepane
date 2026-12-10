@@ -179,6 +179,10 @@ if (what === "work") {
   console.log(dim("waiting for a message…"));
   // Keys as they come, not echoed (an agent draws its own input), a line
   // at each Enter; a line that is only keepane's envelope is none.
+  // DEMO_AGENT_ECHO=1: an input line under the work shows what is typed
+  // (the promo's voice: the words appear there before Enter).
+  const echo = process.env.DEMO_AGENT_ECHO === "1";
+  const prompt = () => echo && process.stdout.write(`\r\x1b[2K\x1b[36m>\x1b[0m ${typed}`);
   const lines = [];
   let wake = () => {};
   let typed = "";
@@ -190,10 +194,14 @@ if (what === "work") {
       if (ch === "\r" || ch === "\n") {
         lines.push(typed);
         typed = "";
+        if (echo) process.stdout.write("\r\x1b[2K");
         wake();
-      } else typed += ch;
+      } else if (ch === "\x7f" || ch === "\b") typed = typed.slice(0, -1);
+      else typed += ch;
     }
+    if (typed) prompt();
   });
+  prompt();
   const next = async () => {
     while (!lines.length) await new Promise((r) => (wake = r));
     return lines.shift();
@@ -219,5 +227,6 @@ if (what === "work") {
     console.log(`${mark} fixed: parse_line skips an empty line`);
     turnEnd();
     keepane("pane-ready");
+    prompt();
   }
 }
