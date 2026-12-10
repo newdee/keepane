@@ -6891,7 +6891,16 @@ async fn a_browser_sees_what_is_shared_and_chooses_to_download() {
     assert_eq!(fetch(&format!("{once}?raw=1"), "GET", "").await.0, 404, "no picture or frame of its own");
     let (_, _, seen) = page(&format!("{once}?view=1")).await;
     assert!(seen.contains("the once text"), "{seen}");
-    let (status, _, after) = page(&once).await;
+    // It ends just after its page went (`web-share-sent … viewed`, a known
+    // window the person chose to leave, 1.6.0 and 2026-12-10): ended soon.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (status, after) = loop {
+        let (status, _, after) = page(&once).await;
+        if status == 404 || Instant::now() > deadline {
+            break (status, after);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert!(status == 404 && after.contains("This link has ended"), "{status} {after}");
 
     // An empty file says so; a file away from its place is not an ended
