@@ -46,13 +46,22 @@ $env:KEEPANE_CONFIG = Join-Path $tmp "empty.conf"
 Set-Content $env:KEEPANE_CONFIG $(if ($Light) { "set -g theme paper`nset -g chat-days 0" } else { "set -g chat-days 0" })
 Remove-Item Env:KEEPANE -ErrorAction SilentlyContinue
 Remove-Item Env:KEEPANE_PANE -ErrorAction SilentlyContinue
+# This machine stays off the picture: a made-up name over the list, and the
+# repository on a drive of its own (the panes' folders read `X:\`, not the
+# path under the user's home). The drive goes in the `finally` below.
+$env:COMPUTERNAME = "laptop"
+$drive = 90..69 | ForEach-Object { "$([char]$_):" } | Where-Object { -not (Test-Path "$_\") } | Select-Object -First 1
+if (-not $drive) { throw "no free drive letter" }
+subst $drive $repo
+if ($LASTEXITCODE -ne 0) { throw "subst $drive failed" }
+$here = "$drive\"
 
 # Short prompts and nothing from this machine's history.
 $prompt = Join-Path $tmp "prompt.ps1"
 Set-Content $prompt -Encoding utf8 -Value @"
 function global:prompt { 'PS> ' }
 try { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing } catch {}
-Set-Location '$repo'
+Set-Location '$here'
 # A shell started with a script gets no prompt hook from keepane; this one
 # installs it, so the pane reports its commands (the times in the picture).
 Invoke-Expression (& '$w' __shell-hook | Out-String)
@@ -176,5 +185,6 @@ try {
 } finally {
     Stop-Process -Id $web.Id -Force -ErrorAction SilentlyContinue
     & $w -L $socket kill-server 2>$null
+    subst $drive /D
 }
 Get-ChildItem docs/img/phone*.png | Format-Table Name, Length -AutoSize
