@@ -1,7 +1,7 @@
 // The language, the round-trip time, full screen (with the browser's own,
 // and without: an iPhone), offline, read-only.
 import { expect } from "e2e";
-import { dialog, entry, pageText, test } from "../e2e/fixtures.ts";
+import { dialog, entry, pageText, test, tool } from "../e2e/fixtures.ts";
 import { kp, page, paneNumber, portOf } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 import type { Browser } from "@e2e-dev/web";
@@ -12,7 +12,8 @@ const onlyScreen = (browser: Browser) =>
     () =>
       !!document.querySelector("#screen") &&
       !!document.querySelector("#text") &&
-      !!document.querySelector("#fullscreen-exit") &&
+      // Its way out: by the box, or behind + on a phone.
+      !!document.querySelector("#fullscreen-exit, #tools") &&
       !document.querySelector('button[aria-label="外观"],button[aria-label="Appearance"]') &&
       !document.querySelector("[data-pane]") &&
       !document.querySelector("#fullscreen") &&
@@ -103,11 +104,11 @@ test("an English phone; an iPhone's full screen, in the page; another pane from 
   expect(await noSideScroll(browser)).toBe(true);
   // The pane bar is gone: the list of panes from the switch button; a pick
   // stays in full screen.
-  await finger.tap(browser.locator("#fullscreen-switch"));
+  await finger.tap(await tool(browser, "#fullscreen-switch"));
   await finger.tap(dialog(screen, "Go to a pane").getByRole("button", { name: /notes:0\.0/ }));
   await expect.poll(() => onlyScreen(browser)).toBe(true);
   await expect.poll(() => pageText(browser)).toMatch(/Typing into [^\n]*notes:0\.0/);
-  await finger.tap(browser.locator("#fullscreen-exit"));
+  await finger.tap(await tool(browser, "#fullscreen-exit"));
   await expect.poll(() => allBack(browser)).toBe(true);
   await finger.close();
 });

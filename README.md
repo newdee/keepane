@@ -1595,8 +1595,11 @@ to the pane as you type it (deleting in the box deletes there too; an input
 method's word goes once it is chosen), and Enter is the Enter. The view menu
 (the sliders in the pane's bar) can make the box wait for Enter instead, for
 this device: Send then types what is in it, with no Enter after it (Send
-again, the box empty, is the Enter), or types and runs it. The history button
-beside the box brings back what you sent before (☆ keeps one at the top). An
+again, the box empty, is the Enter), or types and runs it. On a phone held
+upright the box's row keeps only the box, the microphone and Send: the other
+buttons said here to be beside the box (history, keyboard, 📎, the envelope,
+full screen's) wait behind the + there, in a row over the box that goes when
+you type. The history button beside the box brings back what you sent before (☆ keeps one at the top). An
 agent waiting on you shows what it asks and its answers over the box. The
 keys the phone keyboard lacks are in a row above it, there while you type on a
 touch screen, else when the keyboard button beside the box shows it (the

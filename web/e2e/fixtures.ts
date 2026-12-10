@@ -55,10 +55,24 @@ export const box = (browser: Browser): Locator => browser.locator("#text");
 /** The text of the page as a person reads it. */
 export const pageText = (browser: Browser): Promise<string> => browser.evaluate(() => document.body.innerText);
 
+/**
+ * A button of the box's row other than the box, the microphone and Send. On a
+ * narrow screen these wait behind + (the tray above the box): opened first.
+ */
+export async function tool(browser: Browser, css: string): Promise<Locator> {
+  await expect(box(browser)).toBeVisible();
+  if ((await browser.locator("#tools").count()) > 0 && (await browser.locator("#tray").count()) === 0) {
+    await browser.locator("#tools").click();
+    await expect(browser.locator("#tray")).toBeVisible();
+  }
+  return browser.locator(css);
+}
+
 /** The row of keys under the box (Esc, Ctrl, arrows…): hidden until its
  *  button is pressed; shown, it stays so on this device. */
 export async function showKeys(browser: Browser): Promise<void> {
-  await expect(browser.locator("#keys-toggle")).toBeVisible();
-  if ((await browser.locator("#keys").count()) === 0) await browser.locator("#keys-toggle").click();
+  const toggle = await tool(browser, "#keys-toggle");
+  await expect(toggle).toBeVisible();
+  if ((await browser.locator("#keys").count()) === 0) await toggle.click();
   await expect(browser.locator("#keys")).toBeVisible();
 }

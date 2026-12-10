@@ -893,6 +893,11 @@ function Composer({
   const [typing, setTyping] = useState(false);
   const coarse = useMedia("(pointer: coarse)");
   const showKeys = !!keysOn || (typing && coarse && !wide);
+  // A narrow screen (a phone): the box's row keeps only the box, the
+  // microphone and Send; the other buttons wait behind + (a row above it).
+  // All of them beside the box left it a few characters wide.
+  const roomy = useMedia("(min-width: 640px)");
+  const [trayOpen, setTrayOpen] = useState(false);
   // When a finger last came down on the box's row (a key, a button).
   const heldAt = useRef(0);
   const [sent, setSentState] = useStored<Sent[]>("keepane-sent", []);
@@ -1054,6 +1059,39 @@ function Composer({
     </Button>
   );
 
+  // More keys: beside the keys on a narrow screen (the tray closes while
+  // typing, when the keys show), with the other buttons on a wide one.
+  const moreBtn = showKeys ? (
+    <Button id="more-keys" isIconOnly variant={more ? "secondary" : "ghost"} size="sm"
+      className={roomy ? "mb-0.5 pointer-coarse:size-11" : "h-8 min-w-9 shrink-0 pointer-coarse:h-10 pointer-coarse:min-w-11"}
+      aria-label={t("More keys", "更多按键")} aria-pressed={!!more} onPress={() => setMore(!more)}>
+      <Ellipsis className="size-4.5" />
+    </Button>
+  ) : null;
+  // The buttons other than the box, the microphone and Send.
+  const tools = (
+    <>
+      {exit}
+      <Button isIconOnly variant="ghost" size="sm" className="mb-0.5 pointer-coarse:size-11" aria-label={t("Sent before", "发过的命令")}
+        onPress={() => !bounced("hist") && setHistOpen(true)}>
+        <HistoryIcon className="size-4.5" />
+      </Button>
+      {uploads.button}
+      <Button id="keys-toggle" isIconOnly variant={keysOn ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
+        aria-label={t("Keys (Ctrl, Esc, arrows…)", "按键（Ctrl、Esc、方向键…）")} aria-pressed={!!keysOn} onPress={() => setKeysOn(!keysOn)}>
+        <Keyboard className="size-4.5" />
+      </Button>
+      {roomy ? moreBtn : null}
+      {tellTo ? (
+        <Button id="tell" isIconOnly variant={tell ? "primary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
+          aria-label={t(`As a message to ${tellTo} (into its inbox)`, `作为消息发给 ${tellTo}（进收件箱排队）`)} aria-pressed={tell}
+          onPress={() => setTelling(!tell)}>
+          <Mail className="size-4.5" />
+        </Button>
+      ) : null}
+    </>
+  );
+
   return (
     <div
       className="border-t border-separator bg-background/80 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] backdrop-blur sm:px-3"
@@ -1066,35 +1104,28 @@ function Composer({
       {showKeys ? (
         <div id="keys" className="enter-place flex gap-1 pb-1.5">
           <div className="no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto">{KEYS.filter(([, k]) => !PINNED.includes(k)).map(keyBtn)}</div>
-          <div className="flex shrink-0 gap-1">{KEYS.filter(([, k]) => PINNED.includes(k)).map(keyBtn)}</div>
+          <div className="flex shrink-0 gap-1">
+            {roomy ? null : moreBtn}
+            {KEYS.filter(([, k]) => PINNED.includes(k)).map(keyBtn)}
+          </div>
         </div>
       ) : null}
       {more && showKeys ? <div className="flex flex-wrap gap-1 pb-1.5">{MORE_KEYS.map(keyBtn)}</div> : null}
       {uploads.panel}
+      {!roomy && trayOpen ? (
+        <div id="tray" className="enter-place flex flex-wrap gap-1.5 pb-1.5">
+          {tools}
+        </div>
+      ) : null}
       <div className="flex items-end gap-1.5">
-        {exit}
-        <Button isIconOnly variant="ghost" size="sm" className="mb-0.5 pointer-coarse:size-11" aria-label={t("Sent before", "发过的命令")}
-          onPress={() => !bounced("hist") && setHistOpen(true)}>
-          <HistoryIcon className="size-4.5" />
-        </Button>
-        {uploads.button}
-        <Button id="keys-toggle" isIconOnly variant={keysOn ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
-          aria-label={t("Keys (Ctrl, Esc, arrows…)", "按键（Ctrl、Esc、方向键…）")} aria-pressed={!!keysOn} onPress={() => setKeysOn(!keysOn)}>
-          <Keyboard className="size-4.5" />
-        </Button>
-        {showKeys ? (
-          <Button isIconOnly variant={more ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11" aria-label={t("More keys", "更多按键")}
-            onPress={() => setMore(!more)}>
-            <Ellipsis className="size-4.5" />
+        {roomy ? (
+          tools
+        ) : (
+          <Button id="tools" isIconOnly variant={trayOpen || tell ? "secondary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
+            aria-label={t("More buttons", "更多按钮")} aria-expanded={trayOpen} aria-controls={trayOpen ? "tray" : undefined} onPress={() => setTrayOpen(!trayOpen)}>
+            <Plus className={`size-4.5 transition-transform duration-200 ${trayOpen ? "rotate-45" : ""}`} />
           </Button>
-        ) : null}
-        {tellTo ? (
-          <Button id="tell" isIconOnly variant={tell ? "primary" : "ghost"} size="sm" className="mb-0.5 pointer-coarse:size-11"
-            aria-label={t(`As a message to ${tellTo} (into its inbox)`, `作为消息发给 ${tellTo}（进收件箱排队）`)} aria-pressed={tell}
-            onPress={() => setTelling(!tell)}>
-            <Mail className="size-4.5" />
-          </Button>
-        ) : null}
+        )}
         <TextArea
           id="text"
           ref={box}
@@ -1155,7 +1186,11 @@ function Composer({
             else toast(t("Ctrl goes with a letter, Alt with a letter or digit", "Ctrl 只能配字母，Alt 只能配字母或数字"));
           }}
           onCompositionEnd={(e) => live && later(e.currentTarget.value)}
-          onFocus={() => setTyping(true)}
+          onFocus={() => {
+            setTyping(true);
+            // Typing: the tray gives the room back (the keys show instead).
+            setTrayOpen(false);
+          }}
           // A tap on a key takes the focus from the box: the keys stay for it.
           onBlur={() => Date.now() - heldAt.current > KEEP_KEYS_MS && setTyping(false)}
           onKeyDown={(e) => {

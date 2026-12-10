@@ -1,7 +1,7 @@
 // Messages and modes, copying, text size and find, a new session, a pane
 // run again.
 import { expect } from "e2e";
-import { dialog, box, entry, noNotice, pageText, test, ticked } from "../e2e/fixtures.ts";
+import { dialog, box, entry, noNotice, pageText, test, ticked, tool } from "../e2e/fixtures.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { CLAUDE_DIR, DIR, capture, kp, page, paneNumber, portOf, show, token, withOption } from "../e2e/keepane.ts";
@@ -22,7 +22,8 @@ test("a message to a shell pane, and its mode", async ({ app, browser, screen })
   await app.open(page(portOf(app.baseUrl), paneNumber("work:0.1")));
   const finger = await phone(browser);
   const tell = browser.locator("#tell");
-  await finger.tap(tell);
+  // On a phone the switch waits behind + (the box's row keeps the room).
+  await finger.tap(await tool(browser, "#tell"));
   await expect(screen.getByPlaceholder("消息给 builder")).toBeVisible();
   await expect(browser.locator("#send")).toHaveAccessibleName("排队");
   const u = token();
@@ -36,7 +37,7 @@ test("a message to a shell pane, and its mode", async ({ app, browser, screen })
   const trace = kp("trace-message", num);
   expect(trace, "this message").toContain(`kpM${u}`);
   expect(trace, "sent as the user").toMatch(/user/);
-  await finger.tap(tell);
+  await finger.tap(await tool(browser, "#tell"));
   await expect(screen.getByPlaceholder("实时输入，回车即回车")).toBeVisible();
 
   // The pane's ⋯ menu: the mode chosen ticked; ai, then back to shell.
@@ -344,7 +345,7 @@ test("the status line: under the screen where all of it fits, else from the side
   await expect(panel).toHaveCount(0);
   // Full screen: the button by the box.
   await browser.locator("#fullscreen").tap();
-  await expect(browser.locator("#fullscreen-exit")).toBeVisible();
+  await expect(await tool(browser, "#fullscreen-exit")).toBeVisible();
   await expect(open).toBeVisible();
   await browser.locator("#fullscreen-exit").tap();
   // Wide again: back at the bottom, the button gone.
