@@ -1,11 +1,11 @@
 {
-  "version": "1.11.1",
+  "version": "1.11.2",
   "description": "Persistent terminal panes, each with its own inbox: a terminal multiplexer with tmux's keys and commands.",
   "homepage": "https://github.com/newdee/keepane",
   "license": "MIT",
-  "url": "https://github.com/newdee/keepane/releases/download/v1.11.1/keepane-v1.11.1-windows-x86_64.zip",
-  "hash": "cc5acb09b623c9f5541947adce571e01f8c13b58a77ea3582fead3489753a104",
-  "extract_dir": "keepane-v1.11.1-windows-x86_64",
+  "url": "https://github.com/newdee/keepane/releases/download/v1.11.2/keepane-v1.11.2-windows-x86_64.zip",
+  "hash": "9ef0bf02f128850fb058a34a8e71c754177a2c9b3d4b6f69efc08b4c95d057a1",
+  "extract_dir": "keepane-v1.11.2-windows-x86_64",
   "bin": "keepane.exe",
   "checkver": "github",
   "autoupdate": {
