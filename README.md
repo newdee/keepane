@@ -927,6 +927,13 @@ of the cell its own character covered, and how bright it was. The colours
 stay, and so do the figures, the names and each message's `✉`. `plain`,
 the default, keeps its own characters.
 
+`clock-mode-face` draws the time itself another way: `blocks` (the
+default) in solid blocks, `smooth` in rounded digits, `segments` as a
+seven-segment display with the unlit segments grey, or `analog` as a dial
+with hour, minute and second hands (18 columns by 9 rows; where it does not
+fit, the blocks). With `animation on`, a digit that changes when the minute
+turns rolls up to the next one.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/img/keepane-clock-light.gif">
@@ -2404,6 +2411,7 @@ set -g pane-frames on             # each pane in a rounded frame of its own, its
 set -g animation off              # no frame flying to where the keys go (animation-time 160: its milliseconds, 0-10000)
 set -g clock-mode-animation bars  # under the clock: pulse, matrix, bars, fire, starfield, sharks, bonsai, sea, cat, dino, penguins, synthwave, fireworks, random (the default), cycle or off
 set -g clock-mode-look dots       # drawn in dots, blocks or binary; plain (the default) is its own characters
+set -g clock-mode-face analog     # the time as a dial; or smooth, segments, blocks (the default)
 set -g clock-mode-zones "Asia/Shanghai,America/Los_Angeles"  # other places' time under the clock's date (IANA names, or a city alone: tokyo)
 set -g dashboard-icons nerd       # the dashboard's [0] Files marks entries with a Nerd Font's icons (emoji by default)
 set -g agent-cost off             # no price list fetched, no cost for the panes' agents (on by default)

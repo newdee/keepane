@@ -2495,6 +2495,60 @@ async fn the_clock_shows_other_places_and_the_month() {
     h.cli(&["kill-server"]).await;
 }
 
+/// `clock-mode-face`: the time as a dial in braille whose second hand moves
+/// with no key pressed, in rounded digits, as seven segments, and back in
+/// blocks; a face not known is refused and the one set kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clock_draws_the_time_in_the_face_set() {
+    let h = Harness::start("clockface").await;
+    let mut c = h.connect().await;
+    c.attach(&["new", "-s", "f"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    h.cli(&["set", "-g", "clock-mode-animation", "off"]).await;
+    let (code, _, err) = h.cli(&["set", "-g", "clock-mode-face", "analog"]).await;
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = h.cli(&["set", "-g", "clock-mode-face", "sundial"]).await;
+    assert!(code != 0 && err.contains("one of analog, blocks, segments, smooth"), "{err}");
+    assert_eq!(h.cli(&["show", "-gv", "clock-mode-face"]).await.1.trim(), "analog");
+    // Read from a file as from the config.
+    let file = std::env::temp_dir().join(format!("keepane-face-{}.conf", std::process::id()));
+    std::fs::write(&file, "set -g clock-mode-face segments\n").unwrap();
+    let (code, _, err) = h.cli(&["source-file", &file.to_string_lossy()]).await;
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(code, 0, "{err}");
+    let (_, all, _) = h.cli(&["show", "-g"]).await;
+    assert!(all.lines().any(|l| l.trim() == "clock-mode-face segments"), "{all}");
+    h.cli(&["set", "-g", "clock-mode-face", "analog"]).await;
+    c.prefix('t').await;
+    let dial =
+        |s: &vt100::Screen| s.contents().chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).collect::<String>();
+    c.wait_for("a dial", |s| dial(s).chars().count() > 40).await;
+    // The hand moves as the second turns, not whenever the server's own
+    // second-long tick comes round: each move seen early in a second (here
+    // 9 to 32 ms; a tick falls anywhere in it).
+    for _ in 0..5 {
+        let first = dial(c.screen.screen());
+        c.wait_for("the second hand moves", |s| {
+            let now = dial(s);
+            now.chars().count() > 40 && now != first
+        })
+        .await;
+        let into = chrono::Local::now().timestamp_subsec_millis();
+        assert!(into < 200, "the hand moved {into} ms into a second");
+    }
+    let quarters = |s: &vt100::Screen| s.contents().chars().filter(|c| "▘▝▖▗▚▞▛▜▙▟▀▄".contains(*c)).count();
+    h.cli(&["set", "-g", "clock-mode-face", "smooth"]).await;
+    // (The colon alone is two half cells.)
+    c.wait_for("rounded digits", |s| dial(s).is_empty() && quarters(s) > 2).await;
+    h.cli(&["set", "-g", "clock-mode-face", "segments"]).await;
+    // Each digit an 8 of segments, lit or grey.
+    c.wait_for("seven segments", |s| s.contents().matches("▀▄▀").count() >= 4).await;
+    h.cli(&["set", "-g", "clock-mode-face", "blocks"]).await;
+    c.wait_for("blocks", |s| quarters(s) == 0 && s.contents().contains("███")).await;
+    c.type_str("q").await;
+    h.cli(&["kill-server"]).await;
+}
+
 /// Under the clock's date, what waits for you: a window with output or a
 /// message nobody has looked at (`z:1 activity`, `z:1 message`). `p` puts
 /// the phone page's QR code over the clock (white on black), or says the

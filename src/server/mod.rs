@@ -12,6 +12,7 @@ pub use chat::copy_path;
 mod chat_link;
 mod clock;
 pub(crate) mod clockanim;
+pub(crate) mod clockface;
 mod digits;
 mod done;
 mod envvars;
@@ -10731,7 +10732,8 @@ impl Server {
     /// Before a frame: for each clock on screen, the lines under it (worked
     /// out again once a second, or for a new width) and its animation moved
     /// on, the machine read twice a second for it. How soon the next frame
-    /// is due, while one moves. No clock on screen: nothing is read.
+    /// is due, while one moves or the face does (`clockface::next_frame`).
+    /// No clock on screen: nothing is read.
     fn clock_step(&mut self, now: Instant) -> Option<Duration> {
         let view = self.clocks_in_view();
         if view.is_empty() {
@@ -10739,6 +10741,9 @@ impl Server {
             return None;
         }
         let wall = chrono::Local::now();
+        // The face moves on its own: the dial's second hand, the digits
+        // rolling when the minute turns.
+        let face = clockface::next_frame(clockface::Face::named(&self.opts.clock_mode_face), self.opts.animation, wall);
         for &(id, w) in &view {
             let width = usize::from(w);
             let stale = self.find_pane(id).is_some_and(|p| {
@@ -10756,6 +10761,19 @@ impl Server {
                 }
             }
         }
+        let moving = self.clock_anims_step(now, wall, &view);
+        moving.into_iter().chain(face).min()
+    }
+
+    /// Each clock's animation moved on, the machine read for them; how soon
+    /// the next of their frames is due. None moving: none, and the machine
+    /// is not read.
+    fn clock_anims_step(
+        &mut self,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Local>,
+        view: &[(PaneId, u16)],
+    ) -> Option<Duration> {
         let kinds: Vec<(PaneId, Option<clockanim::Kind>)> =
             view.iter().map(|&(id, _)| (id, self.find_pane(id).and_then(|p| clock_kind(&self.opts, p)))).collect();
         if kinds.iter().all(|(_, k)| k.is_none()) {
@@ -11241,6 +11259,11 @@ impl Server {
             let w = &self.sessions[spos].windows[self.sessions[spos].cur];
             let colour = self.opts.clock_mode_colour.unwrap_or(self.opts.pane_border_active_fg);
             let ink = clock_ink(&self.opts);
+            let form = render::ClockForm {
+                hours: self.opts.clock_mode_style,
+                face: render::Face::named(&self.opts.clock_mode_face),
+                motion: self.opts.animation,
+            };
             let palette = clockanim::Palette {
                 colours: self.opts.pane_colours.clone(),
                 bg: self.opts.window_bg,
@@ -11264,7 +11287,7 @@ impl Server {
                     &mut grid,
                     *rect,
                     now,
-                    self.opts.clock_mode_style,
+                    form,
                     ink,
                     lines,
                     self.opts.clock_mode_info,

@@ -408,6 +408,8 @@ pane 放大、还原及焦点切换带有动画，默认持续 160 毫秒。程�
 
 `clock-mode-look` 让任何一种动画改用一套字符来画：`dots`（`·` `•` `●`）、`blocks`（`░` `▒` `▓` `█`）或 `binary`（`1` `0`）。每个格子换成墨量最接近的字符；墨量看原来的字符占了格子多少、颜色有多亮。颜色不变，数字、名字和消息的 `✉` 也不变。`plain`（默认）用动画自己的字符。
 
+`clock-mode-face` 换一种方式画时间本身：`blocks`（默认）用实心方块；`smooth` 用圆角数字；`segments` 是七段数码管，没亮的段显示成灰色；`analog` 是带时针、分针、秒针的表盘（占 18 列 9 行，放不下时改用 `blocks`）。`animation on` 时，整分钟变化的那一位数字会向上滚动到新数字。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/img/keepane-clock-light.gif">
@@ -997,6 +999,7 @@ set -g pane-frames on             # 每个 pane 一个圆角边框，pane-border
 set -g animation off              # 不要焦点框飞过去的动画（animation-time 160：毫秒数，0 到 10000）
 set -g clock-mode-animation bars  # 时钟下方：pulse、matrix、bars、fire、starfield、sharks、bonsai、sea、cat、dino、penguins、synthwave、fireworks、random（默认）、cycle 或 off
 set -g clock-mode-look dots       # 用 dots、blocks 或 binary 字符画；plain（默认）用动画自己的字符
+set -g clock-mode-face analog     # 时间画成表盘；也可以是 smooth、segments、blocks（默认）
 set -g clock-mode-zones "Asia/Shanghai,America/Los_Angeles"  # 时钟日期下方显示其他地方的时间（IANA 名称，也可以只写城市：tokyo）
 set -g dashboard-icons nerd       # dashboard 的 [0] Files 用 Nerd Font 图标标出类型（默认 emoji）
 set -g web-upload-dir keepane-uploads  # 手机网页 📎 上传的文件放哪里：pane 目录下（写绝对路径就固定放那里）

@@ -1,6 +1,7 @@
 //! Compositing panes, borders and the status line into a cell grid, and
 //! diffing grids into a minimal VT byte stream for the client console.
 
+pub use super::clockface::Face;
 use super::layout::Rect;
 use crate::format::Segment;
 use unicode_width::UnicodeWidthStr;
@@ -1065,23 +1066,37 @@ impl From<Color> for ClockInk {
     }
 }
 
+/// How the clock is drawn: the hours as 12 or 24 (`clock-mode-style`), the
+/// face (`clock-mode-face`), and whether its digits roll when the minute
+/// turns (`motion`: `animation`). From the hours alone: the blocks, still.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ClockForm {
+    pub hours: u8,
+    pub face: Face,
+    pub motion: bool,
+}
+
+impl From<u8> for ClockForm {
+    fn from(hours: u8) -> Self {
+        ClockForm { hours, face: Face::Blocks, motion: false }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_clock(
     g: &mut Grid,
     rect: Rect,
     now: chrono::DateTime<chrono::Local>,
-    hours: u8,
+    form: impl Into<ClockForm>,
     ink: impl Into<ClockInk>,
     lines: &[(String, Option<Color>)],
     calendar: bool,
     below: bool,
 ) -> Option<Rect> {
-    let ink: ClockInk = ink.into();
-    let (time, ampm) = if hours == 12 {
-        (now.format("%-I:%M").to_string(), now.format("%p").to_string())
-    } else {
-        (now.format("%H:%M").to_string(), String::new())
-    };
+    let (form, ink): (ClockForm, ClockInk) = (form.into(), ink.into());
+    let format = if form.hours == 12 { "%-I:%M" } else { "%H:%M" };
+    let (time, ampm) =
+        (now.format(format).to_string(), if form.hours == 12 { now.format("%p").to_string() } else { String::new() });
     let style = Style::colors(ink.hours, Color::Default);
     let colon = time.find(':').unwrap_or(time.len());
     let digit = |i: usize| match i.cmp(&colon) {
@@ -1093,16 +1108,22 @@ pub fn draw_clock(
     if rect.w == 0 || rect.h == 0 {
         return None;
     }
-    let big_w = time.chars().count() as u16 * 4;
-    if rect.w < big_w || rect.h < 5 {
+    // The face asked for, else the blocks where it has no room; neither:
+    // the time as text in the corner.
+    let fits = |f: &Face| {
+        let (w, h) = f.size(&time);
+        rect.w >= w && rect.h >= h
+    };
+    let Some(face) = [form.face, Face::Blocks].into_iter().find(fits) else {
         let text = if ampm.is_empty() { time } else { format!("{time} {ampm}") };
         g.put_str(rect.x, rect.y, &text, style, rect.w);
         return None;
-    }
-    // A blank row between the digits and the lines, when there are any.
-    let room = usize::from(rect.h.saturating_sub(6));
+    };
+    let (big_w, big_h) = face.size(&time);
+    // A blank row between the face and the lines, when there are any.
+    let room = usize::from(rect.h.saturating_sub(big_h + 1));
     let shown = &lines[..lines.len().min(room)];
-    let mut total = 5 + if shown.is_empty() { 0 } else { 1 + shown.len() as u16 };
+    let mut total = big_h + if shown.is_empty() { 0 } else { 1 + shown.len() as u16 };
     let month = calendar.then(|| super::clock::month(now.date_naive()));
     // With something under it, that keeps its rows first: its band as it
     // would be, the block a third of the free rows down and a blank row.
@@ -1118,16 +1139,25 @@ pub fn draw_clock(
     }
     let free = rect.h - total;
     let y0 = rect.y + if below { free / 3 } else { free / 2 };
-    draw_big_text_with(g, Rect { x: rect.x, y: y0, w: rect.w, h: 5 }, &time, digit);
-    let x_end = rect.x + (rect.w - big_w) / 2 + big_w;
-    if !ampm.is_empty() && x_end + 2 <= rect.x + rect.w {
-        g.put_str(x_end, y0 + 4, &ampm, style, 2);
+    let x0 = rect.x + (rect.w - big_w) / 2;
+    if face == Face::Analog {
+        let marks = Style::colors(ink.colon, Color::Default);
+        let second = Style::colors(ink.minutes, Color::Default);
+        let at = Rect { x: x0, y: y0, w: big_w, h: big_h };
+        super::clockface::dial(g, at, now, super::clockface::DialInk { hands: style, second, marks });
+    } else {
+        let from = super::clockface::rolling(now, format).filter(|_| form.motion);
+        super::clockface::digits(g, x0, y0, face, &time, from.as_ref().map(|(t, s)| (t.as_str(), *s)), digit);
+        let x_end = x0 + big_w;
+        if !ampm.is_empty() && x_end + 2 <= rect.x + rect.w {
+            g.put_str(x_end, y0 + big_h - 1, &ampm, style, 2);
+        }
     }
     for (i, (text, fg)) in shown.iter().enumerate() {
         let width = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
         let x = rect.x + rect.w.saturating_sub(width) / 2;
         let line_style = fg.map_or(Style::default(), |c| Style::colors(c, Color::Default));
-        g.put_str(x, y0 + 6 + i as u16, text, line_style, rect.x + rect.w - x);
+        g.put_str(x, y0 + big_h + 1 + i as u16, text, line_style, rect.x + rect.w - x);
     }
     if let Some((rows, (ty, tx))) = &month {
         // The month's name in the hours' colour, the days' names faint, the
@@ -1163,42 +1193,15 @@ pub fn draw_big_text(g: &mut Grid, rect: Rect, text: &str, style: Style) -> bool
 /// `draw_big_text` with each character in a style of its own, by its place
 /// in `text`.
 fn draw_big_text_with(g: &mut Grid, rect: Rect, text: &str, style_of: impl Fn(usize) -> Style) -> bool {
-    const DIGITS: [[u8; 5]; 10] = [
-        [0b111, 0b101, 0b101, 0b101, 0b111], // 0
-        [0b010, 0b110, 0b010, 0b010, 0b111], // 1
-        [0b111, 0b001, 0b111, 0b100, 0b111], // 2
-        [0b111, 0b001, 0b111, 0b001, 0b111], // 3
-        [0b101, 0b101, 0b111, 0b001, 0b001], // 4
-        [0b111, 0b100, 0b111, 0b001, 0b111], // 5
-        [0b111, 0b100, 0b111, 0b101, 0b111], // 6
-        [0b111, 0b001, 0b001, 0b001, 0b001], // 7
-        [0b111, 0b101, 0b111, 0b101, 0b111], // 8
-        [0b111, 0b101, 0b111, 0b001, 0b111], // 9
-    ];
-    // A colon is two dots, narrower than a digit.
-    const COLON: [u8; 5] = [0b000, 0b010, 0b000, 0b010, 0b000];
-    let digit_w = 4u16; // 3 columns plus a gap
-    let big_w = text.chars().count() as u16 * digit_w;
-    if rect.w < big_w || rect.h < 5 {
+    let (big_w, big_h) = Face::Blocks.size(text);
+    if rect.w < big_w || rect.h < big_h {
         return false;
     }
     let x0 = rect.x + (rect.w - big_w) / 2;
-    let y0 = rect.y + (rect.h - 5) / 2;
-    for (i, ch) in text.chars().enumerate() {
-        let glyph = match ch {
-            ':' => COLON,
-            c => DIGITS[c.to_digit(10).unwrap_or(0) as usize],
-        };
-        for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..3u16 {
-                if bits & (1 << (2 - col)) != 0 {
-                    // A solid block rather than a coloured space, so it shows
-                    // whatever the pane's background is.
-                    g.set(x0 + i as u16 * digit_w + col, y0 + row as u16, Cell::new("█", false, style_of(i)));
-                }
-            }
-        }
-    }
+    let y0 = rect.y + (rect.h - big_h) / 2;
+    // Solid blocks rather than coloured spaces, so they show whatever the
+    // pane's background is.
+    super::clockface::digits(g, x0, y0, Face::Blocks, text, None, style_of);
     true
 }
 
@@ -2743,6 +2746,57 @@ mod tests {
             None
         );
         assert_eq!(row(&g, 0).trim_end(), "2:25 PM");
+    }
+
+    /// The face set: the digits roll in the first moment of a minute only
+    /// with motion; the dial where it fits, its lines under it, else the
+    /// blocks; a smooth face in the room the blocks take.
+    #[test]
+    fn the_clock_draws_its_face() {
+        use chrono::TimeZone;
+        let screen = |g: &Grid| {
+            (0..g.rows)
+                .map(|y| (0..g.cols).map(|x| g.get(x, y).text().to_string()).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        let draw = |w: u16, h: u16, now, form: ClockForm, lines: &[(String, Option<Color>)]| {
+            let mut g = Grid::new(w, h);
+            draw_clock(&mut g, Rect { x: 0, y: 0, w, h }, now, form, Color::Idx(4), lines, false, false);
+            screen(&g)
+        };
+        let turning =
+            chrono::Local.with_ymd_and_hms(2026, 10, 10, 14, 25, 0).unwrap() + chrono::Duration::milliseconds(150);
+        let later = turning + chrono::Duration::milliseconds(400);
+        let form = |face, motion| ClockForm { hours: 24, face, motion };
+        for face in [Face::Blocks, Face::Smooth, Face::Segments] {
+            let still = draw(30, 7, turning, form(face, false), &[]);
+            assert_ne!(draw(30, 7, turning, form(face, true), &[]), still, "{face:?} rolls with motion");
+            assert_eq!(
+                draw(30, 7, later, form(face, true), &[]),
+                draw(30, 7, later, form(face, false), &[]),
+                "{face:?}"
+            );
+        }
+        // From the hours alone: the blocks, still.
+        assert_eq!(
+            draw(30, 7, turning, form(Face::Blocks, false), &[]),
+            draw(30, 7, turning, ClockForm::from(24), &[])
+        );
+        let lines = vec![("first".to_string(), None)];
+        let braille =
+            |s: &[String]| s.iter().flat_map(|r| r.chars()).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
+        // The dial: 9 rows, a blank one, the line.
+        let dial = draw(30, 11, later, form(Face::Analog, true), &lines);
+        assert!(braille(&dial) > 40, "{dial:#?}");
+        assert_eq!(dial[10].trim(), "first");
+        // No room for it: the blocks, and the line under them.
+        let small = draw(30, 8, later, form(Face::Analog, true), &lines);
+        assert_eq!(braille(&small), 0);
+        assert_eq!(small, draw(30, 8, later, form(Face::Blocks, true), &lines));
+        assert!(small.iter().any(|r| r.contains("███")));
+        // The smooth digits where the blocks fit, no wider.
+        let smooth = draw(20, 5, later, form(Face::Smooth, false), &[]);
+        assert!(smooth.iter().any(|r| r.contains('▟')), "{smooth:#?}");
     }
 
     /// The month under the lines when all of it fits, today reversed in the

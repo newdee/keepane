@@ -85,6 +85,9 @@ pub struct Options {
     /// own, the default), `dots`, `blocks` or `binary` (each cell the one
     /// of the set with as much ink as the cell had).
     pub clock_mode_look: String,
+    /// `clock-mode-face`: how the time is drawn: `blocks` (the default),
+    /// `smooth`, `segments` or `analog`.
+    pub clock_mode_face: String,
     /// `pane-border-lines`: what the lines between panes are drawn with.
     pub pane_border_lines: String,
     /// `pane-frames`: each pane in a frame of its own, rounded at its
@@ -332,6 +335,9 @@ pub const CLOCK_ANIMATIONS: &[&str] = &[
 
 /// What `clock-mode-look` can be.
 pub const CLOCK_LOOKS: &[&str] = &["binary", "blocks", "dots", "plain"];
+
+/// What `clock-mode-face` can be.
+pub const CLOCK_FACES: &[&str] = &["analog", "blocks", "segments", "smooth"];
 
 /// What `pane-border-lines` can be (tmux's, less `number`).
 pub const PANE_BORDER_LINES: &[&str] = &["double", "heavy", "simple", "single"];
@@ -632,6 +638,7 @@ pub const SHOWABLE: &[&str] = &[
     "clock-mode-zones",
     "clock-mode-animation",
     "clock-mode-look",
+    "clock-mode-face",
     "base-index",
     "remain-on-exit",
     "save-history",
@@ -762,6 +769,7 @@ impl Default for Options {
             clock_mode_zones: Vec::new(),
             clock_mode_animation: "random".into(),
             clock_mode_look: "plain".into(),
+            clock_mode_face: "blocks".into(),
             pane_border_lines: "heavy".into(),
             pane_frames: false,
             pane_dim: true,
@@ -1022,6 +1030,7 @@ pub const KNOWN: &[&str] = &[
     "choose-tree-style",
     "clock-mode-animation",
     "clock-mode-colour",
+    "clock-mode-face",
     "clock-mode-info",
     "clock-mode-look",
     "clock-mode-style",
@@ -1285,6 +1294,7 @@ pub fn option_values(name: &str) -> &'static [&'static str] {
         "clock-mode-style" => &["12", "24"],
         "clock-mode-animation" => CLOCK_ANIMATIONS,
         "clock-mode-look" => CLOCK_LOOKS,
+        "clock-mode-face" => CLOCK_FACES,
         "pane-border-lines" => PANE_BORDER_LINES,
         "done-events" => &["all", "none", "command agent wait"],
         _ => &[],
@@ -1495,6 +1505,7 @@ impl Options {
 
             "clock-mode-animation" => self.clock_mode_animation = one_of(name, value, CLOCK_ANIMATIONS)?,
             "clock-mode-look" => self.clock_mode_look = one_of(name, value, CLOCK_LOOKS)?,
+            "clock-mode-face" => self.clock_mode_face = one_of(name, value, CLOCK_FACES)?,
             "pane-border-lines" => self.pane_border_lines = one_of(name, value, PANE_BORDER_LINES)?,
             "pane-frames" => self.pane_frames = parse_bool(value)?,
             "pane-dim" => self.pane_dim = parse_bool(value)?,
@@ -1925,6 +1936,7 @@ impl Options {
             "clock-mode-zones" => self.clock_mode_zones.iter().map(|z| z.name()).collect::<Vec<_>>().join(","),
             "clock-mode-animation" => self.clock_mode_animation.clone(),
             "clock-mode-look" => self.clock_mode_look.clone(),
+            "clock-mode-face" => self.clock_mode_face.clone(),
             "pane-border-lines" => self.pane_border_lines.clone(),
             "pane-frames" => onoff(self.pane_frames),
             "pane-dim" => onoff(self.pane_dim),
@@ -2550,6 +2562,19 @@ mod tests {
         assert!(e.contains("one of binary, blocks, dots, plain"), "{e}");
         assert_eq!(o.clock_mode_look, "dots", "a refused value leaves the old one");
         assert_eq!(resolve_name("clock-mode-l").as_deref(), Ok("clock-mode-look"));
+        // How the time is drawn: the blocks by default, or another face.
+        assert_eq!(o.get("clock-mode-face").as_deref(), Some("blocks"));
+        for face in crate::server::clockface::Face::ALL.map(|f| f.name()) {
+            assert!(CLOCK_FACES.contains(&face), "{face}");
+            o.set("clock-mode-face", face).unwrap();
+            assert_eq!(o.get("clock-mode-face").as_deref(), Some(face));
+        }
+        assert_eq!(CLOCK_FACES.len(), crate::server::clockface::Face::ALL.len());
+        let e = o.set("clock-mode-face", "sundial").unwrap_err();
+        assert!(e.contains("one of analog, blocks, segments, smooth"), "{e}");
+        assert_eq!(o.clock_mode_face, "analog", "a refused value leaves the old one");
+        assert_eq!(option_values("clock-mode-face"), CLOCK_FACES);
+        assert_eq!(resolve_name("clock-mode-f").as_deref(), Ok("clock-mode-face"));
         // The lines between panes: heavy by default, tmux's names.
         assert_eq!(o.get("pane-border-lines").as_deref(), Some("heavy"));
         for lines in PANE_BORDER_LINES {

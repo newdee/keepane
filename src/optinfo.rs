@@ -96,6 +96,7 @@ pub const OPTIONS: &[OptInfo] = &[
     o("clock-mode-zones", 0, List, "Other places' time under the date (IANA names, 8 at most)."),
     o("clock-mode-animation", 0, Choice, "What moves under the clock (a name, `random`, `cycle`, `off`)."),
     o("clock-mode-look", 0, Choice, "The characters it is drawn in: `plain`, `dots`, `blocks`, `binary`."),
+    o("clock-mode-face", 0, Choice, "How the time is drawn: `blocks`, `smooth`, `segments`, `analog`."),
     o("choose-tree-style", 0, Choice, "How `choose-tree` shows at first: `chart`, `tree` or `list`."),
     o("dashboard-icons", 0, Choice, "The dashboard's `[0] Files` marks: `emoji` or `nerd`."),
     o("animation", 0, Bool, "A frame flies to the pane the keys now go to."),

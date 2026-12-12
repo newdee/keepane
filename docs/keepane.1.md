@@ -992,7 +992,15 @@ before it). `clock-mode-info off` leaves the time alone, as tmux draws it;
 `clock-mode-style 12` counts the hours to 12; `clock-mode-colour` colours
 all the digits. Unset, the hours take the active pane border's colour
 and, with a theme that draws the panes (paper, paper-dark, tokyo-day),
-the minutes are yellow and the colon faint. While the phone page is
+the minutes are yellow and the colon faint. `clock-mode-face` draws the
+time another way: `blocks` (the default) in solid blocks, `smooth` in
+rounded digits, thick down and thin across, `segments` as a seven-segment
+display with the unlit segments grey, `analog` as a dial with an hour,
+minute and second hand (an hour hand and minute hand in the hours' colour,
+the second hand in the minutes'; no AM or PM). All the digital faces take
+the same room; the dial takes 18 columns by 9 rows, and where it does not
+fit the blocks are drawn. With `animation on`, a digit that changes when
+the minute turns rolls up to the next one. While the phone page is
 served, the last line ends `p: phone page`: `p` under the clock puts the
 page's QR code over it, white on black, for 60 seconds or until another
 key (the code carries the page's key); without a page it says how to
@@ -1153,6 +1161,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `clock-mode-zones` | empty | Other places' time under the date (IANA names, 8 at most). |
 | `clock-mode-animation` | `random` | What moves under the clock (a name, `random`, `cycle`, `off`). |
 | `clock-mode-look` | `plain` | The characters it is drawn in: `plain`, `dots`, `blocks`, `binary`. |
+| `clock-mode-face` | `blocks` | How the time is drawn: `blocks`, `smooth`, `segments`, `analog`. |
 | `base-index` | `0` | The first window's number. |
 | `remain-on-exit` | `off` | A pane stays, saying why, when its program exits: `on`, or `failed` only when it ended with an error. |
 | `save-history` | `500` | Scrollback lines saved with a session (`all`, or 0 for none). |
