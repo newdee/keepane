@@ -354,8 +354,19 @@ given out twice.
 (`unbind`), `list-keys`, `source-file`, `set-hook`, `show-hooks`,
 `set-environment` (every pane: a new one at its start, a shell already
 open at its next prompt; kept across restarts; `-u` takes a name out of
-new panes even when the server was started with it), `show-environment`
-(attached: in colour, with what keepane sets and the names taken away),
+new panes even when the server was started with it; `-t` *PANE*: that
+pane's own, over the table, taken by its shell at the next prompt, saved
+with the pane and back on `resume`, gone when the pane is; `new-session`,
+`new-window`, `split-window` and `respawn-pane` take `-e NAME=value` for
+the same; a variable that looks like a secret, by a word of its name such
+as `KEY`, `TOKEN` or `PASSWORD` or by its value, is kept all the same, and
+said so (also in `show-messages`), as the file it is in holds it as plain
+text; where keepane writes the command down (the `:` prompt's history, a
+paired machine's commands in the log) it has `(set)` in its place;
+variables a shell sets for itself, with `export` or a file it
+reads, are the shell's and not kept), `show-environment`
+(attached: in colour, with what keepane sets, the names taken away and the
+pane's own; `-t` *PANE*: the pane's own, `-NAME` for one taken away),
 `run-shell`, `if-shell`,
 `wait-for`, `wait-output` (block until a pane prints one of some texts,
 and print that line; `-a` counts what it already holds, `-i` any case,
@@ -1382,7 +1393,9 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
   account a line, readable by its user alone). Beside
   the saved sessions, `environment/`*socket*`.json` keeps
   `set-environment`'s table, and `.ps1`, `.sh` and `.fish` beside it its
-  changes for the shells' prompt hook. `shell/` holds the start files that
+  changes (and the panes' own) for the shells' prompt hook. These, and the
+  saved sessions (which hold each pane's own variables), are readable by
+  their user alone on Unix; on Windows they take the folder's permissions. `shell/` holds the start files that
   give bash, zsh, fish and a `wsl.exe` pane's shell keepane's hook. `images/` beside the saved sessions keeps the pictures panes were sent (`kitty-graphics`), each once, named by its SHA-256.
 
 `$XDG_RUNTIME_DIR/keepane-`*uid*`/`*socket-name* (or under `/tmp`)

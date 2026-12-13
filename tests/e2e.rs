@@ -14972,6 +14972,135 @@ async fn set_environment_reaches_the_shells_already_running() {
     h.cli(&["kill-server"]).await;
 }
 
+/// A pane has an environment of its own: `-e` where it is made, and
+/// `set-environment -t` while it runs, which its shell takes at its next
+/// prompt over the table's (a change to the table since does not undo it,
+/// while the pane beside takes that change). It is saved with the pane and
+/// comes back with it on resume; `respawn-pane -e` adds to it; a value
+/// that looks like a secret is warned of; the pane killed, it is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_has_an_environment_of_its_own() {
+    let h = Harness::start("paneenv").await;
+    // Keeps the server up while "e" is killed and resumed.
+    h.cli(&["new", "-d", "-s", "keeper"]).await;
+    let show = |tag: &str, name: &str| {
+        if cfg!(windows) {
+            format!("Write-Output \"[{tag}:$env:{name}]\"")
+        } else {
+            format!("echo \"[{tag}:${name}]\"")
+        }
+    };
+    let ask = |target: &'static str, tag: &str, name: &str| {
+        let line = show(tag, name);
+        let h = &h;
+        async move {
+            // The prompt it is at was drawn before the change; the next one takes it.
+            h.cli(&["send-keys", "-t", target, "Enter"]).await;
+            h.cli(&["send-keys", "-t", target, &line, "Enter"]).await;
+        }
+    };
+    h.cli(&["set-environment", "KP_BOTH", "table"]).await;
+    let made = [&["new", "-d", "-s", "e", "-x", "120", "-y", "30", "-e", "KP_OWN=from-new"], HOOKED_SHELL].concat();
+    let (code, _, err) = h.cli(&made).await;
+    assert_eq!(code, 0, "{err}");
+    let split = [&["split-window", "-d", "-t", "e:0.0", "-e", "KP_SPLIT=beside"], HOOKED_SHELL].concat();
+    let (code, _, err) = h.cli(&split).await;
+    assert_eq!(code, 0, "{err}");
+    at_hooked_prompt(&h, "e:0.0").await;
+    at_hooked_prompt(&h, "e:0.1").await;
+    ask("e:0.0", "1", "KP_OWN").await;
+    h.wait_joined("e:0.0", "-e's value from the start", |t| t.contains("[1:from-new]")).await;
+    ask("e:0.1", "2", "KP_SPLIT").await;
+    h.wait_joined("e:0.1", "split-window -e's", |t| t.contains("[2:beside]")).await;
+    ask("e:0.1", "2b", "KP_OWN").await;
+    h.wait_joined("e:0.1", "not the other pane's", |t| t.contains("[2b:]")).await;
+
+    // Its own over the table's; the table changed since: not for it, for
+    // the pane beside.
+    let (code, out, err) = h.cli(&["set-environment", "-t", "e:0.0", "KP_BOTH", "mine"]).await;
+    assert_eq!((code, out.trim()), (0, ""), "{err}");
+    h.cli(&["set-environment", "KP_BOTH", "table again"]).await;
+    ask("e:0.0", "3", "KP_BOTH").await;
+    h.wait_joined("e:0.0", "its own value", |t| t.contains("[3:mine]")).await;
+    ask("e:0.1", "4", "KP_BOTH").await;
+    h.wait_joined("e:0.1", "the table's change", |t| t.contains("[4:table again]")).await;
+    // What is run for a pane (run-shell -t) has its environment too.
+    for (target, want) in [("e:0.0", "[rs:mine]"), ("e:0.1", "[rs:table again]")] {
+        let (code, out, err) = h.cli(&["run-shell", "-t", target, &show("rs", "KP_BOTH")]).await;
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(out.trim(), want, "{target}");
+    }
+    // Taken away in it.
+    h.cli(&["set-environment", "-t", "e:0.0", "-u", "KP_OWN"]).await;
+    ask("e:0.0", "5", "KP_OWN").await;
+    h.wait_joined("e:0.0", "it taken away", |t| t.contains("[5:]")).await;
+    let (code, out, err) = h.cli(&["show-environment", "-t", "e:0.0"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim().lines().collect::<Vec<_>>(), ["KP_BOTH=mine", "-KP_OWN"]);
+    let (_, out, _) = h.cli(&["show-environment", "-t", "e:0.1"]).await;
+    assert_eq!(out.trim(), "KP_SPLIT=beside");
+    let (code, _, err) = h.cli(&["set-environment", "-g", "-t", "e:0.0", "X", "1"]).await;
+    assert!(code != 0 && err.contains("not both"), "{err}");
+
+    // A secret-looking value: kept, and said so.
+    let (code, out, err) =
+        h.cli(&["set-environment", "-t", "e:0.0", "OPENAI_API_KEY", "sk-test-0123456789abcdef"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("OPENAI_API_KEY looks like a secret") && out.contains("plain text"), "{out}");
+
+    // Saved with the pane (only its owner may read the file).
+    let (code, _, err) = h.cli(&["save-session", "-t", "e"]).await;
+    assert_eq!(code, 0, "{err}");
+    let saved = std::fs::read_dir(&h.sessions_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| std::fs::read_to_string(p).unwrap_or_default().contains("\"name\": \"e\""))
+        .expect("a saved file for e");
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(text.contains("\"KP_BOTH\",\n") && text.contains("\"mine\"") && text.contains("\"KP_OWN\",\n"), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // Back on resume: the new shell has it from the start.
+    h.cli(&["kill-session", "-t", "e"]).await;
+    let (code, _, err) = h.cli(&["resume", "e"]).await;
+    assert_eq!(code, 0, "{err}");
+    at_hooked_prompt(&h, "e:0.0").await;
+    ask("e:0.0", "6", "KP_BOTH").await;
+    h.wait_joined("e:0.0", "its own after resume", |t| t.contains("[6:mine]")).await;
+    let (_, out, _) = h.cli(&["show-environment", "-t", "e:0.0", "KP_OWN"]).await;
+    assert_eq!(out.trim(), "-KP_OWN");
+
+    // respawn-pane -e adds to it, and the new program has both.
+    let (code, _, err) =
+        h.cli(&[&["respawn-pane", "-k", "-t", "e:0.0", "-e", "KP_RE=again"], HOOKED_SHELL].concat()).await;
+    assert_eq!(code, 0, "{err}");
+    at_hooked_prompt(&h, "e:0.0").await;
+    h.cli(&["send-keys", "-t", "e:0.0", &show("7", "KP_RE"), "Enter"]).await;
+    h.cli(&["send-keys", "-t", "e:0.0", &show("8", "KP_BOTH"), "Enter"]).await;
+    h.wait_joined("e:0.0", "respawn -e's and its own", |t| t.contains("[7:again]") && t.contains("[8:mine]")).await;
+    // Still its own after the respawn, for the next save and resume.
+    let (_, out, _) = h.cli(&["show-environment", "-t", "e:0.0"]).await;
+    let own: Vec<&str> = out.trim().lines().collect();
+    assert!(own.contains(&"KP_BOTH=mine") && own.contains(&"KP_RE=again") && own.contains(&"-KP_OWN"), "{own:?}");
+
+    // Killed: gone from the save; brought back with undo-kill, back with it.
+    let id = pane_id(&h, "e:0.0").await;
+    h.cli(&["kill-pane", "-t", "e:0.0"]).await;
+    h.cli(&["save-session", "-t", "e"]).await;
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(!text.contains("\"mine\"") && text.contains("KP_SPLIT"), "{text}");
+    let (code, _, err) = h.cli(&["undo-kill"]).await;
+    assert_eq!(code, 0, "{err}");
+    let (_, out, _) = h.cli(&["show-environment", "-t", &format!("%{id}"), "KP_BOTH"]).await;
+    assert_eq!(out.trim(), "KP_BOTH=mine");
+    h.cli(&["kill-server"]).await;
+}
+
 /// A WSL pane runs the user's own shell with keepane's hook: it says when
 /// it is at its prompt, knows its pane (`KEEPANE_PANE` inside WSL), has
 /// `set-environment`'s table from the start and takes a change at its next

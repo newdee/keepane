@@ -276,7 +276,7 @@ impl Server {
         };
         let argv = vec![exe.to_string_lossy().into_owned(), "link".into(), "watch".into(), target];
         let name = self.watch_label_of(&argv).unwrap_or_else(|| format!("%{pane}@{addr}"));
-        if let Err(e) = self.new_window(sid, Some(name), None, &argv) {
+        if let Err(e) = self.new_window(sid, Some(name), None, &argv, &[]) {
             self.message(cid, &e);
         }
     }
@@ -312,7 +312,7 @@ impl Server {
         let argv: Vec<String> = std::iter::once(exe.to_string_lossy().into_owned()).chain(tail).collect();
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
         let name = session.map_or_else(|| host.to_string(), |s| format!("{host}/{s}"));
-        if let Err(e) = self.new_window(sid, Some(name), None, &argv) {
+        if let Err(e) = self.new_window(sid, Some(name), None, &argv, &[]) {
             self.message(cid, &e);
         }
     }

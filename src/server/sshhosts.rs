@@ -718,6 +718,7 @@ impl Server {
                 before: false,
                 full: false,
                 count: 1,
+                env: Vec::new(),
             }
         } else {
             crate::command::Cmd::NewWindow {
@@ -726,6 +727,7 @@ impl Server {
                 target: None,
                 argv: row.argv,
                 detached: false,
+                env: Vec::new(),
             }
         };
         let out = self.exec(cmd, Some(cid));
@@ -767,6 +769,7 @@ impl Server {
             target: None,
             argv: f.argv.clone(),
             detached: false,
+            env: Vec::new(),
         };
         let entries = vec![item("connect again", "r", again), item("close", "q", Cmd::RefreshClient { pan: None })];
         let title = format!("ssh to {} failed (exit {})", if f.host.is_empty() { "?" } else { &f.host }, f.code);

@@ -1707,8 +1707,27 @@ mod tests {
         s.mirror_apply(KEY, change(12, zoomed)).unwrap();
         assert_eq!(s.session(sid).unwrap().windows[0].active, p4);
         // Nothing is added to it from here, however it is asked.
-        assert!(s.new_window(sid, None, None, &[]).unwrap_err().contains("only that machine can"));
-        assert!(s.split_pane(sid, 0, p1, true, None, &[], false, false).unwrap_err().contains("only that machine can"));
+        assert!(s.new_window(sid, None, None, &[], &[]).unwrap_err().contains("only that machine can"));
+        assert!(
+            s.split_pane(sid, 0, p1, true, None, &[], &[], false, false).unwrap_err().contains("only that machine can")
+        );
+        // A pane's own environment is not set or asked of a copy: kept
+        // where the pane runs, by a machine that may not know it yet.
+        for line in [
+            format!("set-environment -t %{p1} KP v"),
+            format!("show-environment -t %{p1}"),
+            format!("respawn-pane -k -t %{p1} -e KP=v"),
+            format!("split-window -t %{p1} -e KP=v"),
+        ] {
+            let cmd = crate::command::parse_line(&line).unwrap().unwrap();
+            match s.exec(cmd, None) {
+                Outcome::Error(e) => assert!(e.contains("only that machine can"), "{line}: {e}"),
+                _ => panic!("{line}: not refused"),
+            }
+        }
+        let e = s.set_pane_environment(p1, "KP".into(), Some("v".into())).unwrap_err();
+        assert!(e.contains("another machine"), "{e}");
+        assert!(s.find_pane(p1).unwrap().own_env.is_empty());
     }
 
     /// A machine that says no (or is away): what is typed into its copy

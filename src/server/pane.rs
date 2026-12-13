@@ -773,6 +773,10 @@ pub struct Pane {
     /// gives what that pane ran. None for a pane that is not an interactive
     /// PowerShell.
     pub shell_history: Option<String>,
+    /// Its own environment (`set-environment -t`, `-e` where it was made),
+    /// over `set-environment`'s table; a none takes the name away in it.
+    /// It lives as long as the pane: killed, it goes; resumed, it comes back.
+    pub own_env: Vec<EnvVar>,
     /// What changed in its terminal since the server last looked: for the
     /// journal (`super::journal`), which another machine copies it from.
     pub changes: super::journal::PaneChanges,
@@ -1190,6 +1194,7 @@ impl Pane {
             delivered_text: None,
             settle: false,
             shell_history: None,
+            own_env: Vec::new(),
             changes: super::journal::PaneChanges::new(cols, rows),
             output_end: None,
             remote: None,
@@ -1276,6 +1281,7 @@ impl Pane {
             delivered_text: None,
             settle: false,
             shell_history: None,
+            own_env: Vec::new(),
             changes: super::journal::PaneChanges::new(cols, rows),
             output_end: None,
             remote: Some(remote),
@@ -1534,6 +1540,7 @@ impl Pane {
         // The same shell history file, name, mode, inbox and maker: it is
         // the same pane.
         self.shell_history = old.shell_history.clone();
+        self.own_env = std::mem::take(&mut old.own_env);
         self.actor = std::mem::take(&mut old.actor);
         let unfinished = self.actor.restarted();
         drop(old);

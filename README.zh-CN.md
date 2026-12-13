@@ -1069,7 +1069,16 @@ set-environment -u GOPROXY                    # 再去掉
 set-environment -u NO_COLOR                   # 服务器启动时就带着的，也能去掉
 ```
 
-`prefix e` 用彩色显示：先是 `set-environment` 设的变量，再是 keepane 自己在每个 pane 里设的（`KEEPANE`、这个 pane 自己的 `KEEPANE_PANE`、带 keepane 目录的 `PATH` 等），以及去掉了哪些名字。脚本用 `keepane show-environment` 拿到普通的 `名字=值` 行。
+一个 pane 也可以有自己的变量：`set-environment -t PANE 名字 值`（`-u` 只在这个 pane 里去掉），或者在建 pane 时用 `-e 名字=值`（`new-session`、`new-window`、`split-window`、`respawn-pane`）。它们优先于那张表，同样在下一次提示符时进到这个 pane 的 shell，和 pane 一起保存，`resume` 时随 pane 恢复，pane 被关掉就没了。`show-environment -t PANE` 列出它们。
+
+```tmux
+split-window -e AWS_PROFILE=staging          # 这个 pane 用 staging
+set-environment -t %3 AWS_PROFILE prod       # 那个 pane 用 prod，从下一次提示符起
+```
+
+shell 自己设的（`export`、`$env:`、`source` 进来的文件）属于 shell 自己：keepane 看不到，也不保存。看起来像密钥的值（名字里有 `KEY`、`TOKEN`、`SECRET`、`PASSWORD`，或者值像 `sk-...`）照样保存，keepane 会提示：文件里是明文（Unix 上只有你能读）。这类值最好放在 shell 的启动文件或密码管理器里。
+
+`prefix e` 用彩色显示：先是 `set-environment` 设的变量，再是 keepane 自己在每个 pane 里设的（`KEEPANE`、这个 pane 自己的 `KEEPANE_PANE`、带 keepane 目录的 `PATH` 等），去掉了哪些名字，以及当前 pane 自己的变量。脚本用 `keepane show-environment` 拿到普通的 `名字=值` 行。
 
 所有窗口和 pane 命令都支持 tmux 风格的 `-t`：`session`、`session:window`、`:window`、`session:window.pane`，窗口那一段可以是编号、名字、`+`、`-` 或 `!`。`%N` 是按编号指定 pane（`list-panes` 里显示的那个），别的 pane 增减时它指的还是同一个；`list-panes -F` 按格式串逐个 pane 输出。
 

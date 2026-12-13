@@ -1157,11 +1157,20 @@ impl Server {
                 argv,
                 attach_existing: false,
                 size: (None, None),
+                env: Vec::new(),
             },
-            "window" => Cmd::NewWindow { name: None, cwd, target, argv, detached: true },
-            _ => {
-                Cmd::SplitWindow { horizontal, cwd, target, argv, detached: true, before: false, full: false, count: 1 }
-            }
+            "window" => Cmd::NewWindow { name: None, cwd, target, argv, detached: true, env: Vec::new() },
+            _ => Cmd::SplitWindow {
+                horizontal,
+                cwd,
+                target,
+                argv,
+                detached: true,
+                before: false,
+                full: false,
+                count: 1,
+                env: Vec::new(),
+            },
         };
         let before = self.all_panes();
         if let Outcome::Error(e) = self.exec(inner, cid) {

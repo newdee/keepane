@@ -386,6 +386,8 @@ pub enum Cmd {
         /// `-x cols -y rows`: the size of a session made with `-d` (or from
         /// a script), which has no terminal to take it from.
         size: (Option<u16>, Option<u16>),
+        /// `-e NAME=value`: its first pane's own environment.
+        env: Vec<(String, String)>,
     },
     AttachSession {
         target: Option<Target>,
@@ -662,6 +664,8 @@ pub enum Cmd {
         argv: Vec<String>,
         /// `-d`: do not make the new window current.
         detached: bool,
+        /// `-e NAME=value`: its pane's own environment.
+        env: Vec<(String, String)>,
     },
     KillWindow {
         target: Option<Target>,
@@ -709,6 +713,8 @@ pub enum Cmd {
         /// `-N count` (keepane's own): make that many new panes and tile the
         /// window. 1 is an ordinary split.
         count: u16,
+        /// `-e NAME=value`: each new pane's own environment.
+        env: Vec<(String, String)>,
     },
     KillPane {
         target: Option<Target>,
@@ -1299,14 +1305,18 @@ pub enum Cmd {
         clear: bool,
         kind: Option<&'static str>,
     },
-    /// `set-environment [-r] name [value]`: the environment new panes get.
+    /// `set-environment [-u] [-t pane] name [value]`: the environment new
+    /// panes get, or (`-t`) one pane's own.
     SetEnvironment {
         name: String,
         value: Option<String>,
         remove: bool,
+        target: Option<Target>,
     },
+    /// `show-environment [-t pane] [name]`: the table, or one pane's own.
     ShowEnvironment {
         name: Option<String>,
+        target: Option<Target>,
     },
     /// `respawn-pane [-k] [-t] [command]` / `respawn-window`: start the
     /// command again in a pane that has exited (or, with `-k`, in a live one).
@@ -1316,6 +1326,8 @@ pub enum Cmd {
         argv: Vec<String>,
         /// Every pane of the window instead of one.
         window: bool,
+        /// `-e NAME=value`: added to each pane's own environment first.
+        env: Vec<(String, String)>,
     },
     ListKeys,
     /// `choose-tree [-s|-w]`: interactive session/window picker (tmux
@@ -1427,7 +1439,7 @@ pub enum Cmd {
 impl fmt::Display for Cmd {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Cmd::NewSession { name, window_name, cwd, detached, argv, attach_existing, size } => {
+            Cmd::NewSession { name, window_name, cwd, detached, argv, attach_existing, size, env } => {
                 f.write_str("new-session")?;
                 if let Some(n) = name {
                     write!(f, " -s {}", quote(n))?;
@@ -1450,6 +1462,7 @@ impl fmt::Display for Cmd {
                 if let Some(y) = size.1 {
                     write!(f, " -y {y}")?;
                 }
+                fmt_env(f, env)?;
                 for a in argv {
                     write!(f, " {}", quote(a))?;
                 }
@@ -1477,10 +1490,14 @@ impl fmt::Display for Cmd {
                 }
                 Ok(())
             }
-            Cmd::SetEnvironment { name, value, remove } => {
-                f.write_str("set-environment -g")?;
+            Cmd::SetEnvironment { name, value, remove, target } => {
+                f.write_str("set-environment")?;
+                match target {
+                    Some(_) => fmt_target(f, target)?,
+                    None => f.write_str(" -g")?,
+                }
                 if *remove {
-                    f.write_str(" -r")?;
+                    f.write_str(" -u")?;
                 }
                 write!(f, " {}", quote(name))?;
                 if let Some(v) = value {
@@ -1488,19 +1505,24 @@ impl fmt::Display for Cmd {
                 }
                 Ok(())
             }
-            Cmd::ShowEnvironment { name } => {
-                f.write_str("show-environment -g")?;
+            Cmd::ShowEnvironment { name, target } => {
+                f.write_str("show-environment")?;
+                match target {
+                    Some(_) => fmt_target(f, target)?,
+                    None => f.write_str(" -g")?,
+                }
                 if let Some(n) = name {
                     write!(f, " {}", quote(n))?;
                 }
                 Ok(())
             }
-            Cmd::RespawnPane { target, kill, argv, window } => {
+            Cmd::RespawnPane { target, kill, argv, window, env } => {
                 f.write_str(if *window { "respawn-window" } else { "respawn-pane" })?;
                 if *kill {
                     f.write_str(" -k")?;
                 }
                 fmt_target(f, target)?;
+                fmt_env(f, env)?;
                 for a in argv {
                     write!(f, " {}", quote(a))?;
                 }
@@ -1815,7 +1837,7 @@ impl fmt::Display for Cmd {
                 fmt_target(f, target)?;
                 write!(f, " {}", quote(name))
             }
-            Cmd::NewWindow { name, cwd, target, argv, detached } => {
+            Cmd::NewWindow { name, cwd, target, argv, detached, env } => {
                 f.write_str("new-window")?;
                 if *detached {
                     f.write_str(" -d")?;
@@ -1827,6 +1849,7 @@ impl fmt::Display for Cmd {
                     write!(f, " -c {}", quote(c))?;
                 }
                 fmt_target(f, target)?;
+                fmt_env(f, env)?;
                 for a in argv {
                     write!(f, " {}", quote(a))?;
                 }
@@ -1878,7 +1901,7 @@ impl fmt::Display for Cmd {
                 f.write_str("last-window")?;
                 fmt_target(f, target)
             }
-            Cmd::SplitWindow { horizontal, cwd, target, argv, detached, before, full, count } => {
+            Cmd::SplitWindow { horizontal, cwd, target, argv, detached, before, full, count, env } => {
                 f.write_str("split-window")?;
                 f.write_str(if *horizontal { " -h" } else { " -v" })?;
                 if *count > 1 {
@@ -1897,6 +1920,7 @@ impl fmt::Display for Cmd {
                     write!(f, " -c {}", quote(c))?;
                 }
                 fmt_target(f, target)?;
+                fmt_env(f, env)?;
                 for a in argv {
                     write!(f, " {}", quote(a))?;
                 }
@@ -2833,6 +2857,22 @@ fn fmt_target(f: &mut fmt::Formatter<'_>, t: &Option<Target>) -> fmt::Result {
     Ok(())
 }
 
+/// `-e NAME=value` for each.
+fn fmt_env(f: &mut fmt::Formatter<'_>, env: &[(String, String)]) -> fmt::Result {
+    for (k, v) in env {
+        write!(f, " -e {}", quote(&format!("{k}={v}")))?;
+    }
+    Ok(())
+}
+
+/// `-e`'s `NAME=value`: a name no environment can refuse, and a value.
+fn env_arg(cmd: &str, word: &str) -> Result<(String, String), String> {
+    match word.split_once('=') {
+        Some((k, v)) if !k.is_empty() && !k.contains('\0') && !v.contains('\0') => Ok((k.into(), v.into())),
+        _ => Err(format!("{cmd}: -e wants NAME=value, not '{word}'")),
+    }
+}
+
 /// Quote a word for the command language if it needs it.
 /// `line` as it may be kept (a log, the event log, prompt history): a
 /// secret option's value (`config::SECRETS`) shown as `(set)`, the rest as
@@ -2846,10 +2886,36 @@ pub fn redact_secrets(line: &str) -> String {
         crate::config::resolve_name(n).is_ok_and(|n| SECRETS.contains(&n.as_str()))
             || crate::config::option_candidates(n).iter().any(|c| SECRETS.contains(c))
     };
+    // An environment variable that looks like a secret (`looks_secret`).
+    let hide = |env: &mut Vec<(String, String)>| {
+        let mut hid = false;
+        for (k, v) in env.iter_mut() {
+            if crate::server::looks_secret(k, v) {
+                *v = SECRET_SHOWN.into();
+                hid = true;
+            }
+        }
+        hid
+    };
     let one = |part: &str| -> Option<String> {
         match parse_line(part.trim()) {
             Ok(Some(Cmd::SetOption { name, append, target, .. })) if SECRETS.contains(&name.as_str()) => {
                 Some(Cmd::SetOption { name, value: SECRET_SHOWN.into(), append, target }.to_string())
+            }
+            Ok(Some(Cmd::SetEnvironment { name, value: Some(v), remove: false, target }))
+                if crate::server::looks_secret(&name, &v) =>
+            {
+                Some(Cmd::SetEnvironment { name, value: Some(SECRET_SHOWN.into()), remove: false, target }.to_string())
+            }
+            Ok(Some(mut cmd)) => {
+                let hid = match &mut cmd {
+                    Cmd::NewSession { env, .. }
+                    | Cmd::NewWindow { env, .. }
+                    | Cmd::SplitWindow { env, .. }
+                    | Cmd::RespawnPane { env, .. } => hide(env),
+                    _ => false,
+                };
+                hid.then(|| cmd.to_string())
             }
             Ok(_) => None,
             // Not a command as written (an open quote...): everything after
@@ -3540,8 +3606,8 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("load-plugin", &[]),
     ("move-pane", &["-h", "-v", "-b", "-d", "-s", "-t"]),
     ("move-window", &["-s", "-t"]),
-    ("new-session", &["-d", "-s", "-n", "-c", "-A", "-x", "-y"]),
-    ("new-window", &["-d", "-n", "-c", "-t", "-a"]),
+    ("new-session", &["-d", "-s", "-n", "-c", "-A", "-x", "-y", "-e"]),
+    ("new-window", &["-d", "-n", "-c", "-t", "-a", "-e"]),
     ("next-layout", &["-t"]),
     ("next-window", &["-a", "-t"]),
     ("notify", &["-T"]),
@@ -3552,8 +3618,8 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("previous-window", &["-a", "-t"]),
     ("record", &["-t"]),
     ("refresh-client", &["-U", "-D", "-L", "-R", "-S", "-C", "-t"]),
-    ("respawn-pane", &["-k", "-t", "-c"]),
-    ("respawn-window", &["-k", "-t", "-c"]),
+    ("respawn-pane", &["-k", "-t", "-c", "-e"]),
+    ("respawn-window", &["-k", "-t", "-c", "-e"]),
     ("rotate-window", &["-D", "-U", "-t"]),
     ("rename-session", &["-t"]),
     ("rename-window", &["-t"]),
@@ -3571,19 +3637,19 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("send-prefix", &["-t"]),
     ("set-buffer", &["-b", "-a"]),
     ("set-cwd", &["-t"]),
-    ("set-environment", &["-g", "-u"]),
+    ("set-environment", &["-g", "-u", "-t"]),
     ("set-hook", &["-g", "-u"]),
     ("set-option", &["-g", "-a", "-u", "-w", "-s", "-t"]),
     ("set-window-option", &["-g", "-a", "-u", "-t"]),
     ("show-buffer", &["-b"]),
-    ("show-environment", &["-g"]),
+    ("show-environment", &["-g", "-t"]),
     ("show-hooks", &["-g"]),
     ("show-messages", &[]),
     ("show-options", &["-g", "-v", "-q", "-w", "-s"]),
     ("show-prompt-history", &["-T"]),
     ("show-window-options", &["-g", "-v"]),
     ("source-file", &["-q"]),
-    ("split-window", &["-h", "-v", "-b", "-d", "-f", "-c", "-t", "-N"]),
+    ("split-window", &["-h", "-v", "-b", "-d", "-f", "-c", "-t", "-N", "-e"]),
     ("start-server", &[]),
     ("swap-pane", &["-U", "-D", "-d", "-s", "-t"]),
     ("swap-window", &["-d", "-s", "-t"]),
@@ -3859,6 +3925,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             let (mut name, mut window_name, mut cwd, mut detached, mut attach_existing) =
                 (None, None, None, false, false);
             let mut size = (None, None);
+            let mut env = Vec::new();
             // Small enough to be a mistake rather than a wish.
             let dim = |flag: &str, v: &str, min: u16| -> Result<u16, String> {
                 match v.parse::<u16>() {
@@ -3879,10 +3946,11 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                     }
                     "-x" => size.0 = Some(dim("-x", a.value("-x")?, 10)?),
                     "-y" => size.1 = Some(dim("-y", a.value("-y")?, 3)?),
+                    "-e" => env.push(env_arg(n, a.value("-e")?)?),
                     f => return Err(bad_flag(n, f)),
                 }
             }
-            Cmd::NewSession { name, window_name, cwd, detached, argv: a.rest(), attach_existing, size }
+            Cmd::NewSession { name, window_name, cwd, detached, argv: a.rest(), attach_existing, size, env }
         }
         "attach-session" => {
             let (mut target, mut detach_others) = (None, false);
@@ -3936,13 +4004,19 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             Cmd::PromptHistory { clear: n == "clear-prompt-history", kind }
         }
         "set-environment" => {
-            let mut remove = false;
+            let (mut remove, mut global, mut target) = (false, false, None);
             while a.is_flag() {
                 match a.next().unwrap() {
                     "-r" | "-u" => remove = true,
-                    "-g" | "-h" => {}
+                    "-g" => global = true,
+                    "-h" => {}
+                    // A pane: keepane has no session environment.
+                    "-t" => target = Some(Target::parse(a.value("-t")?)),
                     f => return Err(bad_flag(n, f)),
                 }
+            }
+            if global && target.is_some() {
+                return Err("set-environment: -g (every pane) or -t (one pane), not both".into());
             }
             let name = a.next().ok_or("set-environment: name required")?.to_string();
             // What no environment can hold as a name.
@@ -3951,29 +4025,33 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             }
             let rest = a.rest();
             let value = if rest.is_empty() { None } else { Some(rest.join(" ")) };
-            Cmd::SetEnvironment { name, value, remove }
+            Cmd::SetEnvironment { name, value, remove, target }
         }
         "show-environment" => {
+            let mut target = None;
             while a.is_flag() {
-                a.next();
+                if a.next() == Some("-t") {
+                    target = Some(Target::parse(a.value("-t")?));
+                }
             }
             let name = a.next().map(str::to_string);
             a.none_left(n)?;
-            Cmd::ShowEnvironment { name }
+            Cmd::ShowEnvironment { name, target }
         }
         "respawn-pane" | "respawn-window" => {
-            let (mut kill, mut target) = (false, None);
+            let (mut kill, mut target, mut env) = (false, None, Vec::new());
             while a.is_flag() {
                 match a.next().unwrap() {
                     "-k" => kill = true,
                     "-t" => target = Some(Target::parse(a.value("-t")?)),
-                    "-c" | "-e" => {
+                    "-e" => env.push(env_arg(n, a.value("-e")?)?),
+                    "-c" => {
                         a.value("-c")?;
                     }
                     f => return Err(bad_flag(n, f)),
                 }
             }
-            Cmd::RespawnPane { target, kill, argv: a.rest(), window: n == "respawn-window" }
+            Cmd::RespawnPane { target, kill, argv: a.rest(), window: n == "respawn-window", env }
         }
         "list-sessions" => {
             a.none_left(n)?;
@@ -4549,17 +4627,19 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
         }
         "new-window" => {
             let (mut name, mut cwd, mut target, mut detached) = (None, None, None, false);
+            let mut env = Vec::new();
             while a.is_flag() {
                 match a.next().unwrap() {
                     "-n" => name = Some(a.value("-n")?.to_string()),
                     "-c" => cwd = Some(a.value("-c")?.to_string()),
                     "-t" => target = Some(Target::parse(a.value("-t")?)),
                     "-d" => detached = true,
+                    "-e" => env.push(env_arg(n, a.value("-e")?)?),
                     "-a" => {} // windows are always appended at the end
                     f => return Err(bad_flag(n, f)),
                 }
             }
-            Cmd::NewWindow { name, cwd, target, argv: a.rest(), detached }
+            Cmd::NewWindow { name, cwd, target, argv: a.rest(), detached, env }
         }
         "select-window" => {
             let mut target = None;
@@ -4610,6 +4690,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             let (mut horizontal, mut cwd, mut target) = (false, None, None);
             let (mut detached, mut before, mut full) = (false, false, false);
             let mut count: u16 = 1;
+            let mut env = Vec::new();
             while a.is_flag() {
                 let flag = a.next().unwrap();
                 // Allow tmux-style combined single-letter flags: -hd, -bf, ...
@@ -4633,6 +4714,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                     "-d" => detached = true,
                     "-b" => before = true,
                     "-f" => full = true,
+                    "-e" => env.push(env_arg(n, a.value("-e")?)?),
                     "-N" => {
                         let v = a.value("-N")?;
                         count =
@@ -4643,7 +4725,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                     f => return Err(bad_flag(n, f)),
                 }
             }
-            Cmd::SplitWindow { horizontal, cwd, target, argv: a.rest(), detached, before, full, count }
+            Cmd::SplitWindow { horizontal, cwd, target, argv: a.rest(), detached, before, full, count, env }
         }
         "select-pane" => {
             let mut sel = None;
@@ -6442,6 +6524,7 @@ mod tests {
                 argv: vec!["wsl.exe".into(), "-d".into(), "Ubuntu".into()],
                 attach_existing: false,
                 size: (None, None),
+                env: Vec::new(),
             }
         );
         assert_eq!(
@@ -6454,6 +6537,7 @@ mod tests {
                 argv: vec![],
                 attach_existing: false,
                 size: (None, None),
+                env: Vec::new(),
             }
         );
         assert!(matches!(p("new -A -s x"), Cmd::NewSession { attach_existing: true, detached: false, .. }));
@@ -6599,7 +6683,7 @@ mod tests {
         assert_eq!(common_prefix(["abc"]), "abc");
         assert_eq!(common_prefix(["abc", "xyz"]), "");
         assert_eq!(common_prefix(std::iter::empty::<&str>()), "");
-        assert_eq!(flags_of("split-window").len(), 8);
+        assert_eq!(flags_of("split-window").len(), 9);
         assert!(flags_of("nope").is_empty());
     }
 
@@ -6657,7 +6741,8 @@ mod tests {
                 detached: false,
                 before: false,
                 full: false,
-                count: 1
+                count: 1,
+                env: Vec::new()
             }
         );
         assert!(matches!(p("splitw -N 3 -d"), Cmd::SplitWindow { count: 3, detached: true, .. }));
@@ -7000,6 +7085,7 @@ mod tests {
                 before: false,
                 full: false,
                 count: 1,
+                env: Vec::new(),
             })
         );
         assert!(items[1].cmd.is_none() && items[1].name.is_empty(), "the separator: {:?}", items[1]);
@@ -7041,7 +7127,53 @@ mod tests {
 
         assert!(parse_line("set-environment A=B c").unwrap_err().contains("bad name"));
         assert!(parse_line("set-environment '' c").unwrap_err().contains("bad name"));
-        assert_eq!(p("setenv -u X"), Cmd::SetEnvironment { name: "X".into(), value: None, remove: true });
+        assert_eq!(p("setenv -u X"), Cmd::SetEnvironment { name: "X".into(), value: None, remove: true, target: None });
+        // -t: one pane's own; not with -g. Written back as read.
+        let one = p("set-environment -t %3 KP a b");
+        assert_eq!(
+            one,
+            Cmd::SetEnvironment {
+                name: "KP".into(),
+                value: Some("a b".into()),
+                remove: false,
+                target: Some(Target::parse("%3"))
+            }
+        );
+        assert!(parse_line("set-environment -g -t %3 KP v").unwrap_err().contains("not both"));
+        for line in
+            ["set-environment -t %3 KP v", "set-environment -t %3 -u KP", "setenv -g KP v", "show-environment -t dev"]
+        {
+            let c = p(line);
+            assert_eq!(p(&c.to_string()), c, "{line}");
+        }
+        assert_eq!(
+            p("showenv -t dev X"),
+            Cmd::ShowEnvironment { name: Some("X".into()), target: Some(Target::parse("dev")) }
+        );
+        assert_eq!(p("showenv -g"), Cmd::ShowEnvironment { name: None, target: None });
+        // -e NAME=value where a pane is made (and respawned): the value may
+        // hold '=' and spaces; a word without '=' or with no name is refused.
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert!(
+            matches!(p("new -d -e A=1 -e B=x=y"), Cmd::NewSession { env, .. } if env == [kv("A", "1"), kv("B", "x=y")])
+        );
+        assert!(
+            matches!(p("neww -e 'A=a b' vim"), Cmd::NewWindow { env, argv, .. } if env == [kv("A", "a b")] && argv == ["vim"])
+        );
+        assert!(
+            matches!(p("splitw -h -e A= -d"), Cmd::SplitWindow { env, detached: true, .. } if env == [kv("A", "")])
+        );
+        assert!(matches!(p("respawnw -k -e A=1"), Cmd::RespawnPane { env, window: true, .. } if env == [kv("A", "1")]));
+        for line in
+            ["new -d -e A=1 -e 'B=x y' sh", "neww -d -e A=1", "splitw -h -e A=1 -t %2 vim", "respawnp -k -e A=1"]
+        {
+            let c = p(line);
+            assert_eq!(p(&c.to_string()), c, "{line}");
+        }
+        for bad in ["neww -e A", "neww -e =1", "splitw -e", "new -e noequals", "respawnp -e ''"] {
+            let e = parse_line(bad).unwrap_err();
+            assert!(e.contains("-e") && (e.contains("NAME=value") || e.contains("value")), "{bad}: {e}");
+        }
 
         let w = p("wait-output -t dev -i -w 2m Listening 'ready in'");
         assert_eq!(
@@ -7265,14 +7397,26 @@ mod tests {
             ("set -g feishu-app-secret \"abc123", "set -g feishu-app-secret (set)"),
             // Ambiguous (feishu-app-id or -secret): refused, but kept without it.
             ("set -g feishu-app abc123", "set -g feishu-app (set)"),
+            // An environment variable that looks like a secret, the table's
+            // or a pane's, or given where a pane is made.
+            ("setenv GITHUB_TOKEN abc123", "set-environment -g GITHUB_TOKEN (set)"),
+            ("set-environment -t %3 MY_PASS \"a b c\"", "set-environment -t %3 MY_PASS (set)"),
+            ("neww -e EDITOR=vim -e API_KEY=abc123 vim", "new-window -e EDITOR=vim -e API_KEY=(set) vim"),
+            ("splitw -e DB=postgres://u:abc123@h/db", "split-window -v -e DB=(set)"),
         ] {
             let kept = redact_secrets(line);
             assert_eq!(kept, want, "{line}");
             assert!(!kept.contains("abc123") && !kept.contains("a b c"), "{line}");
         }
-        for line in
-            ["set -g mouse on", "set -g feishu-app-id cli_x", "send-message --to %1 feishu-app-secret abc", "x \"y"]
-        {
+        for line in [
+            "set -g mouse on",
+            "set -g feishu-app-id cli_x",
+            "send-message --to %1 feishu-app-secret abc",
+            "x \"y",
+            "setenv EDITOR vim",
+            "setenv -u GITHUB_TOKEN",
+            "neww -e EDITOR=vim",
+        ] {
             assert_eq!(redact_secrets(line), line, "no secret set: as it was");
         }
     }

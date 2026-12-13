@@ -22,8 +22,9 @@ pub(super) struct EnvState {
     /// milliseconds, so what a script left by an earlier server says is
     /// older than any pane of this one.
     seq: u64,
-    /// Each name's last change: its number, and the value (none: unset).
-    changes: Vec<(String, u64, Option<String>)>,
+    /// Each name's last change, the table's (no pane) and each pane's own
+    /// (`set-environment -t`): its number, and the value (none: unset).
+    changes: Vec<(Option<PaneId>, String, u64, Option<String>)>,
     /// Where the scripts go: every place a pane was told of (the sessions
     /// directory can change while panes run).
     stems: RefCell<Vec<PathBuf>>,
@@ -47,6 +48,100 @@ impl Default for EnvState {
             unset: Vec::new(),
         }
     }
+}
+
+/// Which shells take a change: every pane's but those with a value of their
+/// own for the name (which wins), or one pane's (its own value).
+#[derive(Clone, Debug, PartialEq)]
+enum Who {
+    Every { but: Vec<PaneId> },
+    Pane(PaneId),
+}
+
+/// One change as the scripts say it: who takes it, the name, its number,
+/// and the value (none: unset).
+#[derive(Clone, Debug, PartialEq)]
+struct Line {
+    who: Who,
+    name: String,
+    n: u64,
+    value: Option<String>,
+}
+
+/// Whether a variable looks like a secret: a word of its name says so (a
+/// word: `KEYBOARD` is none), or its value starts as a service's key does,
+/// or is an address with a password in it. A guess, for a warning and for
+/// what is written down of a command: a name it misses is kept as any is.
+pub(crate) fn looks_secret(name: &str, value: &str) -> bool {
+    const WORDS: &[&str] =
+        &["KEY", "KEYS", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "CREDENTIAL", "CREDENTIALS"];
+    // A key's start, and the shortest a key that starts so is.
+    const STARTS: &[&str] = &[
+        "sk-",
+        "sk_live_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+        "AIza",
+        "hf_",
+    ];
+    const KEY_LEN: usize = 16;
+    let upper = name.to_ascii_uppercase();
+    if upper.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w)) {
+        return true;
+    }
+    if value.len() >= KEY_LEN && STARTS.iter().any(|s| value.starts_with(s)) {
+        return true;
+    }
+    // `scheme://user:password@host/...`
+    value.split_once("://").is_some_and(|(_, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        authority.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'))
+    })
+}
+
+/// What a command that set `name` to a secret-looking value says: it is
+/// kept, as plain text, where.
+pub(super) fn secret_warning(name: &str, file: &Path) -> String {
+    format!(
+        "{name} looks like a secret: it is kept as plain text in {}; \
+         to keep it out of files, set it in your shell's startup file or a password manager instead",
+        file.display()
+    )
+}
+
+/// `-e`'s `NAME=value`s as a pane's own environment: each name once, with
+/// its last value.
+pub(super) fn own_env(pairs: &[(String, String)]) -> Vec<super::pane::EnvVar> {
+    let mut env: Vec<super::pane::EnvVar> = Vec::new();
+    for (k, v) in pairs {
+        env.retain(|(n, _)| !same_name(n, k));
+        env.push((k.clone(), Some(v.clone())));
+    }
+    env
+}
+
+/// Write `text` to `path` so that only its owner may read it: on Unix the
+/// file is 0600; on Windows it takes its folder's permissions, which under
+/// the user's own profile (where keepane keeps its files) are the user's.
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        // A file left from before (`mode` is for a new one only).
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text)
 }
 
 /// Whether two names are one variable: on Windows any case is.
@@ -79,8 +174,9 @@ fn with_ext(stem: &Path, ext: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// The PowerShell script: each change a shell has not had yet.
-fn ps_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
+/// The PowerShell script: each change a shell has not had yet, that is
+/// its pane's to take.
+fn ps_script(changes: &[Line], seq: u64) -> String {
     // In single quotes PowerShell ends a string at any of these, so each is
     // doubled.
     let quote = |s: &str| {
@@ -98,7 +194,7 @@ fn ps_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
         "# keepane: set-environment's changes, read by the prompt hook. Do not edit.\n\
          $__keepane_s = [int64]0; [void][int64]::TryParse(\"$env:KEEPANE_ENV_SEQ\", [ref]$__keepane_s)\n",
     );
-    for (name, n, value) in changes {
+    for Line { who, name, n, value } in changes {
         let what = match value {
             Some(v) => {
                 let name: String = name
@@ -109,7 +205,15 @@ fn ps_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
             }
             None => format!("Remove-Item -LiteralPath {} -ErrorAction Ignore", quote(&format!("Env:{name}"))),
         };
-        out.push_str(&format!("if ($__keepane_s -lt {n}) {{ {what} }}\n"));
+        let whose = match who {
+            Who::Pane(p) => format!(" -and $env:KEEPANE_PANE -eq '{p}'"),
+            Who::Every { but } if but.is_empty() => String::new(),
+            Who::Every { but } => {
+                let but: Vec<String> = but.iter().map(|p| format!("'{p}'")).collect();
+                format!(" -and @({}) -notcontains $env:KEEPANE_PANE", but.join(","))
+            }
+        };
+        out.push_str(&format!("if ($__keepane_s -lt {n}{whose}) {{ {what} }}\n"));
     }
     out.push_str(&format!("if ($__keepane_s -lt {seq}) {{ $env:KEEPANE_ENV_SEQ = '{seq}' }}\n"));
     out.push_str("Remove-Variable __keepane_s\n");
@@ -118,13 +222,13 @@ fn ps_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
 
 /// The POSIX shell script (bash, zsh): the same. A name a shell cannot
 /// export is left out.
-fn sh_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
+fn sh_script(changes: &[Line], seq: u64) -> String {
     let mut out = String::from(
         "# keepane: set-environment's changes, read by the prompt hook. Do not edit.\n\
          __keepane_s=${KEEPANE_ENV_SEQ:-0}\n\
          case $__keepane_s in ''|*[!0-9]*) __keepane_s=0 ;; esac\n",
     );
-    for (name, n, value) in changes {
+    for Line { who, name, n, value } in changes {
         if !sh_name(name) {
             out.push_str(&format!("# {}: not a name a shell can export\n", name.replace('\n', " ")));
             continue;
@@ -133,7 +237,11 @@ fn sh_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
             Some(v) => format!("export {name}='{}'", v.replace('\'', "'\\''")),
             None => format!("unset {name}"),
         };
-        out.push_str(&format!("if [ \"$__keepane_s\" -lt {n} ]; then {what}; fi\n"));
+        let whose: String = match who {
+            Who::Pane(p) => format!(" && [ \"$KEEPANE_PANE\" = {p} ]"),
+            Who::Every { but } => but.iter().map(|p| format!(" && [ \"$KEEPANE_PANE\" != {p} ]")).collect(),
+        };
+        out.push_str(&format!("if [ \"$__keepane_s\" -lt {n} ]{whose}; then {what}; fi\n"));
     }
     out.push_str(&format!("if [ \"$__keepane_s\" -lt {seq} ]; then export KEEPANE_ENV_SEQ={seq}; fi\n"));
     out.push_str("unset __keepane_s\n");
@@ -141,13 +249,13 @@ fn sh_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
 }
 
 /// fish's script: the same, in fish.
-fn fish_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
+fn fish_script(changes: &[Line], seq: u64) -> String {
     let mut out = String::from(
         "# keepane: set-environment's changes, read by the prompt hook. Do not edit.\n\
          set -l __keepane_s 0\n\
          string match -qr '^[0-9]+$' -- \"$KEEPANE_ENV_SEQ\"; and set __keepane_s $KEEPANE_ENV_SEQ\n",
     );
-    for (name, n, value) in changes {
+    for Line { who, name, n, value } in changes {
         if !sh_name(name) {
             out.push_str(&format!("# {}: not a name a shell can export\n", name.replace('\n', " ")));
             continue;
@@ -156,7 +264,11 @@ fn fish_script(changes: &[(String, u64, Option<String>)], seq: u64) -> String {
             Some(v) => format!("set -gx {name} {}", super::actor::fish_quote(v)),
             None => format!("set -e -g {name}"),
         };
-        out.push_str(&format!("if test $__keepane_s -lt {n}; {what}; end\n"));
+        let whose: String = match who {
+            Who::Pane(p) => format!("; and test \"$KEEPANE_PANE\" = {p}"),
+            Who::Every { but } => but.iter().map(|p| format!("; and test \"$KEEPANE_PANE\" != {p}")).collect(),
+        };
+        out.push_str(&format!("if test $__keepane_s -lt {n}{whose}; {what}; end\n"));
     }
     out.push_str(&format!("if test $__keepane_s -lt {seq}; set -gx KEEPANE_ENV_SEQ {seq}; end\n"));
     out
@@ -170,32 +282,117 @@ fn sh_name(name: &str) -> bool {
 
 /// Write `text` to `path` whole: through a file beside it, renamed over
 /// it, so a shell never reads half of it; straight in when the rename is
-/// refused (a shell holding the old one open).
+/// refused (a shell holding the old one open). Only its owner reads it:
+/// the values are in it.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = with_ext(path, ".tmp");
-    std::fs::write(&tmp, text)?;
+    write_private(&tmp, text)?;
     if std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
-        std::fs::write(path, text)?;
+        write_private(path, text)?;
     }
     Ok(())
 }
 
 impl Server {
+    /// A command's outcome with a warning (`set-environment`'s, `-e`'s)
+    /// said too: in the log and `show-messages` (a session attached at once
+    /// has no reply to say it in), and the reply when there was none.
+    pub(super) fn with_warning(&mut self, out: Outcome, warning: Option<String>) -> Outcome {
+        let Some(w) = warning else { return out };
+        log::warn!("{w}");
+        self.note_message(&w);
+        match out {
+            Outcome::Ok => Outcome::Text(w),
+            other => other,
+        }
+    }
+
     /// `set-environment`: `value` none unsets the name.
-    pub(super) fn set_environment(&mut self, name: String, value: Option<String>) {
+    /// What it says back: a warning when the value looks like a secret.
+    pub(super) fn set_environment(&mut self, name: String, value: Option<String>) -> Option<String> {
         self.env.retain(|(k, _)| !same_name(k, &name));
         self.env_state.unset.retain(|k| !same_name(k, &name));
         match &value {
             Some(v) => self.env.push((name.clone(), v.clone())),
             None => self.env_state.unset.push(name.clone()),
         }
+        let secret = value.as_deref().is_some_and(|v| looks_secret(&name, v));
+        let warning = secret.then(|| secret_warning(&name, &with_ext(&self.env_stem(), ".json")));
+        self.note_change(None, name, value);
+        self.save_environment();
+        warning
+    }
+
+    /// `set-environment -t` (and `-e` where a pane was made): pane `pid`'s
+    /// own value of `name`, or the name taken away in it. Its shell takes
+    /// it at its next prompt, as it does the table's; it is saved with the
+    /// pane. What it says back: a warning when the value looks like a secret.
+    pub(super) fn set_pane_environment(
+        &mut self,
+        pid: PaneId,
+        name: String,
+        value: Option<String>,
+    ) -> Result<Option<String>, String> {
+        let p = self.find_pane_mut(pid).ok_or("no such pane")?;
+        if p.remote.is_some() {
+            return Err(format!("%{pid} is a pane of another machine: only that machine can set its environment"));
+        }
+        p.own_env.retain(|(k, _)| !same_name(k, &name));
+        p.own_env.push((name.clone(), value.clone()));
+        let pair = value.clone().map(|v| [(name.clone(), v)]);
+        let warning = pair.and_then(|pair| self.own_env_warning(pid, &pair));
+        self.note_change(Some(pid), name, value);
+        self.autosave_changed();
+        Ok(warning)
+    }
+
+    /// What pane `pid` having `env` as its own says: a warning for each
+    /// value that looks like a secret (saved with the pane), none for none.
+    pub(super) fn own_env_warning(&self, pid: PaneId, env: &[(String, String)]) -> Option<String> {
+        let file = self
+            .session_of_pane(pid)
+            .and_then(|sid| self.session(sid))
+            .map_or_else(|| self.sessions_dir(), |s| crate::resurrect::file_for(&self.sessions_dir(), &s.name));
+        let said: Vec<String> =
+            env.iter().filter(|(k, v)| looks_secret(k, v)).map(|(k, _)| secret_warning(k, &file)).collect();
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
+
+    /// A change to the table (`pane` none) or to a pane's own: numbered,
+    /// each name's (and pane's) last one only, the scripts written again.
+    /// A pane gone takes its changes with it.
+    fn note_change(&mut self, pane: Option<PaneId>, name: String, value: Option<String>) {
+        let live = self.panes_own_env().into_iter().map(|(p, _)| p).collect::<Vec<_>>();
         let st = &mut self.env_state;
         st.seq += 1;
-        st.changes.retain(|(k, ..)| !same_name(k, &name));
-        st.changes.push((name, st.seq, value));
+        st.changes.retain(|(p, k, ..)| !(*p == pane && same_name(k, &name)) && p.is_none_or(|p| live.contains(&p)));
+        st.changes.push((pane, name, st.seq, value));
         self.write_env_scripts();
-        self.save_environment();
+    }
+
+    /// Each pane here and its own environment's names: in a window, or
+    /// killed and kept for `undo-kill` (its shell still reads the scripts).
+    fn panes_own_env(&self) -> Vec<(PaneId, Vec<String>)> {
+        let windows = self.sessions.iter().flat_map(|s| s.windows.iter()).flat_map(|w| w.panes.iter());
+        let killed = self.killed.iter().flat_map(|k| k.panes());
+        windows.chain(killed).map(|p| (p.id, p.own_env.iter().map(|(k, _)| k.clone()).collect())).collect()
+    }
+
+    /// The changes as the scripts say them: one of the table's is not for
+    /// a pane with a value of its own for the name.
+    fn script_lines(&self) -> Vec<Line> {
+        let own = self.panes_own_env();
+        let lines = self.env_state.changes.iter().map(|(pane, name, n, value)| {
+            let who = match pane {
+                Some(p) => Who::Pane(*p),
+                None => Who::Every {
+                    but: own.iter().filter(|(_, ks)| ks.iter().any(|k| same_name(k, name))).map(|(p, _)| *p).collect(),
+                },
+            };
+            Line { who, name: name.clone(), n: *n, value: value.clone() }
+        });
+        lines.collect()
     }
 
     /// What a pane is told besides the table: where its shell's hook reads
@@ -223,8 +420,8 @@ impl Server {
 
     fn write_env_scripts(&self) {
         let st = &self.env_state;
-        let (ps, sh, fish) =
-            (ps_script(&st.changes, st.seq), sh_script(&st.changes, st.seq), fish_script(&st.changes, st.seq));
+        let lines = self.script_lines();
+        let (ps, sh, fish) = (ps_script(&lines, st.seq), sh_script(&lines, st.seq), fish_script(&lines, st.seq));
         for stem in st.stems.borrow().iter() {
             if let Some(dir) = stem.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -308,11 +505,26 @@ impl Server {
         if self.env.is_empty() && self.env_state.unset.is_empty() {
             lines.push(vec![seg("  (none: set-environment NAME value adds one)", faint)]);
         }
+        let own = self.find_pane(pid).map(|p| p.own_env.clone()).unwrap_or_default();
+        let owns = |k: &str| own.iter().any(|(n, _)| same_name(n, k));
         for (k, v) in &self.env {
-            lines.push(var(k, v, ""));
+            lines.push(var(k, v, if owns(k) { "(this pane's own wins here)" } else { "" }));
         }
         for k in &self.env_state.unset {
             lines.push(vec![seg("  -", faint), seg(k, name), seg("   taken away (-u): no new pane gets it", faint)]);
+        }
+        if !own.is_empty() {
+            lines.push(Vec::new());
+            lines.push(vec![seg(&format!("this pane's own (set-environment -t %{pid})"), head)]);
+            lines.push(vec![seg("  over the table; kept with the pane, gone with it", faint)]);
+            for (k, v) in &own {
+                match v {
+                    Some(v) => lines.push(var(k, v, "")),
+                    None => {
+                        lines.push(vec![seg("  -", faint), seg(k, name), seg("   taken away (-u) in this pane", faint)])
+                    }
+                }
+            }
         }
         lines.push(Vec::new());
         lines.push(vec![seg("keepane sets in every pane", head)]);
@@ -329,7 +541,7 @@ impl Server {
                 "KEEPANE_ENV_SEQ" => "the last change its shell has had",
                 _ => "",
             };
-            let overridden = self.env.iter().any(|(n, _)| same_name(n, &k));
+            let overridden = self.env.iter().any(|(n, _)| same_name(n, &k)) || owns(&k);
             lines.push(var(&k, &v, if overridden { "(set-environment's value wins)" } else { note }));
         }
         lines.push(vec![
@@ -339,6 +551,27 @@ impl Server {
         ]);
         let text = lines.iter().map(|l| l.iter().map(|s| s.text.as_str()).collect::<String>()).collect();
         (text, lines)
+    }
+
+    /// `show-environment -t`: pane `pid`'s own environment as `NAME=value`
+    /// lines (`-NAME` for one taken away in it), or one name's.
+    pub(super) fn show_pane_environment(&self, pid: PaneId, name: Option<&str>) -> Outcome {
+        let Some(p) = self.find_pane(pid) else { return Outcome::Error("no such pane".into()) };
+        let line = |(k, v): &super::pane::EnvVar| match v {
+            Some(v) => format!("{k}={v}"),
+            None => format!("-{k}"),
+        };
+        let lines: Vec<String> = match name {
+            Some(n) => match p.own_env.iter().find(|(k, _)| same_name(k, n)) {
+                Some(e) => vec![line(e)],
+                None => return Outcome::Error(format!("unknown variable in %{pid}: {n}")),
+            },
+            None => p.own_env.iter().map(line).collect(),
+        };
+        if lines.is_empty() {
+            return Outcome::Text(format!("no variables set in %{pid}"));
+        }
+        Outcome::Text(lines.join("\n"))
     }
 
     /// `show-environment`: the table as `NAME=value` lines, or one name.
@@ -361,8 +594,11 @@ impl Server {
 mod tests {
     use super::*;
 
-    fn changes(list: &[(&str, u64, Option<&str>)]) -> Vec<(String, u64, Option<String>)> {
-        list.iter().map(|(k, n, v)| (k.to_string(), *n, v.map(String::from))).collect()
+    fn changes(list: &[(&str, u64, Option<&str>)]) -> Vec<Line> {
+        let every = || Who::Every { but: Vec::new() };
+        list.iter()
+            .map(|(k, n, v)| Line { who: every(), name: k.to_string(), n: *n, value: v.map(String::from) })
+            .collect()
     }
 
     /// Each change goes in guarded by its number, the values quoted so the
@@ -391,6 +627,157 @@ mod tests {
         // PowerShell's other single quotes are doubled too; braces in a name escaped.
         let ps = ps_script(&changes(&[("A}B", 1, Some("x\u{2019}y"))]), 1);
         assert!(ps.contains("${env:A`}B} = 'x\u{2019}\u{2019}y'"), "{ps}");
+    }
+
+    /// A secret is told by a word of its name (not a part of a word) or by
+    /// how its value starts or what it holds; anything else is not one.
+    #[test]
+    fn secrets_are_told_by_name_or_value() {
+        for (name, value) in [
+            ("OPENAI_API_KEY", "x"),
+            ("GITHUB_TOKEN", "x"),
+            ("db-password", "x"),
+            ("AWS_SECRET_ACCESS_KEY", "x"),
+            ("MY_PASS", "x"),
+            ("GOOGLE_APPLICATION_CREDENTIALS", "x"),
+            ("Anthropic_ApiKey", "x"),
+            ("HELPER", "sk-ant-0123456789abcdef"),
+            ("HELPER", "ghp_0123456789abcdefABCD"),
+            ("HELPER", "AKIA0123456789ABCDEF"),
+            ("DATABASE_URL", "postgres://me:hunter2@db.local:5432/app"),
+            ("PROXY", "http://u:p@proxy:8080"),
+        ] {
+            assert!(looks_secret(name, value), "{name}={value}");
+        }
+        for (name, value) in [
+            ("KEYBOARD_LAYOUT", "us"),
+            ("PASSAGE", "x"),
+            ("EDITOR", "vim"),
+            ("PATH", "/usr/bin"),
+            ("PWD", "/home/me"),
+            ("SSH_AUTH_SOCK", "/tmp/agent.1"),
+            ("HELPER", "sk-short"),
+            ("HOME_URL", "https://example.com/a:b@c"),
+            ("MIRROR", "https://user@host/path"),
+            ("EMPTY", ""),
+        ] {
+            assert!(!looks_secret(name, value), "{name}={value}");
+        }
+        let w = secret_warning("GITHUB_TOKEN", Path::new("/x/s.json"));
+        assert!(w.starts_with("GITHUB_TOKEN looks like a secret") && w.contains("/x/s.json"), "{w}");
+        assert!(!w.contains("ghp_"), "the value is never said: {w}");
+    }
+
+    /// `-e`'s pairs: each name once, its last value, in the order first
+    /// given (on Windows any case is one name).
+    #[test]
+    fn own_env_keeps_each_names_last_value() {
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(own_env(&[]), Vec::new());
+        let got = own_env(&pairs(&[("A", "1"), ("B", "2"), ("A", "3")]));
+        assert_eq!(got, [("B".to_string(), Some("2".to_string())), ("A".to_string(), Some("3".to_string()))]);
+        assert_eq!(own_env(&pairs(&[("Path", "x"), ("PATH", "y")])).len(), if cfg!(windows) { 1 } else { 2 });
+        // A warning is said after a reply that had nothing; an error or an
+        // attach stays; each is in show-messages.
+        let mut s = server("warn", &std::env::temp_dir().join(format!("keepane-envwarn-{}", std::process::id())));
+        assert!(matches!(s.with_warning(Outcome::Ok, Some("w1".into())), Outcome::Text(t) if t == "w1"));
+        assert!(matches!(s.with_warning(Outcome::Ok, None), Outcome::Ok));
+        assert!(matches!(s.with_warning(Outcome::Error("e".into()), Some("w2".into())), Outcome::Error(e) if e == "e"));
+        assert!(matches!(s.with_warning(Outcome::Attach(4), Some("w3".into())), Outcome::Attach(4)));
+        let said: Vec<&str> = s.messages.iter().filter_map(|m| m.split_once(' ').map(|(_, t)| t)).collect();
+        assert_eq!(said, ["w1", "w2", "w3"]);
+    }
+
+    /// One pane's change is guarded by its id; one of the table's skips the
+    /// panes with a value of their own for the name; with none, no guard.
+    #[test]
+    fn a_panes_change_is_guarded_by_its_id() {
+        let c = vec![
+            Line { who: Who::Pane(5), name: "KP_A".into(), n: 3, value: Some("own".into()) },
+            Line { who: Who::Every { but: vec![5, 9] }, name: "KP_A".into(), n: 4, value: Some("table".into()) },
+            Line { who: Who::Pane(5), name: "KP_B".into(), n: 6, value: None },
+        ];
+        let ps = ps_script(&c, 6);
+        assert!(ps.contains("if ($__keepane_s -lt 3 -and $env:KEEPANE_PANE -eq '5') { ${env:KP_A} = 'own' }"), "{ps}");
+        assert!(ps.contains("if ($__keepane_s -lt 4 -and @('5','9') -notcontains $env:KEEPANE_PANE) {"), "{ps}");
+        let sh = sh_script(&c, 6);
+        assert!(
+            sh.contains("if [ \"$__keepane_s\" -lt 3 ] && [ \"$KEEPANE_PANE\" = 5 ]; then export KP_A='own'; fi"),
+            "{sh}"
+        );
+        assert!(
+            sh.contains(
+                "-lt 4 ] && [ \"$KEEPANE_PANE\" != 5 ] && [ \"$KEEPANE_PANE\" != 9 ]; then export KP_A='table'"
+            ),
+            "{sh}"
+        );
+        assert!(sh.contains("[ \"$KEEPANE_PANE\" = 5 ]; then unset KP_B; fi"), "{sh}");
+        let fish = fish_script(&c, 6);
+        assert!(
+            fish.contains("if test $__keepane_s -lt 3; and test \"$KEEPANE_PANE\" = 5; set -gx KP_A 'own'; end"),
+            "{fish}"
+        );
+        assert!(
+            fish.contains("; and test \"$KEEPANE_PANE\" != 5; and test \"$KEEPANE_PANE\" != 9; set -gx KP_A"),
+            "{fish}"
+        );
+    }
+
+    /// Run by a real shell, as three panes: 5 has its own value and takes
+    /// it, not the table's; 9 has its own too (set at its start); 7 takes
+    /// the table's. 5's taking away is 5's alone.
+    #[test]
+    fn each_pane_takes_its_own_and_the_rest_the_tables() {
+        let c = vec![
+            Line { who: Who::Pane(5), name: "KP_A".into(), n: 3, value: Some("own".into()) },
+            Line { who: Who::Every { but: vec![5, 9] }, name: "KP_A".into(), n: 4, value: Some("table".into()) },
+            Line { who: Who::Pane(5), name: "KP_B".into(), n: 6, value: None },
+        ];
+        let dir = std::env::temp_dir().join(format!("keepane-env-panes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (pane, want) in [(5, "[own][]"), (7, "[table][b]"), (9, "[start][b]")] {
+            let (out, code) = if cfg!(windows) {
+                let script = dir.join("env.ps1");
+                std::fs::write(&script, ps_script(&c, 6)).unwrap();
+                let run = format!(
+                    "$env:KEEPANE_ENV_SEQ='1'; $env:KEEPANE_PANE='{pane}'; $env:KP_A='start'; $env:KP_B='b'; \
+                     . ([ScriptBlock]::Create([IO.File]::ReadAllText('{}'))); \"[$env:KP_A][$env:KP_B]\"",
+                    script.display()
+                );
+                super::super::run_shell_blocking(&run, &[], None)
+            } else {
+                let script = dir.join("env.sh");
+                std::fs::write(&script, sh_script(&c, 6)).unwrap();
+                let run = format!(
+                    "KEEPANE_ENV_SEQ=1; KEEPANE_PANE={pane}; KP_A=start; KP_B=b; export KP_A KP_B; . '{}'; \
+                     printf '[%s][%s]' \"$KP_A\" \"$KP_B\"",
+                    script.display()
+                );
+                super::super::run_shell_blocking(&run, &[], None)
+            };
+            assert_eq!(code, 0, "{out}");
+            assert_eq!(out.trim(), want, "pane {pane}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What holds the values is its owner's alone to read (Unix), even a
+    /// file that was there before.
+    #[cfg(unix)]
+    #[test]
+    fn the_files_with_values_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("keepane-env-private-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("old.json");
+        std::fs::write(&f, "before").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&f, "after").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "after");
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        write_whole(&dir.join("new.sh"), "x").unwrap();
+        assert_eq!(std::fs::metadata(dir.join("new.sh")).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Run by a real shell: a shell that knows change 5 takes 6 and 7 only.

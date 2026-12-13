@@ -435,6 +435,7 @@ const DOCS: &[Doc] = &[
         ("-A", "", "Attach to it when it exists."),
         ("-x", "cols", "Its width, detached."),
         ("-y", "rows", "Its height, detached."),
+        ("-e", "NAME=value", "A variable its first pane has of its own."),
     ]),
     d("new-window", "Make a new window.", &[
         ("-d", "", "Do not go to it."),
@@ -442,6 +443,7 @@ const DOCS: &[Doc] = &[
         ("-c", "dir", "The directory it starts in."),
         ("-t", TARGET, "The session it goes in."),
         ("-a", "", "After the current one (always at the end)."),
+        ("-e", "NAME=value", "A variable its pane has of its own."),
     ]),
     d("next-layout", "Lay the panes out the next way.", &[
         ("-t", TARGET, "The window."),
@@ -490,11 +492,13 @@ const DOCS: &[Doc] = &[
         ("-k", "", "Kill the one running first."),
         ("-t", TARGET, "The pane."),
         ("-c", "dir", "Accepted for tmux; not used."),
+        ("-e", "NAME=value", "Added to the pane's own variables first."),
     ]),
     d("respawn-window", "Start a window's program again.", &[
         ("-k", "", "Kill the one running first."),
         ("-t", TARGET, "The window."),
         ("-c", "dir", "Accepted for tmux; not used."),
+        ("-e", "NAME=value", "Added to each pane's own variables first."),
     ]),
     d("rotate-window", "Rotate the panes of a window.", &[
         ("-D", "", "Downward."),
@@ -584,9 +588,10 @@ const DOCS: &[Doc] = &[
     d("set-cwd", "Record the directory a pane resumes in.", &[
         ("-t", TARGET, "The pane."),
     ]),
-    d("set-environment", "Set a variable for every pane.", &[
-        ("-g", "", "Accepted for tmux: always global."),
+    d("set-environment", "Set a variable for every pane, or one pane's own.", &[
+        ("-g", "", "Every pane (without -t, always)."),
         ("-u", "", "Take the variable out."),
+        ("-t", TARGET, "One pane: its own, kept with it, over the table."),
     ]),
     d("set-hook", "Run a command when something happens.", &[
         ("-g", "", "Accepted for tmux: always global."),
@@ -609,8 +614,9 @@ const DOCS: &[Doc] = &[
     d("show-buffer", "Print a paste buffer.", &[
         ("-b", "name", "The buffer (the newest without it)."),
     ]),
-    d("show-environment", "Print the panes' environment.", &[
-        ("-g", "", "Accepted for tmux: always global."),
+    d("show-environment", "Print the panes' environment, or one pane's own.", &[
+        ("-g", "", "Every pane's (without -t, always)."),
+        ("-t", TARGET, "One pane's own."),
     ]),
     d("show-hooks", "List the hooks set.", &[
         ("-g", "", "Accepted for tmux: always global."),
@@ -642,6 +648,7 @@ const DOCS: &[Doc] = &[
         ("-c", "dir", "The directory it starts in."),
         ("-t", TARGET, "The pane split."),
         ("-N", "count", "Make this many panes (1 to 64)."),
+        ("-e", "NAME=value", "A variable the new pane has of its own."),
     ]),
     d("start-server", "Start the server.", &[]),
     d("swap-pane", "Swap two panes.", &[

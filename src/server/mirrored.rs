@@ -771,6 +771,18 @@ fn refused_on_copy(cmd: &Cmd) -> Option<(Vec<Option<&Target>>, &'static str)> {
     Some(match cmd {
         Cmd::KillSession { target, all_but: true } => (vec![target.as_ref()], "be the one session kept"),
         Cmd::WebFit { target, .. } => (vec![target.as_ref()], "size it to a phone"),
+        // A pane's own environment is kept where the pane runs: not asked
+        // of a machine that may not know it (yet).
+        Cmd::SetEnvironment { target: Some(t), .. } | Cmd::ShowEnvironment { target: Some(t), .. } => {
+            (vec![Some(t)], "set or show a pane's environment")
+        }
+        Cmd::NewWindow { target, env, .. }
+        | Cmd::SplitWindow { target, env, .. }
+        | Cmd::RespawnPane { target, env, .. }
+            if !env.is_empty() =>
+        {
+            (vec![target.as_ref()], "give a pane an environment of its own (-e)")
+        }
         _ => return None,
     })
 }

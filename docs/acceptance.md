@@ -7871,3 +7871,28 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 8 | 可复现 + 文档与代码一致 | 临时测试（已删）：4 种画法 × 6 个时刻（滚动中、滚动后、1 分钟后、1 小时后），每个画两次，逐格（字符和样式）相同：24/24。文档对照：表盘 18×9（`DIAL_W`/`DIAL_H`）、没亮的段灰色（`GHOST = Idx(8)`）、秒针用分钟的颜色、滚动 300 ms（`ROLL`）且只在 `animation on`、放不下退回 blocks、表盘没有 AM/PM、smooth"竖粗横细"：都和代码一致；`clock-mode-face` 被读 2 处（画、要帧），没有死配置。 | 干净（3/3），验收通过 |
 
 遗留：二期（新场景）、三期（字符集和节日）还没做。注意：手册写着 `life`、`orbits` 在 0.46 去掉、从 0.77 起报错；二期再用这两个名字前要先查当时去掉的原因。
+
+## 276. pane 自己的环境变量：`set-environment -t`、`-e NAME=value`，随 pane 保存、恢复、删除（2026-12-14）
+
+用户 2026-12-13 问"对某个 pane 设置的环境变量，pane 删了就清了，恢复时能不能一同恢复"；谈过密钥存储后定："api key 的话，自己在 pane 里 export，我们不存，我们只存 set 命令针对某个 pane 的"；看过方案（像密钥的值照存但警告；远端 pane 先拒绝；shell 函数不支持）后："改吧"。
+
+- **原因**：`set-environment` 只有一张全局表（每个 pane 都拿到）。想让一个 pane 用 staging、另一个用 prod，只能在 shell 里 `export`，而 shell 自己设的变量 keepane 看不到，`resume` 后就没了。个性还是共性：环境只有一个来源（`pane_env`），个性；不是缺陷，是缺功能。
+- **改动**：
+  - `Pane.own_env`：pane 自己的变量（值或"去掉"）。优先级：pane 自己的 > 全局表 > server 的环境。存进会话文件（`SavedPane.env`，旧文件没有这个字段时为空），`resume` 时带回；`kill-pane` 后不再保存；`undo-kill` 带回（整个 Pane 结构一起保留）；`respawn-pane` 保留。
+  - 命令：`set-environment -t PANE NAME value`、`-u -t`；`new-session`、`new-window`、`split-window`、`respawn-pane` 的 `-e NAME=value`（`respawn-pane -e` 原来被忽略）；`show-environment -t`（`NAME=value`，去掉的写 `-NAME`）；`-g` 和 `-t` 同时给报错。前缀 `e` 的彩色总览多一段"this pane's own"，被 pane 盖住的表项标"(this pane's own wins here)"。
+  - 送到正在运行的 shell：复用提示符钩子的脚本（`.ps1`/`.sh`/`.fish`），每行多一个 `KEEPANE_PANE` 条件：pane 自己的改动只给那个 pane；全局表的改动跳过对这个名字有自己值的 pane（写脚本时算）。pane 没了，它的改动从脚本里去掉。
+  - 密钥：值照存，但名字里有 `KEY`、`TOKEN`、`SECRET`、`PASSWORD` 等词，或值以常见 key 前缀开头（`sk-`、`ghp_`、`AKIA` 等，至少 16 字符），或是带密码的 URL 时，命令回一句警告（写明存在哪个文件、是明文），同时进 `show-messages`；`:` 提示历史和配对机器的命令记录里这个值写成 `(set)`。环境的 json、三个脚本、会话文件在 Unix 上都是 0600。
+  - 远端（镜像）pane：`-t`、`-e` 拒绝（"only that machine can set its environment"）；要改协议，以后再做。
+  - shell 的 `export`、`source` 不捕获（设计如此）。
+  - 文档：手册 set-environment 一段和 FILES 一段、README 两份（带例子和密钥说明）、`tmux-parity.md`、opencli 的 `-e`/`-t` 说明。
+- 会不会引入新 bug：没有 pane 自己的变量时，脚本每行和原来逐字相同（`Who::Every { but: [] }` 不加条件，单元测试对照）。`set-environment` 原来回空，现在只在像密钥时回一行字。`Display` 打印"去掉"从 `-r` 改成 `-u`（两者都能解析）。会话文件多一个可选字段，旧版本读新文件会忽略它（serde 默认不拒绝未知字段）。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 代码正确性（读 diff）+ 测试 | fmt 0、clippy 0；Windows lib 931 过 / 3 ignored，范围内 e2e 30 过；Linux clippy 0、lib 909 / 3 ignored、e2e 28 过。review **发现**：警告只在回复原本为空时变成回复；`new-session -e` 直接 attach 时（`Outcome::Attach`）警告只进日志，用户看不到。改：`with_warning` 变成 Server 的方法，同时写进 `show-messages`；单元测试覆盖 Ok / 无警告 / Error / Attach 四种，messages 里依次是 w1 w2 w3。 | 有问题，修掉，重新计数 |
+| 2 | 机制通路存活（变异 12 个） | 去掉 pane 条件、全局改动不跳过、spawn 不加 own、不保存、不恢复、respawn 丢掉、`-e` 密钥不遮、镜像不拒绝 `-e`、警告不进 messages、不写 own_env、按名字判密钥只认 TOKEN、`-u` 当成空值：第一次跑 10 个被抓到。M3"TARGET NOT FOUND"是变异脚本按 CRLF 找、文件是 LF（脚本的问题）。**M6 漏掉**：respawn 后丢掉 own_env，e2e 只看了 respawn 那一刻 shell 里的值。补：respawn 后 `show-environment -t` 必须还有 3 项。重跑 M3、M6：都抓到。合计 12/12，文件还原（grep 各 1 处）。 | 有问题（测试太弱），修掉，重新计数 |
+| 3 | 边界与退化输入 | 临时测试（已删）：SavedPane 的 env 含换行、单双引号、`$`、反引号、中文和 ü、空值、"去掉"，存了再读逐项相同；没有 env 字段的旧文件读成空；4 种坏形状（`5`、`[[1,2]]`、`[["A"]]`、`"x"`）都报错不 panic，整份文件报"saved session: invalid type…"；`-e` 的值 8 种（换行、引号、`;`、空、中文、`#x`、`{y}`、`-e`）打印再解析都相同。e2e 加：`kill-pane` 后 `undo-kill`，pane 自己的变量回来。fmt 0、clippy 0；Windows lib 931、e2e 30；Linux lib 909、e2e 28；全过。没有发现代码问题。 | 干净（1/3） |
+| 4 | 逻辑正确与不变量 | 环境的入口：`pane_env`/`pane_env_with` 在 mod.rs 有 6 个调用方（建 pane、respawn、run-shell、popup 等；状态栏 `#()` 的缓存多个 pane 共用，按设计传空）；pane 在窗口之间移动（break/join/swap/move，`panes.remove/push` 10 处）都是整个结构，own_env 跟着走。e2e 加：`run-shell -t` 对两个 pane 分别得到 `[rs:mine]`、`[rs:table again]`。fmt 0、clippy 0；Windows lib 931、e2e 30；Linux clippy 0、lib 909、e2e 28；全过。 | 干净（2/3） |
+| 5 | 可复现 + 文档与代码一致 | 新 e2e 和 `set_environment_reaches_the_shells_already_running` 连跑 5 次，每次 2/2 过（4.17–4.25 s）。文档对照：`(set)` 即 `config::SECRET_SHOWN`；0600 在 `write_private`（envvars.rs 4 处），json、脚本、会话文件都走它；"`:` 提示历史、配对机器的命令记录"即 `redact_secrets` 的 2 个调用方（mod.rs:8308、link_feed.rs:472）；`show-messages` 即 `note_message`；FILES 段写的文件和权限一致。没有发现问题。 | 干净（3/3），验收通过 |
+
+遗留：远端 pane 的 `-t`/`-e`（要改 link 协议）；MCP `create_pane` 的 `env` 参数；shell 函数不支持（设计如此）。

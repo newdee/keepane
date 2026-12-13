@@ -49,6 +49,10 @@ pub struct SavedPane {
     /// inside a tagged `SavedNode`, where a string is never read as a number.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<(u32, crate::server::kitty::Image)>,
+    /// Its own environment (`Pane::own_env`): a value, or none for a name
+    /// taken away in it. Older files have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<(String, Option<String>)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -211,7 +215,8 @@ impl SavedFile {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let tmp = path.with_extension("json.tmp");
-        let written = std::fs::write(&tmp, self.to_json())
+        // Only its owner reads it: a pane's own environment is in it.
+        let written = crate::server::write_private(&tmp, &self.to_json())
             .map_err(|e| format!("{}: {e}", tmp.display()))
             .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
         if written.is_err() {

@@ -2510,11 +2510,31 @@ set-environment -u GOPROXY                    # and gone again
 set-environment -u NO_COLOR                   # gone, though the server was started with it
 ```
 
+One pane can have variables of its own: `set-environment -t PANE NAME
+value` (`-u` takes one away in that pane alone), or `-e NAME=value` where
+the pane is made (`new-session`, `new-window`, `split-window`,
+`respawn-pane`). They win over the table, reach its shell at the next
+prompt the same way, are saved with the pane and come back with it on
+`resume`, and go when the pane is killed. `show-environment -t PANE` lists
+them.
+
+```tmux
+split-window -e AWS_PROFILE=staging          # this pane works on staging
+set-environment -t %3 AWS_PROFILE prod       # and that one on prod, from its next prompt
+```
+
+What a shell sets for itself (`export`, `$env:`, a file it `source`s) is
+the shell's: keepane does not see it and does not keep it. A value that
+looks like a secret (a name with `KEY`, `TOKEN`, `SECRET` or `PASSWORD` in
+it, or a value such as `sk-...`) is kept all the same, and keepane says so:
+the file holds it as plain text (on Unix only you can read it). Keep such a
+value in your shell's startup file or a password manager instead.
+
 `prefix e` shows it in colour: the variables `set-environment` set, then
 what keepane sets in every pane itself (`KEEPANE`, the pane's own
 `KEEPANE_PANE`, `PATH` with keepane's folder in it, ...), and the names
-taken away. A script gets the plain `NAME=value` lines from `keepane
-show-environment`.
+taken away, and the current pane's own. A script gets the plain
+`NAME=value` lines from `keepane show-environment`.
 
 ### Themes
 

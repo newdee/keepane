@@ -16,6 +16,7 @@ pub(crate) mod clockface;
 mod digits;
 mod done;
 mod envvars;
+pub(crate) use envvars::{looks_secret, write_private};
 mod feishu;
 mod gitstate;
 mod hints;
@@ -781,6 +782,13 @@ impl Killed {
         match self {
             Killed::Pane { pane, .. } => (pane.id == id).then_some(&mut **pane),
             Killed::Window { window, .. } => window.pane_mut(id),
+        }
+    }
+
+    fn panes(&self) -> Vec<&Pane> {
+        match self {
+            Killed::Pane { pane, .. } => vec![&**pane],
+            Killed::Window { window, .. } => window.panes.iter().collect(),
         }
     }
 }
@@ -2165,6 +2173,7 @@ impl Server {
                                 v.sort_by_key(|(k, _)| *k);
                                 v
                             },
+                            env: p.own_env.clone(),
                         })
                     };
                     let order = w.layout.panes();
@@ -2359,10 +2368,10 @@ impl Server {
         let mut problems = Vec::new();
         // The session comes with its first window; the placeholder pane of
         // every window is replaced by the saved layout afterwards.
-        let sid = self.new_session(Some(ss.name.clone()), Some(first.name.clone()), None, &[], cols, rows)?;
+        let sid = self.new_session(Some(ss.name.clone()), Some(first.name.clone()), None, &[], &[], cols, rows)?;
         for (i, sw) in ss.windows.iter().enumerate() {
             if i > 0
-                && let Err(e) = self.new_window(sid, Some(sw.name.clone()), None, &[])
+                && let Err(e) = self.new_window(sid, Some(sw.name.clone()), None, &[], &[])
             {
                 problems.push(format!("{}:{}: {e}", ss.name, sw.name));
                 continue;
@@ -2509,7 +2518,8 @@ impl Server {
             let hist = saved.shell_history.clone().map_or(ShellHistory::From(None), ShellHistory::Keep);
             // Its number back, when no pane took it first.
             let id = self.claim_id(saved.id);
-            let mut pane = self.spawn_pane_replaying(&argv, cwd, area.w, area.h, replay, hist, id)?;
+            // Its own environment comes back with it.
+            let mut pane = self.spawn_pane_replaying(&argv, cwd, area.w, area.h, replay, hist, id, &saved.env)?;
             // Its name and work mode come back; a name another pane has
             // taken meanwhile does not.
             pane.actor.mode = saved.work_mode.as_deref().and_then(actor::WorkMode::parse).unwrap_or_default();
@@ -3963,7 +3973,15 @@ impl Server {
         self.buffers.truncate(50);
     }
 
+    /// The environment of what runs for pane `pane_id`: keepane's, the
+    /// table's, then the pane's own.
     fn pane_env(&self, pane_id: PaneId) -> Vec<pane::EnvVar> {
+        let own = self.find_pane(pane_id).map(|p| p.own_env.clone()).unwrap_or_default();
+        self.pane_env_with(pane_id, &own)
+    }
+
+    /// As `pane_env`, with `own` as the pane's own (a pane not made yet).
+    fn pane_env_with(&self, pane_id: PaneId, own: &[pane::EnvVar]) -> Vec<pane::EnvVar> {
         let mut env: Vec<pane::EnvVar> = self.keepane_env(pane_id).into_iter().map(|(k, v)| (k, Some(v))).collect();
         // The terminal the server was started from is not what the pane's
         // programs draw on: what says it is one with pictures goes (a
@@ -3974,6 +3992,8 @@ impl Server {
         // with (a new process starts from the server's own environment).
         env.extend(self.env.iter().map(|(k, v)| (k.clone(), Some(v.clone()))));
         env.extend(self.env_state.unset.iter().map(|k| (k.clone(), None)));
+        // The pane's own, over the table.
+        env.extend(own.iter().cloned());
         // And into WSL too, for a `wsl.exe` the pane runs.
         #[cfg(windows)]
         {
@@ -4029,6 +4049,7 @@ impl Server {
         horizontal: bool,
         cwd: Option<&str>,
         argv: &[String],
+        env: &[pane::EnvVar],
         before: bool,
         full: bool,
     ) -> Result<PaneId, String> {
@@ -4049,7 +4070,7 @@ impl Server {
             return Err("pane too small to split".into());
         }
         let (nw, nh) = if horizontal { ((rect.w - 1) / 2, rect.h) } else { (rect.w, (rect.h - 1) / 2) };
-        let pane = self.spawn_pane(argv, cwd, nw.max(1), nh.max(1), ShellHistory::From(Some(pid)))?;
+        let pane = self.spawn_pane(argv, env, cwd, nw.max(1), nh.max(1), ShellHistory::From(Some(pid)))?;
         let w = &mut self.session_mut(sid).unwrap().windows[widx];
         let nid = pane.id;
         if full {
@@ -4062,15 +4083,18 @@ impl Server {
         Ok(nid)
     }
 
+    /// A pane running `argv` (none: the shell), with `own` its own
+    /// environment.
     fn spawn_pane(
         &mut self,
         argv: &[String],
+        own: &[pane::EnvVar],
         cwd: Option<&str>,
         cols: u16,
         rows: u16,
         hist: ShellHistory,
     ) -> Result<Pane, String> {
-        self.spawn_pane_replaying(argv, cwd, cols, rows, None, hist, None)
+        self.spawn_pane_replaying(argv, cwd, cols, rows, None, hist, None, own)
     }
 
     /// As `spawn_pane`, with a resumed pane's saved output printed into its
@@ -4085,6 +4109,7 @@ impl Server {
         replay: Option<String>,
         hist: ShellHistory,
         id: Option<PaneId>,
+        own: &[pane::EnvVar],
     ) -> Result<Pane, String> {
         // The pane's shell is told its id (KEEPANE_PANE), so it is settled
         // before the spawn.
@@ -4093,7 +4118,7 @@ impl Server {
             None => self.alloc_id(),
         };
         let argv = if argv.is_empty() { resolve_shell(&self.opts) } else { argv.to_vec() };
-        let mut env = self.pane_env(id);
+        let mut env = self.pane_env_with(id, own);
         // Only an interactive shell that gets keepane's hook (PowerShell,
         // bash, zsh; not WSL's, which keeps the distribution's) has a
         // history file of its own.
@@ -4131,6 +4156,7 @@ impl Server {
         )
         .map_err(|e| format!("{e:#}"))?;
         pane.shell_history = name;
+        pane.own_env = own.to_vec();
         // Made for another machine's command: that machine's to close too.
         Ok(pane)
     }
@@ -4509,13 +4535,14 @@ impl Server {
         name: Option<String>,
         cwd: Option<&str>,
         argv: &[String],
+        env: &[pane::EnvVar],
     ) -> Result<usize, String> {
         let (cols, rows) = self.session(sid).map(|s| (s.cols, s.rows)).ok_or("no such session")?;
         self.own_session(sid, "add a window to it")?;
         let area = self.window_area(cols, rows);
         // A new window's shell starts from the history of the pane in use.
         let from = self.session(sid).and_then(|s| s.window()).map(|w| w.active);
-        let pane = self.spawn_pane(argv, cwd, area.w, area.h, ShellHistory::From(from))?;
+        let pane = self.spawn_pane(argv, env, cwd, area.w, area.h, ShellHistory::From(from))?;
         Ok(self.add_window(sid, pane, name))
     }
 
@@ -4554,12 +4581,14 @@ impl Server {
         idx
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_session(
         &mut self,
         name: Option<String>,
         window_name: Option<String>,
         cwd: Option<&str>,
         argv: &[String],
+        env: &[pane::EnvVar],
         cols: u16,
         rows: u16,
     ) -> Result<SessionId, String> {
@@ -4599,7 +4628,7 @@ impl Server {
             remote: None,
         });
         self.had_session = true;
-        if let Err(e) = self.new_window(sid, window_name, cwd, argv) {
+        if let Err(e) = self.new_window(sid, window_name, cwd, argv, env) {
             self.sessions.retain(|s| s.id != sid);
             return Err(e);
         }
@@ -4652,7 +4681,7 @@ impl Server {
                 let reg = if reload { crate::agentdef::reload() } else { crate::agentdef::current() };
                 Outcome::Text(crate::agentdef::listing(&reg))
             }
-            Cmd::NewSession { name, window_name, cwd, detached, argv, attach_existing, size } => {
+            Cmd::NewSession { name, window_name, cwd, detached, argv, attach_existing, size, env } => {
                 let client = cid.and_then(|c| self.clients.get(&c));
                 let interactive = client.is_some_and(|c| c.interactive);
                 let (mut cols, mut rows) = client.map(|c| (c.cols, c.rows)).unwrap_or((80, 24));
@@ -4706,13 +4735,12 @@ impl Server {
                     return Outcome::Error(e);
                 }
                 let cwd = cwd.or_else(|| self.client_cwd(cid));
-                match self.new_session(name, window_name, cwd.as_deref(), &argv, cols, rows) {
+                match self.new_session(name, window_name, cwd.as_deref(), &argv, &envvars::own_env(&env), cols, rows) {
                     Ok(sid) => {
-                        if detached || !interactive {
-                            Outcome::Ok
-                        } else {
-                            Outcome::Attach(sid)
-                        }
+                        let made = self.session(sid).and_then(|s| s.window()).map(|w| w.active);
+                        let warning = made.and_then(|pid| self.own_env_warning(pid, &env));
+                        let out = if detached || !interactive { Outcome::Ok } else { Outcome::Attach(sid) };
+                        self.with_warning(out, warning)
                     }
                     Err(e) => Outcome::Error(e),
                 }
@@ -4806,11 +4834,24 @@ impl Server {
                 }
                 Outcome::Text(out.join("\n"))
             }
-            Cmd::SetEnvironment { name, value, remove } => {
-                self.set_environment(name, if remove { None } else { value });
-                Outcome::Ok
+            Cmd::SetEnvironment { name, value, remove, target } => {
+                let value = if remove { None } else { value };
+                let said = match target {
+                    None => Ok(self.set_environment(name, value)),
+                    Some(t) => {
+                        self.resolve(Some(&t), cid).and_then(|(_, _, pid)| self.set_pane_environment(pid, name, value))
+                    }
+                };
+                match said {
+                    Ok(warning) => self.with_warning(Outcome::Ok, warning),
+                    Err(e) => Outcome::Error(e),
+                }
             }
-            Cmd::ShowEnvironment { name } => {
+            Cmd::ShowEnvironment { name, target: Some(t) } => match self.resolve(Some(&t), cid) {
+                Ok((_, _, pid)) => self.show_pane_environment(pid, name.as_deref()),
+                Err(e) => Outcome::Error(e),
+            },
+            Cmd::ShowEnvironment { name, target: None } => {
                 // An attached client sees it all, coloured; a script, the lines.
                 let at = cid
                     .and_then(|c| self.clients.get(&c))
@@ -4827,7 +4868,7 @@ impl Server {
                     (name, _) => self.show_environment(name.as_deref()),
                 }
             }
-            Cmd::RespawnPane { target, kill, argv, window } => {
+            Cmd::RespawnPane { target, kill, argv, window, env: pairs } => {
                 let (sid, widx, pid) = match self.resolve(target.as_ref(), cid) {
                     Ok(r) => r,
                     Err(e) => return Outcome::Error(e),
@@ -4837,7 +4878,18 @@ impl Server {
                 let (history, tx) = (self.opts.history_limit, self.pane_tx.clone());
                 let mut done = 0;
                 let mut unfinished = Vec::new();
+                let mut warning = None;
                 for id in ids {
+                    if self.pane_ref(id).is_some_and(|p| p.exit_code.is_none() && !kill) {
+                        continue; // tmux refuses a live pane without -k
+                    }
+                    // `-e`: into its own environment, as `set-environment -t`.
+                    for (k, v) in &pairs {
+                        match self.set_pane_environment(id, k.clone(), Some(v.clone())) {
+                            Ok(w) => warning = warning.or(w),
+                            Err(e) => return Outcome::Error(e),
+                        }
+                    }
                     // The same environment a new pane gets: KEEPANE, KEEPANE_PANE
                     // and PATH, not just the set-environment entries.
                     let mut env = self.pane_env(id);
@@ -4848,9 +4900,6 @@ impl Server {
                         ));
                     }
                     let Some(p) = self.find_pane_mut(id) else { continue };
-                    if p.exit_code.is_none() && !kill {
-                        continue; // tmux refuses a live pane without -k
-                    }
                     let cmd = if argv.is_empty() { None } else { Some(argv.as_slice()) };
                     match p.respawn(cmd, history, &env, tx.clone()) {
                         Ok(m) => {
@@ -4869,7 +4918,7 @@ impl Server {
                 }
                 self.relayout_session(sid);
                 self.autosave_changed();
-                Outcome::Ok
+                self.with_warning(Outcome::Ok, warning)
             }
             Cmd::ListSessions => {
                 let mut lines = Vec::new();
@@ -5372,23 +5421,26 @@ impl Server {
                     Err(e) => Outcome::Error(e),
                 }
             }
-            Cmd::NewWindow { name, cwd, target, argv, detached } => {
+            Cmd::NewWindow { name, cwd, target, argv, detached, env } => {
                 let sid = match self.resolve_session(target.as_ref(), cid) {
                     Ok(s) => s,
                     Err(e) => return Outcome::Error(e),
                 };
                 let cwd = self.pane_cwd(cwd.as_deref(), sid, cid);
                 let before = self.session(sid).map(|s| (s.cur, s.last));
-                let r = self.new_window(sid, name, cwd.as_deref(), &argv);
+                let r = self.new_window(sid, name, cwd.as_deref(), &argv, &envvars::own_env(&env));
                 if detached && let (Ok(_), Some((cur, last))) = (&r, before) {
                     let s = self.session_mut(sid).unwrap();
                     s.cur = cur;
                     s.last = last;
                 }
+                let made =
+                    r.as_ref().ok().and_then(|i| self.session(sid)?.windows.get(*i)?.panes.first().map(|p| p.id));
                 if r.is_ok() {
                     self.fire_hook("after-new-window", cid);
                 }
-                r.map(|_| ()).into()
+                let warning = made.and_then(|pid| self.own_env_warning(pid, &env));
+                self.with_warning(r.map(|_| ()).into(), warning)
             }
             Cmd::KillWindow { target, all_but } => {
                 let (sid, widx, _) = match self.resolve(target.as_ref(), cid) {
@@ -5593,13 +5645,14 @@ impl Server {
                     cid,
                 )
             }
-            Cmd::SplitWindow { horizontal, cwd, target, argv, detached, before, full, count } => {
+            Cmd::SplitWindow { horizontal, cwd, target, argv, detached, before, full, count, env: pairs } => {
                 let (sid, widx, pid) = match self.resolve(target.as_ref(), cid) {
                     Ok(r) => r,
                     Err(e) => return Outcome::Error(e),
                 };
                 let cwd = self.pane_cwd(cwd.as_deref(), sid, cid);
                 let count = count.max(1);
+                let env = envvars::own_env(&pairs);
                 let was_active = self.session(sid).unwrap().windows[widx].active;
                 // `-N count` (keepane's own): that many panes at once. Each
                 // split takes the largest pane and the window is tiled after
@@ -5608,7 +5661,7 @@ impl Server {
                 let mut newest = None;
                 let mut stopped = None;
                 for made in 0..count {
-                    match self.split_pane(sid, widx, into, horizontal, cwd.as_deref(), &argv, before, full) {
+                    match self.split_pane(sid, widx, into, horizontal, cwd.as_deref(), &argv, &env, before, full) {
                         Ok(nid) => newest = Some(nid),
                         Err(e) if made == 0 => return Outcome::Error(e),
                         Err(e) => {
@@ -5641,9 +5694,10 @@ impl Server {
                     w.last_pane = Some(was_active);
                     w.active = nid;
                 }
+                let warning = newest.and_then(|nid| self.own_env_warning(nid, &pairs));
                 match stopped {
                     Some(e) => Outcome::Error(e),
-                    None => Outcome::Ok,
+                    None => self.with_warning(Outcome::Ok, warning),
                 }
             }
             Cmd::KillPane { target, all_but } => {
@@ -6966,10 +7020,11 @@ impl Server {
                     return Outcome::Error("display-popup: no room for a popup".into());
                 }
                 let cwd = self.pane_cwd(cwd.as_deref(), sid, Some(cid));
-                let pane = match self.spawn_pane(&argv, cwd.as_deref(), rect.w - 2, rect.h - 2, ShellHistory::Shared) {
-                    Ok(p) => p,
-                    Err(e) => return Outcome::Error(e),
-                };
+                let pane =
+                    match self.spawn_pane(&argv, &[], cwd.as_deref(), rect.w - 2, rect.h - 2, ShellHistory::Shared) {
+                        Ok(p) => p,
+                        Err(e) => return Outcome::Error(e),
+                    };
                 let Some(c) = self.clients.get_mut(&cid) else { return Outcome::Error("no client".into()) };
                 // One thing at a time: a popup replaces the picker or an
                 // overlay, whose keys it would otherwise steal.
@@ -7491,7 +7546,9 @@ impl Server {
         if missing.is_empty() {
             return text(first);
         }
-        let mut env = self.pane_env(pid);
+        // One pane's own environment left out with its id: a result is kept
+        // for every pane that asks the same.
+        let mut env = self.pane_env_with(pid, &[]);
         env.retain(|(k, _)| k != "KEEPANE_PANE");
         for cmd in missing {
             let (output, _) = run_shell_blocking(&cmd, &env, Some(ONE_SHOT_SHELL_TIMEOUT));
@@ -7767,9 +7824,10 @@ impl Server {
                         Err(e) => Outcome::Error(e),
                     }
                 }
-                hints::Plan::Editor { argv } => {
-                    self.exec(Cmd::NewWindow { name: None, cwd: dir, target: None, argv, detached: false }, Some(cid))
-                }
+                hints::Plan::Editor { argv } => self.exec(
+                    Cmd::NewWindow { name: None, cwd: dir, target: None, argv, detached: false, env: Vec::new() },
+                    Some(cid),
+                ),
                 hints::Plan::Desktop => match crate::platform::open::open(&path) {
                     Ok(()) => Outcome::Text(format!("opening {path}")),
                     Err(e) => Outcome::Error(e),
@@ -9538,9 +9596,13 @@ impl Server {
             let cmd = match item {
                 ChooserItem::Job(sid, wid, pid) => match self.pane_target(sid, wid, pid) {
                     Some(target) if !restart => Cmd::KillPane { target: Some(target), all_but: false },
-                    Some(target) => {
-                        Cmd::RespawnPane { target: Some(target), kill: true, argv: Vec::new(), window: false }
-                    }
+                    Some(target) => Cmd::RespawnPane {
+                        target: Some(target),
+                        kill: true,
+                        argv: Vec::new(),
+                        window: false,
+                        env: Vec::new(),
+                    },
                     None => {
                         self.message(cid, "pane is gone");
                         continue;
