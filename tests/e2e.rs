@@ -10699,7 +10699,7 @@ async fn tab_completes_at_the_prompt_and_the_shell_gets_a_completer() {
         ("set mouse on o", "(no completion) set mouse on o"),
         // Flags: an alias reads as its command, a flag given is not offered
         // again, one match is typed with a space, no flags says so.
-        ("splitw -", "(-h -v -b -d -f -c +2) splitw -"),
+        ("splitw -", "(-h -v -b -d -f -c +3) splitw -"),
         ("set -g -", "(-a -u -w -s -t) set -g -"),
         ("set -ga -", "(-u -w -s -t) set -ga -"),
         ("neww -n", ":neww -n "),
@@ -11927,9 +11927,10 @@ async fn a_pane_knows_where_its_shell_went() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // The prompt itself still reads as before (the hook adds only an
-    // invisible sequence after it).
+    // invisible sequence after it). A profile may print the path with `/`
+    // (UnifyTerm's does).
     let (_, screen, _) = h.cli(&["capture-pane", "-p", "-t", "cw:0"]).await;
-    assert!(screen.contains("PS C:\\Windows>"), "{screen}");
+    assert!(screen.contains("PS C:\\Windows>") || screen.contains("PS C:/Windows>"), "{screen}");
     // cmd.exe says nothing; its process's own directory is read instead.
     h.cli(&["new-window", "-d", "-t", "cw", "-n", "c"]).await;
     h.wait_capture("cw:1", "cmd prompt", |t| t.contains("keepane>")).await;

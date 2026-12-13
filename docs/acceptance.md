@@ -7896,3 +7896,5 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 5 | 可复现 + 文档与代码一致 | 新 e2e 和 `set_environment_reaches_the_shells_already_running` 连跑 5 次，每次 2/2 过（4.17–4.25 s）。文档对照：`(set)` 即 `config::SECRET_SHOWN`；0600 在 `write_private`（envvars.rs 4 处），json、脚本、会话文件都走它；"`:` 提示历史、配对机器的命令记录"即 `redact_secrets` 的 2 个调用方（mod.rs:8308、link_feed.rs:472）；`show-messages` 即 `note_message`；FILES 段写的文件和权限一致。没有发现问题。 | 干净（3/3），验收通过 |
 
 遗留：远端 pane 的 `-t`/`-e`（要改 link 协议）；MCP `create_pane` 的 `env` 参数；shell 函数不支持（设计如此）。
+
+发版时 CI（三个系统）抓到范围外的 1 项：`tab_completes_at_the_prompt_and_the_shell_gets_a_completer` 期望 `splitw -` 的补全是 `(-h -v -b -d -f -c +2)`；`split-window` 多了 `-e`，现在是 `+3`。代码按设计改了行为，是测试的旧期望，改成 `+3`。教训：改了 FLAGS 表要 grep e2e 里补全的显示（单元测试 `flags_of` 改了，e2e 这一处没 grep 到）。随后本地 Windows 全量 e2e 有 2 项失败：`a_pane_knows_where_its_shell_went` 的屏幕是 `PS C:/Windows>`——本机 `profile.ps1` 2026-12-12 被 `ut shell enable` 加了 UnifyTerm 的 init，提示符里的路径变成 `/`；CI 同一 commit 上这一项通过，**环境的问题**，断言加固为两种斜杠都接受。`a_copy_fed_the_changes_after_a_snapshot_shows_what_the_pane_shows` 单独重跑 3 次都过（并行负载下的抖动，推断）。修后 Windows 全量 e2e 219 过 / 1 ignored。
