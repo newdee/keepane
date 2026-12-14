@@ -300,7 +300,8 @@ impl Server {
         let by = self.config_at.clone().unwrap_or_else(|| "set".into());
         if name == "theme" && value.trim() != "custom" {
             let theme = format!("theme {}", self.opts.theme);
-            for o in crate::config::theme_options() {
+            // (A shape of the person's own is still theirs.)
+            for o in crate::config::theme_options().iter().filter(|o| !self.opts.own_shapes.iter().any(|s| s == *o)) {
                 self.option_source.insert(o.to_string(), theme.clone());
             }
         }
@@ -320,12 +321,26 @@ impl Server {
         if ACCEPTED.contains(&name) {
             return Outcome::Ok;
         }
-        let Some(value) = Options::default().get_to_save(name) else {
+        // A shape goes back to the theme whose look is on, not the default.
+        let shape = crate::config::THEME_SHAPES.contains(&name);
+        let back = if shape {
+            let mut next = self.opts.clone();
+            next.give_shape_back(name).ok().and_then(|_| next.get_to_save(name))
+        } else {
+            Options::default().get_to_save(name)
+        };
+        let Some(value) = back else {
             return Outcome::Error(format!("unknown option: {name}"));
         };
         let r = self.exec(Cmd::SetOption { name: name.to_string(), value, append: false, target: None }, cid);
         if !matches!(r, Outcome::Error(_)) {
             self.option_source.remove(name);
+            if shape {
+                self.opts.own_shapes.retain(|o| o != name);
+                if !self.opts.look_of.is_empty() {
+                    self.option_source.insert(name.to_string(), format!("theme {}", self.opts.look_of));
+                }
+            }
             if name == "theme" {
                 self.option_source.retain(|_, by| !by.starts_with("theme "));
             }
@@ -453,6 +468,9 @@ impl Server {
             }
         }
         self.option_source.retain(|k, _| k.starts_with('@'));
+        // No shape is the person's until the files say so again (one set to
+        // its default value was not undone above).
+        self.opts.own_shapes.clear();
         // The plugins run again with their `@plugin` lines: loaded once
         // otherwise, what they set would stay at its default. Their
         // `@plugin` entries come back with the lines, not twice.

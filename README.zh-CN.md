@@ -1029,7 +1029,7 @@ source-file ~/.keepane/themes/dracula.conf
 source-file ~/.keepane/themes/plain.conf   # 换回 tmux 的样子
 ```
 
-内置十七套主题，一个选项就能切换（手机页面上也能切）：默认的 `paper-dark` 和它的浅色版 `paper`（白纸，像 dfine.tech 白天的代码块）；`terminal`，所有颜色都用终端自己的（文字、背景和 16 色都跟着终端，终端的半透明、背景图和主题都会透出来，换终端主题时 keepane 跟着变）；0.37 及以前的默认 `tokyo-night` 和它的浅色版 `tokyo-day`；四套带两种强调色的浅色主题，手机页面把它们画成从一种渐变到另一种：`prism`（电光紫到青绿）、`citrus`（血橙到品红）、`aurora`（青绿到靛蓝）、`synth-day`（亮粉到海蓝）；还有 `nord`、`gruvbox-dark`、`catppuccin-mocha`、`dracula`；以及四套 Y2K 主题，取 2008 年网吧和聊天软件的气质，状态栏像聊天软件显示好友那样写当前 pane 的 agent（`[在线]`、`[忙碌中]`、`[等你回话]`）：浅色的 `y2k-sky`（白底天蓝栏）、`y2k-candy`（糖果粉），深色的 `y2k-goth`（黑底玫红紫，状态字用火星文）、`y2k-netcafe`（CRT 青绿）。除了 `terminal`，别的主题都给 pane 画自己的背景色，终端会把它画成不透明的。
+内置十七套主题，一个选项就能切换（手机页面上也能切）：默认的 `paper-dark` 和它的浅色版 `paper`（白纸，像 dfine.tech 白天的代码块）；`terminal`，所有颜色都用终端自己的（文字、背景和 16 色都跟着终端，终端的半透明、背景图和主题都会透出来，换终端主题时 keepane 跟着变）；0.37 及以前的默认 `tokyo-night` 和它的浅色版 `tokyo-day`；四套带两种强调色的浅色主题，手机页面把它们画成从一种渐变到另一种：`prism`（电光紫到青绿）、`citrus`（血橙到品红）、`aurora`（青绿到靛蓝）、`synth-day`（亮粉到海蓝）；还有 `nord`、`gruvbox-dark`、`catppuccin-mocha`、`dracula`；以及四套 Y2K 主题，取 2008 年网吧和聊天软件的气质，状态栏像聊天软件显示好友那样写当前 pane 的 agent（`[在线]`、`[忙碌中]`、`[等你回话]`）：浅色的 `y2k-sky`（白底天蓝栏）、`y2k-candy`（糖果粉），深色的 `y2k-goth`（黑底玫红紫，状态字用火星文）、`y2k-netcafe`（CRT 青绿）。Y2K 主题还有自己的形状：每个 pane 顶上一条标题栏（编号、标题和 agent 的在线状态），线型和窗口列表的位置也各不相同：`y2k-sky` 双线、窗口画成按钮；`y2k-candy` 细线、小花、窗口列表居中；`y2k-goth` 粗线、匕首、窗口列表靠右；`y2k-netcafe` ASCII 线、窗口列表正中。你自己设的形状（`pane-border-lines`、`pane-border-status`、`pane-border-format`、`status-justify`）换主题时会保留，`set -u` 还给主题。除了 `terminal`，别的主题都给 pane 画自己的背景色，终端会把它画成不透明的。
 
 ```tmux
 set -g theme paper

@@ -2566,8 +2566,15 @@ magenta), `aurora` (teal into indigo) and `synth-day` (hot pink into sea
 blue); `nord`, `gruvbox-dark`, `catppuccin-mocha` and `dracula`; and four Y2K
 ones after 2008's netcafes and messengers, which write the current pane's
 agent on the status line as a messenger shows a friend (`[在线]`, `[忙碌中]`,
-`[等你回话]`): `y2k-sky`, `y2k-candy` (light), `y2k-goth`, `y2k-netcafe`
-(dark). All but `terminal` draw the
+`[等你回话]`), and have shapes of their own: a title line over each pane
+(its number, title and agent), and their own lines and place for the windows:
+`y2k-sky` (double lines, the windows as buttons), `y2k-candy` (thin lines,
+flowers, the windows in the middle), both light; `y2k-goth` (heavy lines,
+daggers, the windows on the right), `y2k-netcafe` (ASCII lines, the windows
+in the very middle), both dark. A shape you set yourself
+(`pane-border-lines`, `pane-border-status`, `pane-border-format`,
+`status-justify`) stays when you change the theme; `set -u` gives it back.
+All but `terminal` draw the
 panes on a background of their own, which a terminal paints over its
 translucency.
 

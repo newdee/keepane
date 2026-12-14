@@ -272,6 +272,13 @@ pub struct Options {
     pub hint_open: String,
     /// The built-in theme last set (`theme`): its options were set then.
     pub theme: String,
+    /// The theme whose look is on (`theme` set by name; empty: none set
+    /// since the default): `set -u` of a shape gives that theme's back,
+    /// though `theme` reads `custom`.
+    pub look_of: String,
+    /// The shapes (`THEME_SHAPES`) set some other way than by a theme:
+    /// those stay through a change of theme.
+    pub own_shapes: Vec<String>,
     /// `window-style`: the colours a pane's default ones are drawn in;
     /// `Default` is the terminal's own.
     pub window_fg: Color,
@@ -424,7 +431,16 @@ fn user_theme_name(name: &str) -> bool {
         && !THEME_NAMES.contains(&name)
 }
 
-/// The options a theme sets (the same in each).
+/// The options of a theme that are shapes, not colours: the panes' lines
+/// and the text on their borders, where the window list sits. One of these
+/// set some other way (the config, `set`, the settings board) is the
+/// person's and stays when a theme is set; `set -u` gives it back to the
+/// theme.
+pub(crate) const THEME_SHAPES: &[&str] =
+    &["pane-border-lines", "pane-border-status", "pane-border-format", "status-justify"];
+
+/// The options a theme sets: paper-dark's, all of them; another theme sets
+/// some, and what it leaves out is paper-dark's.
 pub(crate) fn theme_options() -> &'static [&'static str] {
     static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
@@ -861,6 +877,8 @@ impl Default for Options {
             event_log_max: 20 * 1024 * 1024,
             hint_open: String::new(),
             theme: "paper-dark".into(),
+            look_of: String::new(),
+            own_shapes: Vec::new(),
             // Drawn on the dark paper whatever the terminal's colours are.
             window_fg: Color::Rgb(0xce, 0xca, 0xbe),
             window_bg: Color::Rgb(0x17, 0x17, 0x16),
@@ -1379,54 +1397,88 @@ impl Options {
     /// the default's other lines, which use them. Checked first and set
     /// after, so a theme that does not read leaves the look as it was.
     fn apply_theme(&mut self, name: &str) -> Result<(), String> {
-        let built_in = THEMES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t);
-        let mut settings = theme_settings(built_in.unwrap_or(THEMES[0].1))?;
-        if built_in.is_none() {
-            let text = self.user_theme(name).ok_or(format!("no theme {name}"))?;
-            let own = theme_settings(&text).map_err(|e| format!("theme {name}: {e}"))?;
-            for (option, _) in &own {
-                let full = resolve_name(option).map_err(|e| format!("theme {name}: {e}"))?;
-                if !theme_options().contains(&full.as_str()) {
-                    return Err(format!(
-                        "theme {name}: {option} is not one a theme sets ({})",
-                        theme_options().join(", ")
-                    ));
-                }
-            }
-            // Its colours (`@paper` ...) go before the default theme's other
-            // lines, which use them: one that sets only colours is a look.
-            let token = |(n, _): &(String, String)| n.starts_with('@');
-            let (base_tokens, base_rest): (Vec<_>, Vec<_>) = settings.into_iter().partition(token);
-            let (mut own_tokens, own_rest): (Vec<_>, Vec<_>) = own.into_iter().partition(token);
-            // Its own paper or accent but no `@pick`: the picked line's ground
-            // made from them, not paper-dark's (dark brown under black ink).
-            let has = |n: &str| own_tokens.iter().any(|(k, _)| k == n);
-            if !has("@pick") && (has("@paper") || has("@accent")) {
-                // Its own (the last it sets), else paper-dark's.
-                let value = |n: &str| {
-                    let find =
-                        |list: &[(String, String)]| list.iter().rev().find(|(k, _)| k == n).map(|(_, v)| v.clone());
-                    find(&own_tokens).or_else(|| find(&base_tokens))
-                };
-                let pick = pick_from(&value("@accent").unwrap_or_default(), &value("@paper").unwrap_or_default());
-                own_tokens.push(("@pick".into(), pick));
-            }
-            settings = base_tokens.into_iter().chain(own_tokens).chain(base_rest).chain(own_rest).collect();
-        }
+        let settings = self.theme_lines(name)?;
         let mut next = self.clone();
         for (option, value) in &settings {
+            // A shape of the person's own stays (THEME_SHAPES).
+            if next.own_shapes.iter().any(|o| o == option) {
+                continue;
+            }
             next.set_one(option, value).map_err(|e| format!("theme {name}: {e}"))?;
         }
+        next.look_of = name.to_string();
         *self = next;
         Ok(())
     }
 
+    /// The lines theme `name` sets, by their full names: paper-dark's, then
+    /// the theme's own over them (so one theme replaces another whole, a
+    /// built-in one or the person's); its `@` colours before paper-dark's
+    /// other lines, which use them.
+    fn theme_lines(&self, name: &str) -> Result<Vec<(String, String)>, String> {
+        let base = theme_settings(THEMES[0].1)?;
+        let built_in = THEMES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t);
+        let own = match built_in {
+            Some(text) => theme_settings(text)?,
+            None => {
+                let text = self.user_theme(name).ok_or(format!("no theme {name}"))?;
+                theme_settings(&text).map_err(|e| format!("theme {name}: {e}"))?
+            }
+        };
+        let mut own_full = Vec::with_capacity(own.len());
+        for (option, value) in own {
+            let full = resolve_name(&option).map_err(|e| format!("theme {name}: {e}"))?;
+            if !theme_options().contains(&full.as_str()) {
+                return Err(format!("theme {name}: {option} is not one a theme sets ({})", theme_options().join(", ")));
+            }
+            own_full.push((full, value));
+        }
+        // Its colours (`@paper` ...) go before the default theme's other
+        // lines, which use them: one that sets only colours is a look.
+        let token = |(n, _): &(String, String)| n.starts_with('@');
+        let (base_tokens, base_rest): (Vec<_>, Vec<_>) = base.into_iter().partition(token);
+        let (mut own_tokens, own_rest): (Vec<_>, Vec<_>) = own_full.into_iter().partition(token);
+        // Its own paper or accent but no `@pick`: the picked line's ground
+        // made from them, not paper-dark's (dark brown under black ink).
+        let has = |n: &str| own_tokens.iter().any(|(k, _)| k == n);
+        if !has("@pick") && (has("@paper") || has("@accent")) {
+            // Its own (the last it sets), else paper-dark's.
+            let value = |n: &str| {
+                let find = |list: &[(String, String)]| list.iter().rev().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+                find(&own_tokens).or_else(|| find(&base_tokens))
+            };
+            let pick = pick_from(&value("@accent").unwrap_or_default(), &value("@paper").unwrap_or_default());
+            own_tokens.push(("@pick".into(), pick));
+        }
+        Ok(base_tokens.into_iter().chain(own_tokens).chain(base_rest).chain(own_rest).collect())
+    }
+
+    /// `set -u` of a shape (THEME_SHAPES): the theme's again, the one whose
+    /// look is on (the default's before any), and no longer the person's.
+    pub fn give_shape_back(&mut self, name: &str) -> Result<(), String> {
+        let theme = if self.look_of.is_empty() { THEMES[0].0.to_string() } else { self.look_of.clone() };
+        let lines = self.theme_lines(&theme).or_else(|_| self.theme_lines(THEMES[0].0))?;
+        let value = lines.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let value = value.ok_or(format!("{name} is not a theme's shape"))?;
+        self.set_one(name, &value)?;
+        self.own_shapes.retain(|o| o != name);
+        Ok(())
+    }
+
     /// Set an option. One a theme sets, set some other way, makes the look
-    /// no built-in theme's any more: `theme` says `custom` then.
+    /// no built-in theme's any more: `theme` says `custom` then. A shape
+    /// (THEME_SHAPES) is the person's instead: it stays through themes and
+    /// the look is still the theme's.
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
         self.set_one(name, value)?;
         // By its full name: `set status-sty …` is `status-style`.
         let full = resolve_name(name).unwrap_or_else(|_| name.to_string());
+        if THEME_SHAPES.contains(&full.as_str()) {
+            if !self.own_shapes.contains(&full) {
+                self.own_shapes.push(full);
+            }
+            return Ok(());
+        }
         // (A colour by name changes nothing set already: the look is the same.)
         if full != "theme" && !full.starts_with('@') && theme_options().contains(&full.as_str()) {
             self.theme = "custom".into();
@@ -2725,12 +2777,30 @@ mod tests {
             assert!(border >= 3.0, "{theme}: the border: {border:.2}:1");
             assert!(ratio(o.pane_border_active_fg, pane) >= 3.0, "{theme}: the active border");
             // The status line's own runs (`#[fg=…,bg=…]`), each on its block or on the bar.
-            let base = crate::server::render::Style::colors(o.status_fg, bar);
-            let formats = [&o.status_left, &o.window_status_format, &o.window_status_current_format, &o.status_right];
+            let on_bar = crate::server::render::Style::colors(o.status_fg, bar);
+            // The text on the panes' borders (`pane-border-status`), where a
+            // theme shows it: on the panes' ground.
+            let on_panes = crate::server::render::Style::colors(o.pane_border_fg, pane);
+            let mut formats = vec![
+                (&o.status_left, on_bar),
+                (&o.window_status_format, on_bar),
+                (&o.window_status_current_format, on_bar),
+                (&o.status_right, on_bar),
+            ];
+            if o.pane_border_status != "off" {
+                formats.push((&o.pane_border_format, on_panes));
+            }
             let mut runs = 0;
-            for f in formats {
-                for spec in f.split("#[").skip(1).filter_map(|s| s.split_once(']')).map(|(spec, _)| spec) {
+            for (f, base) in formats {
+                for (spec, after) in f.split("#[").skip(1).filter_map(|s| s.split_once(']')) {
                     if !spec.contains("fg=") {
+                        continue;
+                    }
+                    // A run of shading blocks (`▓▒░`) is a shape, not text.
+                    // (Up to the next format, or the end of a branch.)
+                    let drawn: String = after.chars().take_while(|c| !matches!(c, '#' | ',' | '}')).collect();
+                    let shading = |c: char| ('\u{2580}'..='\u{259f}').contains(&c) || c.is_whitespace();
+                    if !drawn.trim().is_empty() && drawn.chars().all(shading) {
                         continue;
                     }
                     let s = crate::format::style_from_spec(spec, base);
@@ -2760,10 +2830,10 @@ mod tests {
                 ("gruvbox-dark", 13),
                 ("catppuccin-mocha", 13),
                 ("dracula", 13),
-                ("y2k-sky", 13),
-                ("y2k-candy", 13),
-                ("y2k-goth", 13),
-                ("y2k-netcafe", 13)
+                ("y2k-sky", 18),
+                ("y2k-candy", 18),
+                ("y2k-goth", 18),
+                ("y2k-netcafe", 18)
             ]
         );
     }
@@ -2775,7 +2845,12 @@ mod tests {
         let names = |t: &str| theme_settings(t).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         let first = names(THEMES[0].1);
         for (name, text) in THEMES {
-            assert_eq!(names(text), first, "{name} sets other options than paper-dark");
+            let other: Vec<String> = names(text).into_iter().filter(|n| !first.contains(n)).collect();
+            assert!(other.is_empty(), "{name} sets options paper-dark does not: {other:?}");
+        }
+        // paper-dark sets the shapes too, so every theme puts them back.
+        for shape in THEME_SHAPES {
+            assert!(first.iter().any(|n| n == shape), "paper-dark sets {shape}");
         }
         assert_eq!(THEMES.iter().map(|(n, _)| *n).collect::<Vec<_>>(), THEME_NAMES);
         let default = Options::default();
@@ -2812,6 +2887,60 @@ mod tests {
             o.set(&name, &value).unwrap();
         }
         assert_eq!(o.get("theme").as_deref(), Some("custom"));
+    }
+
+    /// The shapes: a theme's until set some other way; then the person's,
+    /// through every theme, the look still the theme's; `set -u` gives one
+    /// back to the theme whose look is on.
+    #[test]
+    fn a_shape_set_by_hand_stays_through_themes() {
+        let shapes = |o: &Options| THEME_SHAPES.iter().map(|n| o.get(n).unwrap()).collect::<Vec<_>>();
+        let default = Options::default();
+        // A theme that sets none of them: paper-dark's.
+        let mut o = Options::default();
+        o.set("theme", "nord").unwrap();
+        assert_eq!(shapes(&o), shapes(&default));
+        // One that does (the person's own), then one that does not: back to
+        // paper-dark's.
+        let dir = std::env::temp_dir().join(format!("keepane-shapes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("shaped.conf"), "set -g pane-border-lines double\nset -g status-justify centre\n")
+            .unwrap();
+        o.set("theme-path", &dir.to_string_lossy()).unwrap();
+        o.set("theme", "shaped").unwrap();
+        assert_eq!(o.get("pane-border-lines").as_deref(), Some("double"));
+        assert!(o.own_shapes.is_empty(), "a theme's, not the person's");
+        o.set("theme", "nord").unwrap();
+        assert_eq!(shapes(&o), shapes(&default), "nord replaces the shaped one whole");
+        // By hand: the person's, the look still nord's.
+        o.set("pane-border-lines", "simple").unwrap();
+        o.set("status-just", "right").unwrap();
+        assert_eq!(o.get("theme").as_deref(), Some("nord"));
+        o.set("theme", "shaped").unwrap();
+        assert_eq!(
+            (o.get("pane-border-lines").as_deref(), o.get("status-justify").as_deref()),
+            (Some("simple"), Some("right"))
+        );
+        // Given back: the theme's again, and the next theme's after.
+        o.give_shape_back("pane-border-lines").unwrap();
+        assert_eq!(o.get("pane-border-lines").as_deref(), Some("double"));
+        o.set("theme", "nord").unwrap();
+        assert_eq!(o.get("pane-border-lines").as_deref(), Some("heavy"));
+        assert_eq!(o.get("status-justify").as_deref(), Some("right"), "still the person's");
+        // Before any theme: the default's.
+        let mut fresh = Options::default();
+        fresh.set("pane-border-lines", "double").unwrap();
+        fresh.give_shape_back("pane-border-lines").unwrap();
+        assert_eq!((fresh.get("pane-border-lines").as_deref(), fresh.own_shapes.len()), (Some("heavy"), 0));
+        assert!(fresh.give_shape_back("mouse").is_err());
+        // A colour set by hand still makes the look custom.
+        o.set("status-style", "bg=red").unwrap();
+        assert_eq!(o.get("theme").as_deref(), Some("custom"));
+        // ... and `set -u` of a shape then still knows whose look it is.
+        o.set("pane-border-lines", "simple").unwrap();
+        o.give_shape_back("pane-border-lines").unwrap();
+        assert_eq!(o.get("pane-border-lines").as_deref(), Some("heavy"), "nord's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Every theme file in themes/ reads and sets, and after tokyo-day each

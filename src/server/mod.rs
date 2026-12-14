@@ -9060,6 +9060,10 @@ impl Server {
                     }
                 }
                 for (name, _, source) in options {
+                    // A shape put back that was a theme's stays the themes'.
+                    if source.as_deref().is_none_or(|s| s.starts_with("theme ")) {
+                        self.opts.own_shapes.retain(|o| *o != name);
+                    }
                     match source {
                         Some(s) => self.option_source.insert(name, s),
                         None => self.option_source.remove(&name),

@@ -2495,6 +2495,71 @@ async fn the_clock_shows_other_places_and_the_month() {
     h.cli(&["kill-server"]).await;
 }
 
+/// A theme brings its shapes (the panes' lines, a title line over each pane,
+/// where the windows sit) and the next theme takes them back; a shape set by
+/// hand stays through themes, and `set -u` gives it back to the theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_brings_its_shapes_and_yours_stay() {
+    let h = Harness::start("shapes").await;
+    let (code, _, err) = h.cli(&["new", "-d", "-s", "sh", "-x", "80", "-y", "24"]).await;
+    assert_eq!(code, 0, "{err}");
+    let shapes = async || {
+        let mut v = Vec::new();
+        for n in ["pane-border-lines", "pane-border-status", "status-justify", "theme"] {
+            v.push(h.cli(&["show", "-gv", n]).await.1.trim().to_string());
+        }
+        v
+    };
+    let height = async || h.cli(&["display-message", "-p", "-t", "sh", "#{pane_height}"]).await.1.trim().to_string();
+    // The tests' config draws single lines (its own, so kept): given back.
+    assert_eq!(shapes().await[0], "single");
+    for n in ["pane-border-lines", "pane-border-status", "status-justify"] {
+        h.cli(&["set", "-gu", n]).await;
+    }
+    h.cli(&["set", "-g", "theme", "paper-dark"]).await;
+    let plain = height().await;
+    assert_eq!(shapes().await, ["heavy", "off", "left", "paper-dark"]);
+    // The netcafe's: ASCII lines, a title line over the pane (a row less).
+    h.cli(&["set", "-g", "theme", "y2k-netcafe"]).await;
+    assert_eq!(shapes().await, ["simple", "top", "absolute-centre", "y2k-netcafe"]);
+    assert_eq!(height().await.parse::<u32>().unwrap() + 1, plain.parse::<u32>().unwrap());
+    // nord sets none: paper-dark's again, and the row back.
+    h.cli(&["set", "-g", "theme", "nord"]).await;
+    assert_eq!(shapes().await, ["heavy", "off", "left", "nord"]);
+    assert_eq!(height().await, plain);
+    // By hand: kept through a theme, which is still that theme (not custom).
+    h.cli(&["set", "-g", "pane-border-lines", "double"]).await;
+    h.cli(&["set", "-g", "theme", "y2k-netcafe"]).await;
+    assert_eq!(shapes().await, ["double", "top", "absolute-centre", "y2k-netcafe"]);
+    assert_eq!(source_of(&h, "pane-border-lines").await, "set");
+    assert_eq!(source_of(&h, "pane-border-status").await, "theme y2k-netcafe");
+    // Given back: the netcafe's, then nord's with the next theme.
+    let (code, _, err) = h.cli(&["set", "-gu", "pane-border-lines"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(shapes().await, ["simple", "top", "absolute-centre", "y2k-netcafe"]);
+    assert_eq!(source_of(&h, "pane-border-lines").await, "theme y2k-netcafe");
+    h.cli(&["set", "-g", "theme", "nord"]).await;
+    assert_eq!(shapes().await, ["heavy", "off", "left", "nord"]);
+    // Set by hand to the value it has: the person's, until reload-settings
+    // runs the files again (which do not set it).
+    h.cli(&["set", "-g", "pane-border-status", "off"]).await;
+    h.cli(&["set", "-g", "theme", "y2k-netcafe"]).await;
+    assert_eq!(shapes().await[1], "off", "kept");
+    let (code, _, err) = h.cli(&["reload-settings"]).await;
+    assert_eq!(code, 0, "{err}");
+    h.cli(&["set", "-g", "theme", "y2k-netcafe"]).await;
+    assert_eq!(shapes().await[1], "top", "the theme's again after reload-settings");
+    h.cli(&["kill-server"]).await;
+}
+
+/// Where option `name` came from, as `show-settings -J` says now.
+async fn source_of(h: &Harness, name: &str) -> String {
+    let (_, out, _) = h.cli(&["show-settings", "-J"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let o = v["options"].as_array().unwrap().iter().find(|o| o["name"] == name).cloned().unwrap();
+    o["source"].as_str().unwrap_or_default().to_string()
+}
+
 /// `clock-mode-face`: the time as a dial in braille whose second hand moves
 /// with no key pressed, in rounded digits, as seven segments, and back in
 /// blocks; a face not known is refused and the one set kept.
@@ -3971,6 +4036,10 @@ async fn a_theme_of_your_own_is_listed_and_the_picker_shows_each() {
     c.wait_for("the picker gone", |s| !s.contents().contains("(theme-path)")).await;
     assert_eq!(show("theme").await, "zz-mine");
     assert_eq!(bg(c.screen.screen()), Some(mine));
+    // Esc on the custom look set each option again: the shapes no one set
+    // are still the themes', the config's single lines still its own.
+    assert_eq!(h.cli(&["set", "-g", "theme", "y2k-netcafe"]).await.0, 0);
+    assert_eq!((show("pane-border-status").await, show("pane-border-lines").await), ("top".into(), "single".into()));
     let _ = std::fs::remove_dir_all(&dir);
     h.cli(&["kill-server"]).await;
 }

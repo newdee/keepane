@@ -925,12 +925,26 @@ into sea blue); `nord`,
 2008's netcafes and messengers, each writing the current pane's agent on
 the status line as a messenger shows a friend (a dot and `[在线]`, `[忙碌中]`
 or `[等你回话]`; busy as an `ai` pane's `#{pane_state}` says, so a `normal`
-pane's agent is always `[在线]`): `y2k-sky` (sky-blue bars on white) and `y2k-candy` (candy
-pink), light; `y2k-goth` (black, hot pink and violet, its words in
-火星文) and `y2k-netcafe` (a CRT's green-cyan on blue-grey), dark.
+pane's agent is always `[在线]`), and each with shapes of its own: a title
+line over each pane with its number, its title and its agent the same way
+(`pane-border-status top`), its lines and where its windows sit:
+`y2k-sky` (sky-blue bars on white; double lines, each pane's title as a
+chat window's bar, the windows as buttons) and `y2k-candy` (candy pink;
+thin lines, flowers, the windows in the middle), light; `y2k-goth` (black,
+hot pink and violet, its words in 火星文; heavy lines, daggers, the windows
+on the right, the current one `-=[ like this ]=-`) and `y2k-netcafe` (a
+CRT's green-cyan on blue-grey; ASCII lines, `[1] title`, the windows
+`<like this>` in the very middle), dark.
+A theme sets colours and shapes: the shapes are `pane-border-lines`,
+`pane-border-status`, `pane-border-format` and `status-justify`. A shape
+you set yourself (in the config, with `set`, on the settings board) is
+yours: it stays when a theme is set, and the look is still that theme's
+(`theme` does not turn `custom`, as it does when you set one of a theme's
+colours); `set -u` gives it back to the theme. Every theme replaces the
+one before whole, so the shapes `y2k-netcafe` brings are gone with `nord`.
 A theme of your own is a `NAME.conf` in `theme-path` (`~/.keepane/themes`),
 lines of `set -g` as the built-in ones are, of the options a theme sets;
-what it leaves out is `paper-dark`'s, and `set -g theme NAME` reads the
+what it leaves out is `paper-dark`'s (a built-in theme's too), and `set -g theme NAME` reads the
 file each time (a built-in name there is not taken), so `theme-path` is set before it (the settings file is written so). `list-themes` prints
 every theme; `pick-theme` lists them and shows each as the cursor (or the
 mouse) reaches it, Enter keeps it, Esc puts back the look it opened on.

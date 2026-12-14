@@ -7898,3 +7898,27 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 遗留：远端 pane 的 `-t`/`-e`（要改 link 协议）；MCP `create_pane` 的 `env` 参数；shell 函数不支持（设计如此）。
 
 发版时 CI（三个系统）抓到范围外的 1 项：`tab_completes_at_the_prompt_and_the_shell_gets_a_completer` 期望 `splitw -` 的补全是 `(-h -v -b -d -f -c +2)`；`split-window` 多了 `-e`，现在是 `+3`。代码按设计改了行为，是测试的旧期望，改成 `+3`。教训：改了 FLAGS 表要 grep e2e 里补全的显示（单元测试 `flags_of` 改了，e2e 这一处没 grep 到）。随后本地 Windows 全量 e2e 有 2 项失败：`a_pane_knows_where_its_shell_went` 的屏幕是 `PS C:/Windows>`——本机 `profile.ps1` 2026-12-12 被 `ut shell enable` 加了 UnifyTerm 的 init，提示符里的路径变成 `/`；CI 同一 commit 上这一项通过，**环境的问题**，断言加固为两种斜杠都接受。`a_copy_fed_the_changes_after_a_snapshot_shows_what_the_pane_shows` 单独重跑 3 次都过（并行负载下的抖动，推断）。修后 Windows 全量 e2e 219 过 / 1 ignored。
+
+## 277. 主题有了形状：Y2K 主题的线型、pane 标题栏、窗口列表位置；你自己设的形状换主题时保留（2026-12-14）
+
+用户 2026-12-14："为什么我感觉后面新增了几个y2k主题，和之前的没什么太大的区别？"看过根源分析和 A（只改主题文件）/B（先扩大主题能设的选项）两种修法后："B"。
+
+- **原因**：数据：18 个主题里 17 个设同样的 13 个选项；不看颜色，每个 Y2K 主题和 `paper` 只差 2 行（左边色块、右边的在线状态），`tokyo-day`、`nord` 也只差 2 行。根源：`theme_options()` 规定主题能设的就是 `paper-dark` 设过的 13 个，只管颜色和状态栏文字，管不到形状（线型、pane 标题栏、窗口列表位置）；而 Y2K 的辨识度主要在形状。个性还是共性：共性（所有主题都受限，Y2K 最明显）；结构缺陷（主题能设什么由第一个主题碰巧写了什么决定）。
+- **改动**：
+  - `config.rs`：`THEME_SHAPES` = `pane-border-lines`、`pane-border-status`、`pane-border-format`、`status-justify`，写进 `paper-dark.conf`（值等于原来的默认值，`the_paper_dark_theme_is_the_default_look` 照常通过），于是进了 `theme_options()`。`theme_lines`：每个主题（内置的也一样，原来只有用户主题这样）都是 paper-dark 的行再加自己的行，所以没写形状的主题取 paper-dark 的，一个主题整个替换上一个。
+  - 你自己设的形状（配置、`set`、设置面板）记在 `Options.own_shapes`：换主题时不覆盖，`theme` 也不变成 `custom`（颜色仍然会）。`set -u` 交给 `give_shape_back`：还给当前样子的主题（`look_of`，`theme` 是 `custom` 时也知道），不是默认值。`reload-settings` 清空标记；`pick-theme` 在 custom 样子上按 Esc 逐项写回时，原来不是你设的形状去掉标记；`show-settings` 的来源对你设的形状仍然是 `set`/配置行。
+  - 为什么要这条规则：设置面板把 `set -g theme X` 存进设置文件，它在配置之后运行；没有这条规则，配置里的 `status-justify centre`、`pane-border-lines double` 每次启动都会被主题覆盖——老用户的行为会变。
+  - 4 个 Y2K 主题：都开 `pane-border-status top`，每个 pane 顶上一条标题栏（编号、标题，以及像好友列表那样的 agent 状态，用各自状态栏的字和颜色）。`y2k-sky` 双线、标题像聊天窗口的蓝色窗口栏（▓▒░ 渐变）、窗口画成按钮、靠左；`y2k-candy` 细线、✿ ❀ ✧、窗口居中；`y2k-goth` 粗线、†（✠ 在很多字体里没有，截图里是方框，换掉）、窗口靠右、当前的 `-=[ … ]=-`；`y2k-netcafe` ASCII 线、`[1] 标题`、窗口 `<…>` 正中。各自状态栏左边和窗口列表也换了，旧注释一起改。
+  - 对比度测试：打开了 `pane-border-status` 的主题，标题栏每段文字对它的底色（没写就是 pane 底色）4.5:1；只由 ▓▒░ 组成的段是形状不是文字，跳过（取到下一个 `#`、`,`、`}` 为止）。Y2K 每个检查的段从 13 变 18。
+  - `tests/demo_frames.rs` 加 `record_theme_still`（一个主题的一张截图，两个窗口三个 pane），不在 make-demos 里；这次改前改后的对照都用它拍。
+  - 文档：手册主题一段（形状是哪 4 个、你设的保留、`set -u`、每个 Y2K 的形状）、README 两份。
+- 会不会引入新 bug：不设形状的 13 个内置主题，改前改后 nord 的截图逐像素相同（取 paper-dark 的默认形状）；内置主题改成"paper-dark 再加自己的"，因为它们原来就设齐了 13 个选项，结果不变（`a_colour_is_named_once…`、主题测试全过）。用户主题原来的规则（不能设 paper-dark 没有的选项、`@` 名字）不变。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 1 | 代码正确性（读 diff）+ 测试 | fmt 0、clippy 0；Windows lib 932 / 3 ignored、范围内 e2e 23（按测试体 grep `theme`、`pane-border`、`status-justify`、`custom`、`pick-theme`、`settings` 得到，加补全测试）、console 16 / 1 ignored；全过。review **发现**：`reload-settings` 只 unset 值和默认不同的选项；你设的形状恰好等于默认值（如 `pane-border-status off`）时标记留下，之后配置里删了这行，换主题也不变。改：reload 清空 `own_shapes`；e2e 加这一段（设 off → reload → netcafe 是 top）。 | 有问题，修掉，重新计数 |
+| 2 | 机制通路存活（变异 9 个） | 主题覆盖你设的形状、手设形状变 custom、`set -u` 给默认值、reload 不清标记、你设的形状来源被写成主题、内置主题不叠在 paper-dark 上、标题栏不查对比度、Esc 不清标记、`set -u` 后仍算你的：9/9 被抓到（单元测试 5 个、e2e 4 个；Esc 那个靠 `a_theme_of_your_own…` 末尾新加的断言）。还原后各处 grep 都在。测试：Windows lib 932、e2e 22、console 16；Linux clippy 0、lib 910 / 3 ignored、e2e 22；全过。 | 干净（1/3） |
+| 3 | 边界与退化输入 | 临时测试（已删）：用户主题里形状值写错（`zigzag`）→ 整个主题拒绝，`Options` 逐字段不变，报 "bad pane-border-lines 'zigzag' (one of …)"；缩写名（`pane-border-li`、`status-just`）可用；只设形状的主题颜色取 paper-dark 的；手设错值被拒且不记成你的。内置主题里每个非 ASCII 字符（中文除外）按 `unicode-width` 都是 1 格；†、▒、▓、━ 在把歧义字符画成两格的中日韩终端里是 2 格——和边框线 ━┃、原有的 ● 同一类，keepane 一直按 1 格，不是新风险（记下）。测试：Windows lib 932、e2e 22；Linux clippy 0、lib 910、e2e 22；全过。 | 干净（2/3） |
+| 4 | 可复现 + 文档与代码一致 | `y2k-sky`、`y2k-netcafe` 各录两次截图，帧 JSON 去掉时钟后逐字节相同（11457、11301 字节）；goth 换 † 后重拍一张看过。手册测试 8 过。文档对照：4 个形状即 `THEME_SHAPES`；"theme 不变 custom""`set -u` 还给主题""一个主题整个替换上一个"各有测试；每个 Y2K 的线型（double/single/heavy/simple）、窗口位置（left/centre/right/absolute-centre）、装饰和主题文件一致。没有发现问题。 | 干净（3/3），验收通过 |
+
+遗留：主题列表分组（用户 2026-12-14 已说"改吧"，网页、`pick-theme`、设置面板一起改），下一版做。

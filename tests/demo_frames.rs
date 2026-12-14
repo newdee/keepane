@@ -2527,3 +2527,39 @@ fn color(c: vt100::Color) -> String {
         vt100::Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
     }
 }
+
+/// One still of the theme KEEPANE_DEMO_THEME names (paper-dark when not
+/// set): two windows, three panes, to see a theme's colours and shapes
+/// before and after a change. Not in make-demos.ps1 (no picture of the docs).
+///
+/// ```powershell
+/// $env:KEEPANE_DEMO_THEME = "y2k-sky"; $env:KEEPANE_DEMO_OUT = "target/theme-frames"
+/// cargo test --release --test demo_frames -- --ignored --exact record_theme_still
+/// pwsh -File tools/render-frames.ps1 -In target/theme-frames -Out target/theme-png -Only 0
+/// ```
+#[test]
+#[ignore = "recording, not an assertion; run with --ignored"]
+fn record_theme_still() {
+    let theme = std::env::var("KEEPANE_DEMO_THEME").unwrap_or_else(|_| "paper-dark".into());
+    let out_dir = std::env::var("KEEPANE_DEMO_OUT").unwrap_or_else(|_| "target/theme-frames".into());
+    let mut d = Demo::start("themes", &out_dir, "");
+    let (rec, socket) = (&mut d.rec, d.socket.clone());
+    rec.wait_for("shell", |s| s.contents().contains("PS>"), 30);
+    rec.type_line(&format!("keepane -L {socket} new -s dev"));
+    rec.wait_for("session", |s| s.contents().contains("dev"), 30);
+    rec.hold(3);
+    rec.key("\x02c");
+    rec.hold(3);
+    rec.key("\x020");
+    rec.hold(3);
+    rec.key("\x02%");
+    rec.hold(3);
+    rec.type_line("git status --short; 'clean'");
+    rec.hold(3);
+    rec.key("\x02\"");
+    rec.hold(3);
+    rec.type_line("1..3 | ForEach-Object { \"build step $_ ok\" }");
+    rec.hold(6);
+    rec.still(&theme);
+    d.finish();
+}
