@@ -1035,7 +1035,7 @@ source-file ~/.keepane/themes/plain.conf   # 换回 tmux 的样子
 set -g theme paper
 ```
 
-自己的主题放在 `~/.keepane/themes`（`theme-path`）里，文件名是 `主题名.conf`：每行一条 `set -g`，和内置主题一样，只能设主题会设的选项（颜色、状态栏、边框）；没写的选项用 `paper-dark` 的，所以换主题时照样整套替换。每次 `set -g theme 主题名` 都重新读文件，所以 `theme-path` 要写在它前面（`save-settings` 会按这个顺序写）；和内置主题同名的文件不算。`list-themes` 列出所有主题；`pick-theme` 打开主题列表，光标或鼠标移到哪个就立刻换成哪个，Enter 保留，Esc 换回打开前的样子。设置板（`prefix g`）和手机页面里也能选到自己的主题。
+自己的主题放在 `~/.keepane/themes`（`theme-path`）里，文件名是 `主题名.conf`：每行一条 `set -g`，和内置主题一样，只能设主题会设的选项（颜色、状态栏、边框）；没写的选项用 `paper-dark` 的，所以换主题时照样整套替换。每次 `set -g theme 主题名` 都重新读文件，所以 `theme-path` 要写在它前面（`save-settings` 会按这个顺序写）；和内置主题同名的文件不算。`list-themes` 列出所有主题；`pick-theme` 打开主题列表，光标或鼠标移到哪个就立刻换成哪个，Enter 保留，Esc 换回打开前的样子。设置板（`prefix g`）和手机页面里也能选到自己的主题。这三处都按组列主题：keepane 自己的、经典配色、双色渐变、Y2K、你自己的；手机页面上每个主题旁边有一块色样。
 
 每套主题都在开头把颜色各命名一次：`@paper`（pane 底色）、`@ink`（pane 文字）、`@bar` 和 `@soft`（状态栏和它的文字）、`@muted`、`@line`（边框）、`@accent`、`@warn`、`@pick`（选中行的底色：强调色混进底色，主题文字在上面看得清；自己的主题设了底色或强调色、没设 `@pick` 时，用它们算出一个）；后面的行写 `#{@accent}` 这样的引用。选项的值里写 `#{@名字}`，在设置这个选项的那一刻替换成那个 `@` 选项当时的值（没设过的名字原样保留；密钥原样保存；只改 `@` 颜色不会让 `theme` 变成 `custom`）。所以自己的主题可以从一份副本开始、改一处颜色就全改，也可以只设 `@` 颜色、其余沿用 paper-dark 的。
 

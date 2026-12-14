@@ -2591,7 +2591,9 @@ colours, the status line, the borders); what it leaves out is
 is passed over. `list-themes` prints every theme, and `pick-theme` lists
 them and shows each as the cursor or the mouse reaches it: Enter keeps it,
 Esc puts back the look it opened on. The settings board (`prefix g`) and
-the phone's page offer the user's themes too.
+the phone's page offer the user's themes too. All three show the themes
+in groups: keepane's own, classics, two accents, Y2K and yours; the page
+with a swatch of each theme's colours.
 
 Each theme names its colours once, at its top: `@paper` (the panes),
 `@ink` (their text), `@bar` and `@soft` (the status line and its text),

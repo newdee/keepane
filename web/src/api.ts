@@ -130,12 +130,32 @@ export type StatusLine = {
   right: Seg[];
 };
 
-/** The terminal's theme: what a pane's text is drawn in. */
+/** A theme in the list (`list-themes -J`): its group (id and title) and
+ *  its colours at a glance, `#rrggbb` or null (the terminal's own). */
+export type ThemeRow = {
+  name: string;
+  group: string;
+  title: string;
+  paper: string | null;
+  bar: string | null;
+  accent: string | null;
+  accent2: string | null;
+};
 /** The terminal's theme: its name, every name there is, the colours a
  *  pane's text is drawn in; and its two accents when it has a second
  *  (`@accent`, `@accent2`: the page sweeps its accents from one to the
- *  other), null or missing otherwise. */
-export type Theme = { name: string; names: string[]; fg: string; bg: string; palette: string[]; accent?: string | null; accent2?: string | null };
+ *  other), null or missing otherwise. `themes`: every theme with its group
+ *  and colours (missing from a server before 1.14). */
+export type Theme = {
+  name: string;
+  names: string[];
+  themes?: ThemeRow[];
+  fg: string;
+  bg: string;
+  palette: string[];
+  accent?: string | null;
+  accent2?: string | null;
+};
 
 /** A command on its line: [line, start ms, end ms, exit, last, stop,
  *  command]. What was typed runs to line `last` (it may wrap), what it

@@ -226,11 +226,11 @@ fn the_theme_steps_through_the_users_own_themes_too() {
     assert_eq!(b.picked().unwrap().name, "theme");
     assert_eq!(b.key(special(KeyCode::Left)), set("theme", "mine"), "back from the first: the user's, last");
     b.key(k('z'));
-    // Seventeen built-in themes and the user's do not fit the line: it shows
-    // those around the one set, so paper-dark (the first) and its next ones.
+    // The themes of the group of the one set, under its title: paper-dark's
+    // three; the others, the user's too, left out.
     let text = read(&b);
-    assert!(text.contains(" paper-dark · paper · terminal · "), "from the first: {text}");
-    assert!(text.contains(" · …  (←/→; Enter types another)") && !text.contains("mine"), "the rest left out: {text}");
+    assert!(text.contains(" keepane's own: paper-dark · paper · terminal  (←/→; Enter types another)"), "{text}");
+    assert!(!text.contains("terminal · tokyo-night") && !text.contains("· mine"), "the other groups left out: {text}");
     // Set to the user's own (the server says so): it and the ones before it.
     for o in v["options"].as_array_mut().unwrap() {
         if o["name"] == "theme" {
@@ -239,8 +239,20 @@ fn the_theme_steps_through_the_users_own_themes_too() {
     }
     b.set_settings(&v.to_string());
     let text = read(&b);
-    assert!(text.contains("y2k-netcafe · mine  (←/→"), "the user's, last, in sight: {text}");
-    assert!(text.contains(" … · ") && !text.contains("paper-dark · paper ·"), "the first ones left out: {text}");
+    assert!(text.contains(" yours (theme-path): mine  (←/→"), "the user's, in its own group: {text}");
+    assert!(
+        !text.contains("y2k-netcafe · mine") && !text.contains("paper-dark · paper ·"),
+        "the others left out: {text}"
+    );
+    // One in the middle of a group: the whole group.
+    for o in v["options"].as_array_mut().unwrap() {
+        if o["name"] == "theme" {
+            o["value"] = serde_json::json!("y2k-goth");
+        }
+    }
+    b.set_settings(&v.to_string());
+    let text = read(&b);
+    assert!(text.contains(" Y2K: y2k-sky · y2k-candy · y2k-goth · y2k-netcafe  (←/→"), "{text}");
 }
 
 /// A choice whose steps fit its line is shown whole, no `…`.
@@ -254,7 +266,14 @@ fn a_short_choice_is_shown_whole() {
     // The theme list at a narrow width: around the value, never wider.
     let t = crate::optinfo::info("theme").expect("theme");
     let narrow = b.choices(t, 60);
-    assert!(crate::settings::width_of(&narrow) <= 60 && narrow.starts_with("paper-dark · "), "{narrow}");
+    assert!(crate::settings::width_of(&narrow) <= 60 && narrow.starts_with("keepane's own: paper-dark · "), "{narrow}");
+    // `custom` (a look that is no theme's): the first group.
+    let mut o = Options::default();
+    o.set("status-style", "bg=red").unwrap();
+    assert_eq!(o.get("theme").as_deref(), Some("custom"));
+    b.set_settings(&json_of(&o, None));
+    let line = b.choices(t, 150);
+    assert!(line.starts_with("keepane's own: paper-dark · paper · terminal  ("), "{line}");
 }
 
 fn keepane_themes() -> Vec<String> {

@@ -3969,11 +3969,42 @@ async fn a_theme_of_your_own_is_listed_and_the_picker_shows_each() {
     c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
     let dir = std::env::temp_dir().join(format!("keepane-test-picktheme-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("none")).unwrap();
+    // No theme of the user's: no group for them in the picker.
+    assert_eq!(h.cli(&["set", "-g", "theme-path", &dir.join("none").to_string_lossy()]).await.0, 0);
+    c.prefix(':').await;
+    c.type_str("pick-theme").await;
+    c.enter().await;
+    c.wait_for("the picker to its end", |s| s.contents().contains("── keepane's own")).await;
+    c.type_str("G").await;
+    c.wait_for("the last group", |s| s.contents().contains("  y2k-netcafe")).await;
+    assert!(!c.screen.screen().contents().contains("── yours"), "{}", c.screen.screen().contents());
+    c.key(0x1B, '\x1b', 0).await;
+    c.wait_for("the picker gone", |s| !s.contents().contains("── keepane's own")).await;
     std::fs::write(dir.join("zz-mine.conf"), "set -g window-style \"fg=#e0e0e0,bg=#202428\"\n").unwrap();
+    // One that does not read (an option no theme sets): listed, no colours.
+    std::fs::write(dir.join("zz-bad.conf"), "set -g mouse on\n").unwrap();
     assert_eq!(h.cli(&["set", "-g", "theme-path", &dir.to_string_lossy()]).await.0, 0);
+    let (_, json, _) = h.cli(&["list-themes", "-J"]).await;
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap_or_default();
+    let bad = rows.iter().find(|r| r["name"] == "zz-bad").cloned().unwrap_or_default();
+    assert_eq!(
+        (bad["group"].as_str(), &bad["paper"], &bad["accent"]),
+        (Some("own"), &serde_json::Value::Null, &serde_json::Value::Null),
+        "{json}"
+    );
+    std::fs::remove_file(dir.join("zz-bad.conf")).unwrap();
     let (code, out, _) = h.cli(&["list-themes"]).await;
     assert_eq!((code, out.lines().next(), out.lines().last()), (0, Some("paper-dark"), Some("zz-mine")), "{out}");
+    // As JSON: the user's own in the last group, its colours over paper-dark's.
+    let (code, json, _) = h.cli(&["list-themes", "-J"]).await;
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap_or_default();
+    let mine = rows.last().cloned().unwrap_or_default();
+    assert_eq!(
+        (code, rows.len(), mine["name"].as_str(), mine["group"].as_str(), mine["paper"].as_str()),
+        (0, out.lines().count(), Some("zz-mine"), Some("own"), Some("#171716")),
+        "{json}"
+    );
     let show = async |o: &str| h.cli(&["show-options", "-gv", o]).await.1.trim().to_string();
     assert_eq!(show("theme").await, "custom", "tmux's plain look, which no theme is");
     let bg = |s: &vt100::Screen| s.cell(1, 5).map(|c| c.bgcolor());
@@ -3983,7 +4014,9 @@ async fn a_theme_of_your_own_is_listed_and_the_picker_shows_each() {
         c.prefix(':').await;
         c.type_str("pick-theme").await;
         c.enter().await;
-        c.wait_for("the picker", |s| s.contents().contains("zz-mine  (theme-path)")).await;
+        // In groups (22 lines and their titles): the user's at the bottom,
+        // below the screen of the test.
+        c.wait_for("the picker", |s| s.contents().contains("── keepane's own")).await;
         c.type_str("G").await;
     };
     let source = async || {
@@ -4002,7 +4035,12 @@ async fn a_theme_of_your_own_is_listed_and_the_picker_shows_each() {
     c.prefix(':').await;
     c.type_str("pick-theme").await;
     c.enter().await;
-    c.wait_for("the picker", |s| s.contents().contains("zz-mine  (theme-path)")).await;
+    c.wait_for("the picker", |s| s.contents().contains("── keepane's own")).await;
+    // Down to it (the look it shows), one up, then the click on it.
+    c.type_str("G").await;
+    c.wait_for("zz-mine in sight", |s| bg(s) == Some(mine)).await;
+    c.type_str("k").await;
+    c.wait_for("one up", |s| bg(s) != Some(mine) && s.contents().contains("  zz-mine")).await;
     let y =
         (0..ROWS).find(|&y| c.screen.screen().rows(0, COLS).nth(usize::from(y)).is_some_and(|r| r.contains("zz-mine")));
     let y = y.expect("the user's line") as i16;
@@ -4028,6 +4066,15 @@ async fn a_theme_of_your_own_is_listed_and_the_picker_shows_each() {
     c.wait_for("zz-mine shown over nord", |s| bg(s) == Some(mine)).await;
     c.key(0x1B, '\x1b', 0).await;
     c.wait_for("nord again", |s| bg(s) == Some(nord) && !s.contents().contains("zz-mine")).await;
+    assert_eq!(show("theme").await, "nord");
+    // It opens on the line of the theme in use (under the group titles):
+    // Enter at once keeps it.
+    c.prefix(':').await;
+    c.type_str("pick-theme").await;
+    c.enter().await;
+    c.wait_for("the picker", |s| s.contents().contains("── keepane's own")).await;
+    c.enter().await;
+    c.wait_for("the picker gone", |s| !s.contents().contains("── keepane's own")).await;
     assert_eq!(show("theme").await, "nord");
     // Enter: kept.
     pick(&mut c).await;
@@ -4181,20 +4228,38 @@ async fn a_theme_draws_the_panes_and_the_page_can_set_it() {
             "terminal",
             "tokyo-night",
             "tokyo-day",
-            "prism",
-            "citrus",
-            "aurora",
-            "synth-day",
             "nord",
             "gruvbox-dark",
             "catppuccin-mocha",
             "dracula",
+            "prism",
+            "citrus",
+            "aurora",
+            "synth-day",
             "y2k-sky",
             "y2k-candy",
             "y2k-goth",
             "y2k-netcafe"
         ])
     );
+    // Each in its group, with its colours at a glance (`list-themes -J`):
+    // the same names in the same order; the terminal's own colours none.
+    let rows = v["themes"].as_array().expect("themes");
+    let names: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
+    assert_eq!(serde_json::json!(names), v["names"]);
+    let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap().clone();
+    assert_eq!(
+        row("tokyo-day"),
+        serde_json::json!({ "name": "tokyo-day", "group": "classic", "title": "classics",
+            "paper": "#e1e2e7", "bar": row("tokyo-day")["bar"], "accent": row("tokyo-day")["accent"], "accent2": null })
+    );
+    assert!(row("tokyo-day")["bar"].as_str().is_some_and(|b| b.starts_with('#')), "{rows:?}");
+    assert_eq!((row("prism")["group"].as_str(), row("prism")["accent2"].is_string()), (Some("two-accents"), true));
+    assert_eq!(
+        (row("terminal")["group"].as_str(), &row("terminal")["paper"]),
+        (Some("keepane"), &serde_json::Value::Null)
+    );
+    assert_eq!(row("y2k-goth")["group"].as_str(), Some("y2k"));
     let (code, body) = http(addr, "POST", "/api/theme?name=solarized", "k", "").await;
     assert_eq!(code, 400, "{body}");
     let (code, body) = http(addr, "POST", "/api/theme?name=tokyo-night", "k", "").await;

@@ -912,11 +912,22 @@ impl Board {
     /// A choice's steps on a line `width` wide: all of them when they fit,
     /// else those around the value it has now, `…` where some are left out,
     /// so the one set and its neighbours stay in sight (`theme` names 17
-    /// built-in themes, then the user's own).
+    /// built-in themes, then the user's own). `theme`: the themes of the
+    /// group it is in (THEME_GROUPS), under its title; ←/→ go on into the
+    /// next group.
     fn choices(&self, o: &OptInfo, width: usize) -> String {
         const TAIL: &str = "  (←/→; Enter types another)";
-        let steps = self.steps(o);
-        let room = width.saturating_sub(width_of(TAIL));
+        let mut steps = self.steps(o);
+        let mut head = String::new();
+        if o.name == "theme" && !steps.is_empty() {
+            let now = self.rows.get(o.name).map(|r| r.value.as_str()).unwrap_or_default();
+            // `custom` is no group's: the first group then.
+            let of = if steps.iter().any(|s| s == now) { now } else { steps[0].as_str() };
+            let (group, title) = crate::config::theme_group(of);
+            steps.retain(|s| crate::config::theme_group(s).0 == group);
+            head = format!("{title}: ");
+        }
+        let room = width.saturating_sub(width_of(TAIL) + width_of(&head));
         let line = |lo: usize, hi: usize| {
             let mut s = steps[lo..hi].join(" · ");
             if lo > 0 {
@@ -928,7 +939,7 @@ impl Board {
             s
         };
         if steps.is_empty() || width_of(&line(0, steps.len())) <= room {
-            return format!("{}{TAIL}", steps.join(" · "));
+            return format!("{head}{}{TAIL}", steps.join(" · "));
         }
         let now = self.rows.get(o.name).map(|r| r.value.as_str());
         let at = steps.iter().position(|s| Some(s.as_str()) == now).unwrap_or(0);
@@ -947,7 +958,7 @@ impl Board {
                 break;
             }
         }
-        format!("{}{TAIL}", line(lo, hi))
+        format!("{head}{}{TAIL}", line(lo, hi))
     }
 
     fn head(&self) -> String {

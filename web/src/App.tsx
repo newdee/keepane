@@ -1,7 +1,7 @@
 import { Button, Chip, Dropdown, Header, Label, Separator, Toast, toast } from "@heroui/react";
 import { setVoice, voiceOf } from "./components/Voice";
 import { HttpsSheet, httpsOffered, useHttpsUpgrade } from "./components/Https";
-import { Check, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, ShieldCheck, Sun, SwatchBook } from "lucide-react";
+import { Check, ChevronRight, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, ShieldCheck, Sun, SwatchBook } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, key, keptPane, post, q, startPlace, type DoneItem, type Info, type Pane, type Renamed } from "./api";
 import {
@@ -27,26 +27,9 @@ import { EDGE, PaneView } from "./components/PaneView";
 import { ConfirmClose, InboxSheet, RenameDialog, Switcher } from "./components/Sheets";
 import { ChatView, useChatUnread } from "./components/Chat";
 import { SharesView } from "./components/Shares";
+import { ThemeSheet, themeLabel } from "./components/Themes";
 import { store, stored } from "./format";
 
-const THEME_NAMES: Record<string, string> = {
-  "paper-dark": "Paper Dark",
-  paper: "Paper",
-  "tokyo-night": "Tokyo Night",
-  "tokyo-day": "Tokyo Day",
-  prism: "Prism",
-  citrus: "Citrus",
-  aurora: "Aurora",
-  "synth-day": "Synth Day",
-  nord: "Nord",
-  "gruvbox-dark": "Gruvbox Dark",
-  "catppuccin-mocha": "Catppuccin Mocha",
-  dracula: "Dracula",
-  "y2k-sky": "Y2K Sky",
-  "y2k-candy": "Y2K Candy",
-  "y2k-goth": "Y2K Goth",
-  "y2k-netcafe": "Y2K Netcafe",
-};
 /** A swipe: at least this far across, in px, within this long, in ms. */
 const SWIPE_PX = 70;
 const SWIPE_MS = 800;
@@ -419,6 +402,15 @@ export default function App() {
   // On http with keepane's CA there: to https once this device trusts it.
   useHttpsUpgrade(info?.ca, info?.tailnet, key, current);
   const [httpsOpen, setHttpsOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
+  // The sheet stays open on a pick: the check and the colours say it.
+  const pickTheme = async (n: string) => {
+    try {
+      await term.set(n);
+    } catch (e) {
+      toast.danger((e as Error).message);
+    }
+  };
   const settings = (
     <Settings
       lang={lang}
@@ -429,18 +421,10 @@ export default function App() {
       }}
       mode={page.mode}
       setMode={page.setMode}
-      themes={term.theme.names}
       theme={term.theme.name}
       readOnly={!!info?.readOnly}
       onHttps={httpsOffered(info?.ca) ? () => setHttpsOpen(true) : undefined}
-      setTheme={async (n) => {
-        try {
-          await term.set(n);
-          toast.success(t(`Terminal theme: ${THEME_NAMES[n] || n}`, `终端主题：${THEME_NAMES[n] || n}`));
-        } catch (e) {
-          toast.danger((e as Error).message);
-        }
-      }}
+      onThemes={() => setThemesOpen(true)}
     />
   );
   const badges = { now: waiting.length, chat: unread };
@@ -667,6 +651,7 @@ export default function App() {
       <InboxSheet pane={inbox} onClose={() => setInbox(null)} panes={list} readOnly={!!info?.readOnly} />
       <RenameDialog ask={ask} onDone={renamed} />
       {info?.ca ? <HttpsSheet open={httpsOpen} onClose={() => setHttpsOpen(false)} fingerprint={info.ca} /> : null}
+      <ThemeSheet open={themesOpen} onClose={() => setThemesOpen(false)} theme={term.theme} onPick={pickTheme} />
       <ConfirmClose
         open={!!closing}
         onDone={closed}
@@ -682,22 +667,21 @@ function Settings({
   setLang,
   mode,
   setMode,
-  themes,
   theme,
-  setTheme,
   readOnly,
   onHttps,
+  onThemes,
 }: {
   lang: Lang;
   setLang: (l: Lang) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
-  themes: string[];
   theme: string;
-  setTheme: (n: string) => void;
   readOnly: boolean;
   /** HTTPS by keepane's CA is there and the page is not on it: how to. */
   onHttps?: () => void;
+  /** Open the list of the terminal's themes. */
+  onThemes: () => void;
 }) {
   // The one place for how the page looks: its colours (the terminal's, its
   // own light or dark, the system's), the language, the terminal's theme.
@@ -712,7 +696,7 @@ function Settings({
             const key = String(k);
             if (key.startsWith("mode:")) setMode(key.slice(5) as Mode);
             else if (key.startsWith("lang:")) setLang(key.slice(5) as Lang);
-            else if (key.startsWith("theme:")) setTheme(key.slice(6));
+            else if (key === "themes") onThemes();
             else if (key === "https") onHttps?.();
           }}
         >
@@ -762,14 +746,14 @@ function Settings({
           {readOnly ? null : <Separator />}
           {readOnly ? null : (
             <Dropdown.Section>
-              <Header>{t("Terminal theme (the computer's too)", "终端主题（电脑上也会变）")}</Header>
-              {themes.map((n) => (
-                <Dropdown.Item key={n} id={"theme:" + n} textValue={THEME_NAMES[n] || n}>
-                  <Palette className="size-4" />
-                  <Label>{THEME_NAMES[n] || n}</Label>
-                  {theme === n ? <Check className="ml-auto size-4 text-accent" /> : null}
-                </Dropdown.Item>
-              ))}
+              <Dropdown.Item key="themes" id="themes" textValue={t(`Terminal theme: ${themeLabel(theme)}`, `终端主题：${themeLabel(theme)}`)}>
+                <Palette className="size-4" />
+                <Label>
+                  {t("Terminal theme: ", "终端主题：")}
+                  {themeLabel(theme)}
+                </Label>
+                <ChevronRight className="ml-auto size-4 text-muted" />
+              </Dropdown.Item>
             </Dropdown.Section>
           )}
         </Dropdown.Menu>

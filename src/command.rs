@@ -1266,9 +1266,12 @@ pub enum Cmd {
         json: bool,
         format: String,
     },
-    /// `list-themes`: the themes `theme` takes, the built-in ones first,
-    /// then the `NAME.conf` files of `theme-path`, one a line.
-    ListThemes,
+    /// `list-themes [-J]`: the themes `theme` takes, the built-in ones
+    /// first, then the `NAME.conf` files of `theme-path`, one a line; `-J`:
+    /// as JSON, each with its group and its colours at a glance.
+    ListThemes {
+        json: bool,
+    },
     /// `pick-theme`: the themes as a picker; the one under the cursor is
     /// the look at once, Enter keeps it, Esc puts back the one before.
     PickTheme,
@@ -2670,7 +2673,7 @@ impl fmt::Display for Cmd {
                 write!(f, "rebind-key{} {} {}", if *swap { " -s" } else { "" }, quote(from), quote(to))
             }
             Cmd::ShowBindings { json } => f.write_str(if *json { "show-bindings -J" } else { "show-bindings" }),
-            Cmd::ListThemes => f.write_str("list-themes"),
+            Cmd::ListThemes { json } => f.write_str(if *json { "list-themes -J" } else { "list-themes" }),
             Cmd::ShowFormat { target, json, format } => {
                 f.write_str("show-format")?;
                 if *json {
@@ -3689,7 +3692,7 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("show-bindings", &["-J"]),
     ("reload-settings", &[]),
     ("settings", &[]),
-    ("list-themes", &[]),
+    ("list-themes", &["-J"]),
     ("pick-theme", &[]),
     ("show-format", &["-J", "-t"]),
     ("web-share-open", &[]),
@@ -5479,8 +5482,15 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
             Cmd::RebindKey { from, to, swap }
         }
         "list-themes" => {
+            let mut json = false;
+            while a.is_flag() {
+                match a.next().unwrap() {
+                    "-J" => json = true,
+                    f => return Err(bad_flag(n, f)),
+                }
+            }
             a.none_left(n)?;
-            Cmd::ListThemes
+            Cmd::ListThemes { json }
         }
         "show-format" => {
             let (mut target, mut json) = (None, false);
@@ -6970,6 +6980,7 @@ mod tests {
             "show-bindings",
             "show-bindings -J",
             "list-themes",
+            "list-themes -J",
             "pick-theme",
             "show-format '#{pane_index}: #[bold]x'",
             "show-format -J -t work '#{session_name}'",

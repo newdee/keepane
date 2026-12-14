@@ -382,22 +382,22 @@ fn one_of(name: &str, value: &str, words: &[&str]) -> Result<String, String> {
 }
 
 /// The built-in themes (`theme`), each the `set -g` lines of its file in
-/// themes/: the same options in each, so one replaces another whole. The
-/// first is the default look.
+/// themes/, over paper-dark's, so one replaces another whole. The first is
+/// the default look; they are in the order of their groups (`THEME_GROUPS`).
 pub const THEMES: &[(&str, &str)] = &[
     ("paper-dark", include_str!("../themes/paper-dark.conf")),
     ("paper", include_str!("../themes/paper.conf")),
     ("terminal", include_str!("../themes/terminal.conf")),
     ("tokyo-night", include_str!("../themes/tokyo-night.conf")),
     ("tokyo-day", include_str!("../themes/tokyo-day.conf")),
-    ("prism", include_str!("../themes/prism.conf")),
-    ("citrus", include_str!("../themes/citrus.conf")),
-    ("aurora", include_str!("../themes/aurora.conf")),
-    ("synth-day", include_str!("../themes/synth-day.conf")),
     ("nord", include_str!("../themes/nord.conf")),
     ("gruvbox-dark", include_str!("../themes/gruvbox-dark.conf")),
     ("catppuccin-mocha", include_str!("../themes/catppuccin-mocha.conf")),
     ("dracula", include_str!("../themes/dracula.conf")),
+    ("prism", include_str!("../themes/prism.conf")),
+    ("citrus", include_str!("../themes/citrus.conf")),
+    ("aurora", include_str!("../themes/aurora.conf")),
+    ("synth-day", include_str!("../themes/synth-day.conf")),
     ("y2k-sky", include_str!("../themes/y2k-sky.conf")),
     ("y2k-candy", include_str!("../themes/y2k-candy.conf")),
     ("y2k-goth", include_str!("../themes/y2k-goth.conf")),
@@ -409,19 +409,41 @@ pub const THEME_NAMES: &[&str] = &[
     "terminal",
     "tokyo-night",
     "tokyo-day",
-    "prism",
-    "citrus",
-    "aurora",
-    "synth-day",
     "nord",
     "gruvbox-dark",
     "catppuccin-mocha",
     "dracula",
+    "prism",
+    "citrus",
+    "aurora",
+    "synth-day",
     "y2k-sky",
     "y2k-candy",
     "y2k-goth",
     "y2k-netcafe",
 ];
+
+/// The themes in groups, as `pick-theme`, the settings board and the page
+/// show them: each group's id (the page's name for it) and title, and its
+/// built-in themes, in the order of `THEME_NAMES`. The last has none: it
+/// is the user's own (`theme-path`).
+pub const THEME_GROUPS: &[(&str, &str, &[&str])] = &[
+    ("keepane", "keepane's own", &["paper-dark", "paper", "terminal"]),
+    ("classic", "classics", &["tokyo-night", "tokyo-day", "nord", "gruvbox-dark", "catppuccin-mocha", "dracula"]),
+    ("two-accents", "two accents", &["prism", "citrus", "aurora", "synth-day"]),
+    ("y2k", "Y2K", &["y2k-sky", "y2k-candy", "y2k-goth", "y2k-netcafe"]),
+    ("own", "yours (theme-path)", &[]),
+];
+
+/// The group a theme is in (`THEME_GROUPS`): its id and title. A name not
+/// built in is the user's own.
+pub fn theme_group(name: &str) -> (&'static str, &'static str) {
+    let (id, title, _) = THEME_GROUPS
+        .iter()
+        .find(|(_, _, names)| names.contains(&name))
+        .unwrap_or(&THEME_GROUPS[THEME_GROUPS.len() - 1]);
+    (id, title)
+}
 
 /// A name `theme` can take from `theme-path`: not a built-in one, and only
 /// letters, digits, `-` and `_` (no way out of the folder).
@@ -1451,6 +1473,16 @@ impl Options {
             own_tokens.push(("@pick".into(), pick));
         }
         Ok(base_tokens.into_iter().chain(own_tokens).chain(base_rest).chain(own_rest).collect())
+    }
+
+    /// A theme at a glance, for a list of themes: its `@paper`, `@bar`,
+    /// `@accent` and `@accent2`, each `#rrggbb`, or None where it is the
+    /// terminal's own colour or not set. None for a theme that does not read.
+    pub fn theme_swatch(&self, name: &str) -> Option<[Option<String>; 4]> {
+        let lines = self.theme_lines(name).ok()?;
+        let rgb = |v: &String| v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit());
+        let of = |t: &str| lines.iter().rev().find(|(o, _)| o == t).map(|(_, v)| v.clone()).filter(rgb);
+        Some([of("@paper"), of("@bar"), of("@accent"), of("@accent2")])
     }
 
     /// `set -u` of a shape (THEME_SHAPES): the theme's again, the one whose
@@ -2822,14 +2854,14 @@ mod tests {
                 ("paper", 10),
                 ("tokyo-night", 13),
                 ("tokyo-day", 13),
-                ("prism", 11),
-                ("citrus", 11),
-                ("aurora", 11),
-                ("synth-day", 11),
                 ("nord", 13),
                 ("gruvbox-dark", 13),
                 ("catppuccin-mocha", 13),
                 ("dracula", 13),
+                ("prism", 11),
+                ("citrus", 11),
+                ("aurora", 11),
+                ("synth-day", 11),
                 ("y2k-sky", 18),
                 ("y2k-candy", 18),
                 ("y2k-goth", 18),
@@ -3056,5 +3088,23 @@ mod tests {
             .collect();
         assert!(paths.iter().any(|p| p == ".keepane.conf"), "{paths:?}");
         assert!(paths.iter().all(|p| p == ".keepane.conf" || p == "keepane.conf"), "{paths:?}");
+    }
+    /// The groups hold every built-in theme once, in the order of
+    /// THEME_NAMES and THEMES; a name not built in is the user's own. A
+    /// swatch is the theme's own colours, none for the terminal's.
+    #[test]
+    fn every_theme_is_in_one_group_in_order() {
+        let grouped: Vec<&str> = THEME_GROUPS.iter().flat_map(|(_, _, names)| names.iter().copied()).collect();
+        assert_eq!(grouped, THEME_NAMES);
+        assert_eq!(THEMES.iter().map(|(n, _)| *n).collect::<Vec<_>>(), THEME_NAMES);
+        assert_eq!(THEME_GROUPS.last().map(|g| (g.0, g.2.len())), Some(("own", 0)));
+        assert_eq!(theme_group("y2k-goth"), ("y2k", "Y2K"));
+        assert_eq!(theme_group("mine").0, "own");
+        let o = Options::default();
+        let s = |n: &str| o.theme_swatch(n).unwrap();
+        assert_eq!(s("paper-dark"), [Some("#171716".into()), Some("#121212".into()), Some("#dd625e".into()), None]);
+        assert_eq!(s("terminal")[0], None, "the terminal's own paper");
+        assert!(s("prism")[3].is_some(), "two accents");
+        assert_eq!(o.theme_swatch("no-such"), None);
     }
 }

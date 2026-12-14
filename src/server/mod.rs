@@ -7075,7 +7075,8 @@ impl Server {
             Cmd::SettingsSave { names, keys } => self.settings_save(&names, keys, cid),
             Cmd::RebindKey { from, to, swap } => self.rebind_key(&from, &to, swap),
             Cmd::ShowBindings { json } => self.show_bindings(json),
-            Cmd::ListThemes => Outcome::Text(self.opts.theme_names().join("\n")),
+            Cmd::ListThemes { json: false } => Outcome::Text(self.opts.theme_names().join("\n")),
+            Cmd::ListThemes { json: true } => Outcome::Text(self.themes_json()),
             Cmd::PickTheme => self.pick_theme(cid),
             Cmd::ShowFormat { target, json, format } => self.show_format(&format, target.as_ref(), cid, json),
             Cmd::SettingsReload => self.settings_reload(cid),
@@ -8645,10 +8646,18 @@ impl Server {
         let expand = match kind {
             ChooserKind::Tree { expand, .. } => *expand,
             ChooserKind::Themes { names, .. } => {
+                // Under the title of their group (THEME_GROUPS), a line
+                // never picked.
+                let mut group = "";
                 for (i, name) in names.iter().enumerate() {
+                    let (id, title) = crate::config::theme_group(name);
+                    if id != group {
+                        group = id;
+                        items.push(ChooserItem::Separator);
+                        lines.push(format!("── {title}"));
+                    }
                     items.push(ChooserItem::Theme(i));
-                    let own = if crate::config::THEME_NAMES.contains(&name.as_str()) { "" } else { "  (theme-path)" };
-                    lines.push(format!("{name}{own}"));
+                    lines.push(format!("  {name}"));
                 }
                 return Some((items, lines));
             }
@@ -9010,13 +9019,15 @@ impl Server {
             return Outcome::Error("pick-theme: client not attached".into());
         }
         let names = self.opts.theme_names();
-        let sel = names.iter().position(|n| *n == self.opts.theme).unwrap_or(0);
+        let at = names.iter().position(|n| *n == self.opts.theme).unwrap_or(0);
         let options = std::iter::once("theme")
             .chain(crate::config::theme_options().iter().copied())
             .map(|n| (n.to_string(), self.opts.get(n).unwrap_or_default(), self.option_source.get(n).cloned()))
             .collect();
         let kind = ChooserKind::Themes { names, was: self.opts.theme.clone(), options };
         let (items, lines) = self.chooser_lines(&kind, &[]).unwrap_or_default();
+        // On the line of the theme in use (`custom`: the first theme's).
+        let sel = items.iter().position(|i| *i == ChooserItem::Theme(at)).unwrap_or(0);
         let c = self.clients.get_mut(&cid).unwrap();
         c.prompt = None;
         c.overlay = None;

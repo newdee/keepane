@@ -1367,12 +1367,24 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
             let show = |o: &str| q(vec!["show-options".into(), "-gv".into(), o.into()]);
             match (show("theme").await, show("window-style").await, show("pane-colours").await) {
                 (Ok((0, name, _)), Ok((0, style, _)), Ok((0, colours, _))) => {
-                    // The themes the server takes, the user's own too (`list-themes`).
-                    let listed =
-                        q(vec!["list-themes".into()]).await.ok().filter(|(c, _, _)| *c == 0).map(|(_, o, _)| o);
-                    let names: Vec<&str> = match &listed {
-                        Some(o) => o.lines().filter(|l| !l.is_empty()).collect(),
-                        None => crate::config::THEME_NAMES.to_vec(),
+                    // The themes the server takes, the user's own too, each
+                    // with its group and colours (`list-themes -J`); by name
+                    // alone from a server before 1.14.
+                    let themes = q(vec!["list-themes".into(), "-J".into()])
+                        .await
+                        .ok()
+                        .filter(|(c, _, _)| *c == 0)
+                        .and_then(|(_, o, _)| serde_json::from_str::<serde_json::Value>(&o).ok())
+                        .filter(|v| v.is_array())
+                        .unwrap_or(serde_json::Value::Null);
+                    let listed = match themes.as_array() {
+                        Some(_) => None,
+                        None => q(vec!["list-themes".into()]).await.ok().filter(|(c, _, _)| *c == 0).map(|(_, o, _)| o),
+                    };
+                    let names: Vec<&str> = match (themes.as_array(), &listed) {
+                        (Some(rows), _) => rows.iter().filter_map(|r| r["name"].as_str()).collect(),
+                        (None, Some(o)) => o.lines().filter(|l| !l.is_empty()).collect(),
+                        (None, None) => crate::config::THEME_NAMES.to_vec(),
                     };
                     // Its accents: unset in a theme of the user's (an error), none.
                     let said = |r: anyhow::Result<(i32, String, String)>| match r {
@@ -1380,7 +1392,13 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                         _ => String::new(),
                     };
                     let (a1, a2) = (said(show("@accent").await), said(show("@accent2").await));
-                    Response::json(theme_json(name.trim(), &names, style.trim(), colours.trim(), (&a1, &a2)))
+                    let mut json = theme_json(name.trim(), &names, style.trim(), colours.trim(), (&a1, &a2));
+                    if !themes.is_null() {
+                        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                        v["themes"] = themes.clone();
+                        json = v.to_string();
+                    }
+                    Response::json(json)
                 }
                 (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => Response::text(500, &format!("{e:#}")),
                 _ => Response::text(500, "theme: the server would not say"),

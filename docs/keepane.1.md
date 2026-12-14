@@ -946,8 +946,15 @@ A theme of your own is a `NAME.conf` in `theme-path` (`~/.keepane/themes`),
 lines of `set -g` as the built-in ones are, of the options a theme sets;
 what it leaves out is `paper-dark`'s (a built-in theme's too), and `set -g theme NAME` reads the
 file each time (a built-in name there is not taken), so `theme-path` is set before it (the settings file is written so). `list-themes` prints
-every theme; `pick-theme` lists them and shows each as the cursor (or the
+every theme (`-J`: as JSON, each with its group and its `@paper`, `@bar`,
+`@accent` and `@accent2`); `pick-theme` lists them and shows each as the cursor (or the
 mouse) reaches it, Enter keeps it, Esc puts back the look it opened on.
+The themes are in groups, in `pick-theme`, on the settings board (the
+`theme` line shows the group of the one set; ←/→ go on into the next) and
+on the phone's page (each with a swatch of its colours): keepane's own
+(`paper-dark`, `paper`, `terminal`), classics (`tokyo-night` to
+`dracula`), two accents (`prism` to `synth-day`), Y2K, and yours
+(`theme-path`).
 Each theme names its colours once at its top (`@paper`, `@ink`, `@bar`,
 `@soft`, `@muted`, `@line`, `@accent`, `@warn`, `@pick`; a user's theme that sets its
 paper or accent but no `@pick` gets one made of them) and writes `#{@accent}`

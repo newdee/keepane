@@ -756,7 +756,7 @@ const DOCS: &[Doc] = &[
     d("rebind-key", "Move a prefix-table key to another key.", &[("-s", "", "Swap with the key bound there.")]),
     d("show-bindings", "Print the prefix table's keys and where each was.", &[("-J", "", "As JSON.")]),
     d("show-format", "Print a format as it comes out; #() is not run.", &[("-J", "", "Each run with its style."), ("-t", "PANE", "For this pane.")]),
-    d("list-themes", "Print the themes: the built-in ones, then theme-path's.", &[]),
+    d("list-themes", "Print the themes: the built-in ones, then theme-path's.", &[("-J", "", "As JSON, each with its group and colours.")]),
     d("pick-theme", "Pick a theme, each shown as you move; Esc goes back.", &[]),
     d("reload-settings", "Reset every option, then run the config files again.", &[]),
     d("settings", "Open the settings board in a popup.", &[]),

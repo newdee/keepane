@@ -7922,3 +7922,27 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 4 | 可复现 + 文档与代码一致 | `y2k-sky`、`y2k-netcafe` 各录两次截图，帧 JSON 去掉时钟后逐字节相同（11457、11301 字节）；goth 换 † 后重拍一张看过。手册测试 8 过。文档对照：4 个形状即 `THEME_SHAPES`；"theme 不变 custom""`set -u` 还给主题""一个主题整个替换上一个"各有测试；每个 Y2K 的线型（double/single/heavy/simple）、窗口位置（left/centre/right/absolute-centre）、装饰和主题文件一致。没有发现问题。 | 干净（3/3），验收通过 |
 
 遗留：主题列表分组（用户 2026-12-14 已说"改吧"，网页、`pick-theme`、设置面板一起改），下一版做。
+
+## 278. 主题按组列出：`pick-theme`、设置面板、手机页面共用一张分组表；`list-themes -J`（2026-12-14）
+
+用户 2026-12-14："主题现在很多了，网页主题列表能不能分页显示""或者分组显示"；看过方案（分组不分页；齿轮菜单一行进面板；五组；色样；终端里也分组）后："主题列表分组，一起改，改吧"。同日："难道这要CI两次吗？""又没有多大的功能变化，这么浪费CI。"——277 的提交 9c89ad4 已推送但没打 tag，它的 CI 取消；277 和 278 一起发 1.14.0，只推一次（记入 memory push-once-per-release）。
+
+- **原因**：18 个主题平铺在齿轮菜单里（手机上要滚三屏），终端 `pick-theme` 和设置面板也是一长串，看不出哪些是一类。根源：主题只有名字，没有"属于哪一类"的数据，三处各自平铺。
+- **改动**：
+  - `config.rs`：`THEME_GROUPS`（id、标题、内置主题）：keepane's own（paper-dark、paper、terminal）、classics（tokyo-night … dracula）、two accents（prism … synth-day）、Y2K、yours (theme-path)；`theme_group(name)`，不是内置的归最后一组。`THEMES`、`THEME_NAMES` 按组重排（nord … dracula 移到 prism 前），测试保证三者顺序一致。`theme_swatch(name)`：主题合并后的 `@paper`、`@bar`、`@accent`、`@accent2`，只收 `#rrggbb`，其余（terminal 的 default、空）为 null。
+  - `list-themes -J`：每个主题的 name、group、title 和四个颜色；读不了的用户主题照样列出，颜色为 null。opencli、补全的参数表跟着加 `-J`。
+  - `pick-theme`：每组前一行 `── 标题`（Separator，不能选中），主题行缩进两格；打开时光标在当前主题那一行（行号不再等于主题序号，改成按 `ChooserItem::Theme(i)` 找）。
+  - 设置面板 `theme` 一行：只显示当前主题所在组，前面写组名（`Y2K: y2k-sky · … `）；`custom` 时显示第一组；←/→ 仍然在全部主题里走，走出这组就显示下一组。
+  - `/api/theme` 多一个 `themes`（来自 `list-themes -J`）；旧服务器没有 `-J` 时退回只给 `names`，页面照样能用（每个名字，不分组）。
+  - 网页：齿轮菜单的 17 行换成一行"终端主题：Y2K Sky ›"，点开是 `Sheet`（手机从底部，宽屏从右边）：组标题 + 每个主题一行（色样：纸色底、底部一条状态栏色、一个强调色圆点，两种强调色时是渐变；terminal 是虚线空框）+ 当前项打勾。点一个立刻换，面板不关，可以接着试；去掉了每次换主题的成功提示（勾和颜色已经说明）。主题显示名从 App.tsx 移到 components/Themes.tsx，并补上漏掉的 Terminal。
+  - 文档：手册主题一段、README 两份。
+- 会不会引入新 bug：`list-themes` 和 ←/→ 的顺序变了（行为变化，写进发布说明）；`a_theme_draws_the_panes…` 里 `names` 的期望跟着改。`show-settings -J` 不变。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 实现中 | 真实页面（ego lite，隔离的临时服务器，390×844 手机视口和宽屏） | 菜单一行、面板五组 18 个主题（含临时 theme-path 里的 sea-glass）、色样；手机底部弹出可滚动；点 Y2K Goth：面板不关，勾移过去，服务器 `show -gv theme` = y2k-goth，页面换成深色。途中一度以为"指针点不开面板"并加了延迟打开——核实是检查脚本的 `/终端主题/` 先匹配到"跟随终端主题"（第 0 项）；改成 `^终端主题：` 后，原代码的指针和触摸都能打开（各 5/5 次采样），延迟改动撤回。 | 不是代码的问题（依据：选中项文字是"跟随终端主题"，键盘选中正确项时能打开） |
+| 1 | 代码正确性（读 diff） | 列表行缩进不影响数字跳行（按行号，标题行本来就跳不到）；custom 时光标落在第一个主题；旧服务器回退；页面每 10 s 解析 17 个主题，开销可忽略。测试：fmt 0、clippy 0；Windows lib 933 / 3 ignored、e2e 全量 220 / 1 ignored、console 16；Linux clippy 0、lib 911、e2e 22（范围内）。全过。 | 干净（1/3） |
+| 2 | 机制通路存活（变异 9 个） | 先补一条断言：主题是 nord 时打开 picker 直接 Enter，主题仍是 nord（抓"光标按主题序号而不是行号"）。变异：全部归最后一组、picker 无组标题、光标按序号、面板显示全部主题、面板无组名、页面不给 rows、`-J` 只列内置、色样收非十六进制、custom 归自己的组：8/9 抓到；**G9 漏掉**——custom 那条测试在写入时只落了第一行。补上（custom 时面板行以 `keepane's own: paper-dark · paper · terminal  (` 开头）后 G9、G1（第一次因 fmt 换行没找到目标，改目标后）都抓到。 | 有问题（测试缺口），补上，重新计数 |
+| 3 | 边界与退化输入 | 新加进 e2e：theme-path 是空目录时 picker 到底也没有"yours"组；一个读不了的用户主题（`set -g mouse on`）在 `-J` 里照样列出，group own，颜色 null。测试：Windows lib 933、e2e 全量 220、console 16；Linux lib 911、e2e 22。全过。 | 干净（1/3） |
+| 4 | 静态一致性 + 可复现 | `list-themes -J` 连取两次逐字节相同（2282 字节，18 行，5 组）；名字顺序和不带 `-J` 的一致；terminal 颜色全 null、prism 有 accent2、sea-glass 在 own。手册"classics（tokyo-night 到 dracula）、two accents（prism 到 synth-day）"与 `THEME_GROUPS` 一致；compatibility.md 讲的是主题文件兼容，不受影响；首页测试数 1169 → 1170。范围内 e2e 4 个连跑 3 次全过，lib 相关模块 90 过。 | 干净（2/3） |
+| 5 | 逻辑不变量（每个入口的组都连续） | 临时用户主题 `a-first`（按字母排在内置主题前）：`-J` 的组顺序 keepane > classic > two-accents > y2k > own，各组连续，a-first 在最后一组。工具脚本和网页 e2e 没有依赖旧菜单（`ui.e2e.ts` 点的"跟随终端主题"是页面颜色）。测试：web check 0；Windows lib 933；e2e 全量 219 过 1 失败——`the_clock_draws_the_time_in_the_face_set`（秒针须在一秒开始 200 ms 内动）在全量并行负载下超时，单独重跑 3/3 过，这次没改时钟代码（mod.rs 只动了 picker 和 list-themes）：判为负载，不是代码问题（推断部分：负载导致延迟）；Linux lib 911、e2e 22。 | 干净（3/3），验收通过 |

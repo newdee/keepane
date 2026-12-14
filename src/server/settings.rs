@@ -229,6 +229,26 @@ impl Server {
         )
     }
 
+    /// `list-themes -J`: each theme `theme` takes, in the order of
+    /// `list-themes`, with its group (`THEME_GROUPS`: id and title) and its
+    /// colours at a glance (`@paper`, `@bar`, `@accent`, `@accent2`: a
+    /// `#rrggbb`, or null for the terminal's own or none). A theme of the
+    /// user's that does not read is listed with no colours.
+    pub(super) fn themes_json(&self) -> String {
+        let rows: Vec<serde_json::Value> = self
+            .opts
+            .theme_names()
+            .iter()
+            .map(|n| {
+                let (group, title) = crate::config::theme_group(n);
+                let [paper, bar, accent, accent2] = self.opts.theme_swatch(n).unwrap_or_default();
+                serde_json::json!({ "name": n, "group": group, "title": title,
+                    "paper": paper, "bar": bar, "accent": accent, "accent2": accent2 })
+            })
+            .collect();
+        serde_json::Value::Array(rows).to_string()
+    }
+
     /// Where the settings file is: `settings-file`; else
     /// `~/.keepane/settings.conf`, unless the config was named
     /// (`KEEPANE_CONFIG`, `-f`), which keeps a test (or anyone who names
