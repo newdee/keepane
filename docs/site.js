@@ -152,13 +152,33 @@ Ctrl-b d`,
     "<p>keepane 从 tmux 熟悉的 Pane 和 Session 出发，增加了消息传递、Agent 协作、执行追踪和远程访问能力。</p>" +
     "<p>你可以继续像以前一样使用终端，也可以让多个 Agent 在不同 Pane 中分工，把它们的工作连接起来。</p>",
   "footer.built": "MIT License · Built with Rust",
+  "ct.title": "换成你喜欢的样子",
+  "ct.sub": "<p>内置 17 个主题。改一个选项，Pane、状态栏和边框一起换，手机网页也用同一套配色。</p>",
+  "ct.code":
+    '<span class="c"># 边选边预览</span>\nCtrl-b :  pick-theme\n\n<span class="c"># 或者直接设置</span>\nkeepane set -g theme y2k-sky',
+  "ct.label": "主题",
+  "ct.g.keepane": "keepane 自带",
+  "ct.g.classic": "经典",
+  "ct.g.two": "双强调色",
+  "ct.styles": "<p>手机网页在配色之外，还有自己的样式：字体、圆角、间距、阴影、图标和动效。每台设备各选各的。</p>",
+  "ct.slabel": "页面样式",
+  "st.default": "默认",
+  "st.clean": "清爽",
+  "st.compact": "紧凑",
+  "st.lively": "活泼",
+  "st.glass": "液态玻璃",
+  "st.tactile": "强交互",
+  "st.sketch": "手绘",
+  "st.tui": "终端",
+  "st.soft": "柔光浮雕",
 };
 
 const nodes = Array.from(document.querySelectorAll("[data-i18n]"));
 const EN = new Map(nodes.map((n) => [n, n.innerHTML]));
 // The pictures, each with its dark English source; a page that has words of
 // its own also comes in Chinese (data-src-zh).
-const pictures = Array.from(document.querySelectorAll('img[src^="img/"]'));
+// A theme's picture is that theme's own look: it has no light twin.
+const pictures = Array.from(document.querySelectorAll('img[src^="img/"]:not([data-own-look])'));
 const EN_SRC = new Map(pictures.map((i) => [i, i.getAttribute("src")]));
 // Links to a page that comes in both languages, the same way.
 const links = Array.from(document.querySelectorAll("a[data-href-zh]"));
@@ -204,6 +224,11 @@ function apply(lang) {
     else n.innerHTML = EN.get(n);
   }
   for (const a of links) a.setAttribute("href", lang === "zh" ? a.dataset.hrefZh : EN_HREF.get(a));
+  for (const g of document.querySelectorAll("[data-i18n-label]")) {
+    if (!g.dataset.labelEn) g.dataset.labelEn = g.getAttribute("aria-label");
+    const zh = ZH[g.dataset.i18nLabel];
+    g.setAttribute("aria-label", lang === "zh" && zh ? zh : g.dataset.labelEn);
+  }
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.getElementById("lang").textContent = lang === "zh" ? "EN" : "中文";
   showTheme();
@@ -229,6 +254,26 @@ document.getElementById("lang").addEventListener("click", () => {
   lang = lang === "zh" ? "en" : "zh";
   apply(lang);
 });
+
+// The galleries (themes, page styles): a button shows its picture in the one
+// figure. A style's picture has a light twin like the rest (showPictures);
+// a theme's is shown as it is.
+for (const g of document.querySelectorAll("[data-gallery]")) {
+  const img = g.querySelector("img[data-dir]");
+  const buttons = Array.from(g.querySelectorAll("button[data-pick]"));
+  for (const b of buttons) {
+    b.addEventListener("click", () => {
+      for (const o of buttons) o.setAttribute("aria-pressed", String(o === b));
+      const src = img.dataset.dir + b.dataset.pick + ".png";
+      img.alt = img.alt.replace(/(theme|style) .*?:/, `$1 ${b.dataset.pick}:`);
+      if (img.hasAttribute("data-own-look")) img.setAttribute("src", src);
+      else {
+        EN_SRC.set(img, src);
+        showPictures();
+      }
+    });
+  }
+}
 
 // A pick is remembered and wins over the system from then on: for this
 // visit at least, where nothing can be stored.

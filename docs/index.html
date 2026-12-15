@@ -321,9 +321,78 @@ Ctrl-b d</code></pre>
         </div>
       </section>
 
-      <section class="chapter install">
+      <section class="chapter looks" id="themes">
         <header class="chapter-head">
           <span class="num">07</span>
+          <h2 data-i18n="ct.title">Make it look like yours</h2>
+          <div class="sub" data-i18n="ct.sub">
+            <p>17 themes are built in. One option changes the panes, the bar and the borders, and the phone's page takes the same colours.</p>
+          </div>
+        </header>
+<pre class="code"><code data-i18n="ct.code"><span class="c"># pick one with a live preview</span>
+Ctrl-b :  pick-theme
+
+<span class="c"># or set it</span>
+keepane set -g theme y2k-sky</code></pre>
+        <div class="gallery" data-gallery="themes">
+          <div class="chips" role="group" aria-label="Themes" data-i18n-label="ct.label">
+            <div class="chip-group"><span class="chip-title" data-i18n="ct.g.keepane">keepane's own</span>
+              <button type="button" class="chip" data-pick="paper-dark" aria-pressed="true" style="--sw:#171716;--sa:#dd625e">paper-dark</button>
+              <button type="button" class="chip" data-pick="paper" style="--sw:#f0e7d2;--sa:#a53736">paper</button>
+              <button type="button" class="chip" data-pick="terminal" style="--sw:#0c0c0c;--sa:#cccccc">terminal</button>
+            </div>
+            <div class="chip-group"><span class="chip-title" data-i18n="ct.g.classic">Classics</span>
+              <button type="button" class="chip" data-pick="tokyo-night" style="--sw:#1a1b26;--sa:#7aa2f7">tokyo-night</button>
+              <button type="button" class="chip" data-pick="tokyo-day" style="--sw:#e1e2e7;--sa:#225baa">tokyo-day</button>
+              <button type="button" class="chip" data-pick="nord" style="--sw:#2e3440;--sa:#88c0d0">nord</button>
+              <button type="button" class="chip" data-pick="gruvbox-dark" style="--sw:#282828;--sa:#fabd2f">gruvbox-dark</button>
+              <button type="button" class="chip" data-pick="catppuccin-mocha" style="--sw:#1e1e2e;--sa:#cba6f7">catppuccin-mocha</button>
+              <button type="button" class="chip" data-pick="dracula" style="--sw:#282a36;--sa:#bd93f9">dracula</button>
+            </div>
+            <div class="chip-group"><span class="chip-title" data-i18n="ct.g.two">Two accents</span>
+              <button type="button" class="chip" data-pick="prism" style="--sw:#f7f8fc;--sa:#5b2ee0;--sb:#0b6f91">prism</button>
+              <button type="button" class="chip" data-pick="citrus" style="--sw:#fff8ee;--sa:#b93c0a;--sb:#b0185e">citrus</button>
+              <button type="button" class="chip" data-pick="aurora" style="--sw:#f1f8f7;--sa:#00725f;--sb:#4a3fd6">aurora</button>
+              <button type="button" class="chip" data-pick="synth-day" style="--sw:#fcf5fb;--sa:#c0176d;--sb:#0a6e9e">synth-day</button>
+            </div>
+            <div class="chip-group"><span class="chip-title">Y2K</span>
+              <button type="button" class="chip" data-pick="y2k-sky" style="--sw:#f5faff;--sa:#1660c4">y2k-sky</button>
+              <button type="button" class="chip" data-pick="y2k-candy" style="--sw:#fff5f9;--sa:#ad1453">y2k-candy</button>
+              <button type="button" class="chip" data-pick="y2k-goth" style="--sw:#0f0b11;--sa:#ff5aa9;--sb:#b996ff">y2k-goth</button>
+              <button type="button" class="chip" data-pick="y2k-netcafe" style="--sw:#0f1a1f;--sa:#3fe3a6">y2k-netcafe</button>
+            </div>
+          </div>
+          <figure class="shot">
+            <!-- Each theme is its own look: not swapped for a light twin. -->
+            <img src="img/themes/paper-dark.png" data-own-look data-dir="img/themes/" width="1280" loading="lazy" alt="keepane in the theme paper-dark: two windows on the bar, three panes, a shell, git status and a build loop" />
+          </figure>
+        </div>
+        <div class="prose" data-i18n="ct.styles">
+          <p>The phone's page also has styles of its own, apart from its colours: fonts, corners, spacing, shadows, icons and motion. Each device keeps its own.</p>
+        </div>
+        <div class="gallery" data-gallery="styles">
+          <div class="chips" role="group" aria-label="Page styles" data-i18n-label="ct.slabel">
+            <div class="chip-group">
+              <button type="button" class="chip" data-pick="default" aria-pressed="true" data-i18n="st.default">Default</button>
+              <button type="button" class="chip" data-pick="clean" data-i18n="st.clean">Clean</button>
+              <button type="button" class="chip" data-pick="compact" data-i18n="st.compact">Compact</button>
+              <button type="button" class="chip" data-pick="lively" data-i18n="st.lively">Lively</button>
+              <button type="button" class="chip" data-pick="glass" data-i18n="st.glass">Liquid glass</button>
+              <button type="button" class="chip" data-pick="tactile" data-i18n="st.tactile">Tactile</button>
+              <button type="button" class="chip" data-pick="sketch" data-i18n="st.sketch">Hand-drawn</button>
+              <button type="button" class="chip" data-pick="tui" data-i18n="st.tui">Terminal</button>
+              <button type="button" class="chip" data-pick="soft" data-i18n="st.soft">Soft relief</button>
+            </div>
+          </div>
+          <figure class="shot style-shot">
+            <img src="img/styles/default.png" data-dir="img/styles/" width="390" loading="lazy" alt="The phone's page in the style Default: a group chat with its latest lines" />
+          </figure>
+        </div>
+      </section>
+
+      <section class="chapter install">
+        <header class="chapter-head">
+          <span class="num">08</span>
           <h2 data-i18n="c5.title">Install</h2>
           <div class="sub">
             <p data-i18n="c5.sub">keepane is written in Rust, with builds for Windows, Linux and macOS.</p>

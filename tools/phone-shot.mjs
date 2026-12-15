@@ -24,6 +24,9 @@ try {
   // `v=`).
   const mode = process.env.KEEPANE_PHONE_MODE;
   if (mode) await page.evaluateOnNewDocument((m) => localStorage.setItem("keepane-mode", m), mode);
+  // The page's style (web/src/pageStyles.ts) when KEEPANE_PHONE_STYLE names one.
+  const style = process.env.KEEPANE_PHONE_STYLE;
+  if (style) await page.evaluateOnNewDocument((s) => localStorage.setItem("keepane-style", s), style);
   await page.emulate({
     viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     userAgent:

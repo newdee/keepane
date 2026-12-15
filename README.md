@@ -52,6 +52,9 @@ harness. The usual tmux keys, commands and config file keep working.
 - tmux's `C-b` prefix, splits, copy mode, command line, config syntax
   (`keepane import-config` brings a `.tmux.conf` over), format strings,
   hooks and plugins are there.
+- 17 themes are built in, from ink on paper to 2008's netcafes, and the
+  phone's page takes the same colours; it has 9 styles of its own besides
+  ([Themes](#themes), or [flip through them](https://dfine.tech/keepane/#themes)).
 
 It runs on Windows (ConPTY), with PowerShell, WSL and cmd in the panes, and
 on Linux and macOS, with bash and zsh.
@@ -2577,6 +2580,13 @@ copy and edit:
 source-file ~/.keepane/themes/dracula.conf
 source-file ~/.keepane/themes/plain.conf   # tmux's look instead
 ```
+
+<p align="center">
+  <img src="docs/img/themes.png" width="900"
+       alt="The 17 built-in themes, each on the same two windows and three panes: paper-dark, paper, terminal; tokyo-night, tokyo-day, nord, gruvbox-dark, catppuccin-mocha, dracula; prism, citrus, aurora, synth-day; y2k-sky, y2k-candy, y2k-goth, y2k-netcafe">
+</p>
+
+One at a time, and the phone page's styles: [dfine.tech/keepane/#themes](https://dfine.tech/keepane/#themes).
 
 Seventeen themes are built in, to switch with one option (or from the phone's
 page): `paper-dark`, the default, and `paper`, its light one (white paper,

@@ -20,7 +20,10 @@
 param(
     [string]$Work = "target/phone-shots",
     # The page light: docs/img/phone-light.png and phone-zh-light.png.
-    [switch]$Light
+    [switch]$Light,
+    # Only the page's styles instead: the chat in each of web/src/pageStyles.ts's
+    # STYLES, docs/img/styles/<style>.png (with -Light, <style>-light.png).
+    [switch]$Styles
 )
 
 $ErrorActionPreference = "Stop"
@@ -141,6 +144,7 @@ try {
     # README.zh-CN; each view drawn alone, then the two side by side on the
     # page's own background.
     foreach ($lang in @(@{ Code = "en"; Suffix = "" }, @{ Code = "zh-CN"; Suffix = "-zh" })) {
+        if ($Styles) { break }
         foreach ($shot in $shots) {
             node (Join-Path $npm "phone-shot.mjs") $edge $shot.Url (Join-Path $tmp "$($shot.Name).png") $shot.View $lang.Code
             if ($LASTEXITCODE -ne 0) { throw "picture $($shot.Name) failed" }
@@ -168,6 +172,20 @@ try {
         Start-Sleep -Milliseconds 300
     }
     $url = "http://127.0.0.1:17682/#v=chat&k=$key"
+    if ($Styles) {
+        $names = [regex]::Match((Get-Content web/src/pageStyles.ts -Raw), 'STYLES = \[([^\]]+)\]').Groups[1].Value -split ',' |
+            ForEach-Object { $_.Trim().Trim('"') }
+        New-Item -ItemType Directory -Force docs/img/styles | Out-Null
+        foreach ($s in $names) {
+            $env:KEEPANE_PHONE_STYLE = $s
+            node (Join-Path $npm "phone-shot.mjs") $edge $url (Join-Path $tmp "style-$s.png") chat en
+            if ($LASTEXITCODE -ne 0) { throw "picture of the style $s failed" }
+            ffmpeg -v error -y -i (Join-Path $tmp "style-$s.png") -vf "scale=iw/2:-1:flags=lanczos" "docs/img/styles/$s$suffix.png"
+            if ($LASTEXITCODE -ne 0) { throw "scaling $s failed" }
+        }
+        Remove-Item Env:KEEPANE_PHONE_STYLE
+        return
+    }
     foreach ($lang in @(@{ Code = "en"; Suffix = "" }, @{ Code = "zh-CN"; Suffix = "-zh" })) {
         foreach ($view in "chat", "chat-at") {
             node (Join-Path $npm "phone-shot.mjs") $edge $url (Join-Path $tmp "phone-$view.png") $view $lang.Code
