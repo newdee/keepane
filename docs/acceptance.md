@@ -8024,3 +8024,21 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 网页全量的 2 个失败是已知的本机那对（"copying under a prompt…" 两个变体），report 里 `Write-Output kpW3 … kpW3` 在同一行 2 处；该测试不用适配、分割线和分享（`grep 适配|api/fit` 0 处），未改代码时也失败（7841 行）；不是代码问题，照常计数。
 
 验收后：demo 页 `docs/design/share-redesign-demo.html` 入库前把本机名、Tailscale 名和一个真实分享链接的前缀换成 `laptop` 和假值；开发时加的 QR 单测里原用了一个真实分享的令牌，换成假值（测试数据，单跑通过）。
+
+## 282. 提交的网页和 CI 从源码建出的不一样（2026-12-15）
+
+1.16.0 的提交推上去后，CI 的"the committed page is what the source builds"失败：`web/dist/index.html.gz` 提交的是 258699 字节，CI 建出 258690。
+
+定性：共性、结构缺陷。提交的网页是从本机工作区建的；工作区的行尾由检出和编辑工具决定（`core.autocrlf=true`，这次 `styles.css` 成了混合行尾），git 入库时又去掉 CR——网页取决于仓库里没有的东西。CSS 自定义属性和模板字符串按原样保留换行，所以 `--term-font`、`--glass-edge` 两个跨行的值把 CR 带进了网页（1.15.0 的网页 0 个 CR，HEAD 2 个）。任何 `web/` 源文件都可能这样，不只这两处。`agents/**` 因 `include_str!` 早已这样处理，`web/` 的源漏了。
+
+修：`.gitattributes` 加 `web/index.html text eol=lf`、`web/src/** text eol=lf`；工作区四个 CRLF 文件转 LF（`git add --renormalize` 后无内容差异）；重建网页。
+
+会不会引入新 bug：源码内容不变（renormalize 无差异）；网页只差两个自定义属性里的空白；别的检出（Linux、macOS 本来就是 LF）不受影响。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 机制通路 | 本机配置下 `git archive` 出 `web/src`，加规则前后各一次；再从 git 内容（LF）建一次网页对照 CI | 前：`styles.css` 747 个 CR；后：`web/src` 0 个；git 内容建出 258690 字节，DF664AF810E4，和 CI 同大小，diff 统计也同（2 行） | 干净（1/3） |
+| R2 | 测试 | fmt；`web::` 单测（读内嵌网页）；`npm run check`；网页 ui+chat+layout（样式、对比度 `illegible` 在里面） | 0；26/26；0；13/13 | 干净（2/3） |
+| R3 | 可复现 | 工作区连建两次；按新规则检出一份再建 | 两次都是 258690 / DF664AF810E4；新检出建出 DF664AF810E4；网页里 CR 0 | 干净（3/3），验收通过 |
+
+同一次 CI 里 macOS 的 `a_bare_keepane_goes_into_what_is_there` 失败（round 0: none added），是 11/26 起记下的 macOS 偶发（release-steps memory），这次没动相关代码；重跑处理。

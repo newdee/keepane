@@ -7,3 +7,8 @@ agents/** text eol=lf
 # The web page as built (web/): kept byte for byte, as include_str! and the
 # CI check that it is what the source builds both need.
 web/dist/** -text
+# What it is built from: LF on every checkout. A CSS custom property and a
+# template string keep the line ends they are written with, so a Windows
+# checkout's CRLF went into the page and it was no longer what CI builds.
+web/index.html text eol=lf
+web/src/** text eol=lf
