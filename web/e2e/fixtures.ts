@@ -3,6 +3,7 @@
 import { test as base } from "@e2e-dev/web";
 import type { Browser } from "@e2e-dev/web";
 import { expect, type Locator, type Screen } from "e2e";
+import { STYLES } from "../src/pageStyles.ts";
 
 /** `test` from the web engine, plus: nothing thrown by the page, reloads included. */
 export const test = base.extend<{ pageErrors: void }>({
@@ -76,3 +77,55 @@ export async function showKeys(browser: Browser): Promise<void> {
   if ((await browser.locator("#keys").count()) === 0) await toggle.click();
   await expect(browser.locator("#keys")).toBeVisible();
 }
+
+/**
+ * What cannot be read, in each of the page's styles: every visible button
+ * and chat bubble with a fill of its own whose text (or icon) against that
+ * fill is under 3:1 (WCAG, for controls). A fill not quite opaque is taken
+ * over the page's background. Transitions and animations are held for the
+ * look so that the colours read are the ones that stay. The style the page
+ * had is put back. Empty when everything reads.
+ */
+export const illegible = (browser: Browser): Promise<string[]> =>
+  browser.evaluate((styles) => {
+    const ink = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string): number[] => {
+      ink.clearRect(0, 0, 1, 1);
+      ink.fillStyle = "#000";
+      ink.fillStyle = c;
+      ink.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ink.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const over = (top: number[], under: number[]) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const still = document.createElement("style");
+    still.textContent = "*,*::before,*::after{transition:none!important;animation:none!important}";
+    document.head.append(still);
+    const was = document.documentElement.dataset.style;
+    const out: string[] = [];
+    for (const s of styles) {
+      if (s === "default") delete document.documentElement.dataset.style;
+      else document.documentElement.dataset.style = s;
+      const page = rgba(getComputedStyle(document.documentElement).getPropertyValue("--background").trim());
+      for (const el of document.querySelectorAll<HTMLElement>("button, .bubble")) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || el.closest("[hidden], [aria-hidden=true]")) continue;
+        const st = getComputedStyle(el);
+        const fill = rgba(st.backgroundColor);
+        if (fill[3] < 0.5) continue;
+        const bg = over(fill, page);
+        const fg = over(rgba(st.color), bg);
+        const [a, b] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+        const ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < 3) out.push(`${s}: ${el.id ? `#${el.id}` : el.className.toString().split(" ").slice(0, 2).join(".")} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 20)}" ${ratio.toFixed(2)}`);
+      }
+    }
+    if (was === undefined) delete document.documentElement.dataset.style;
+    else document.documentElement.dataset.style = was;
+    still.remove();
+    return out;
+  }, STYLES as readonly string[]);

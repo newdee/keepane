@@ -7973,3 +7973,22 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 网页每轮失败的 2 个都是 `copying under a prompt and a command wider than the pane`（两个变体），失败处在打开页面之前，`capture-pane` 读到 `Write-Output kpW3` 和输出 `kpW3` 在同一行，四轮数据相同；1.11.2（第 7841 行）把网页改动 stash 掉重建后同样失败。判为这台机器上 PowerShell 的问题，不是这次的代码（依据：失败步骤只用服务器；推断部分：原因是 PSReadLine 的换行）。
 
 图片重拍（验收后，只动录制工具和数据）：`make-demos` 深浅两套 24 个录制全部重录（旧图停在 0.78）。途中两处问题：(1) 巡览的手机部分在 1.9 改版后没重录过，驱动还按旧页面点（打开就是 pane 列表、`#chat-toggle`）——`tools/phone-driver.mjs` 改为先进"Pane"、群聊走 `#nav-chat`。(2) 逐帧查绘出的文字，聊天和巡览里有 `you@` 加本机名：一处来自群聊夹具 `tests/fixtures/chat-unifyterm`（23 处，换成 `laptop`），一处是录制时现场说的话（服务器取本机名）——根源是只有宣传片的录制设了 `COMPUTERNAME=laptop`，改到所有录制共用的 `Demo::start_sized`。重录后四套帧（聊天、巡览，深浅）绘出的文字里本机名、用户目录 0 处；巡览 8 张手机截图逐张看过，没有本机名。浅色巡览第一次在开头超时一次，单独重录通过（以前也偶发，见 memory）。
+
+## 280. 柔光浮雕：回车键和我的气泡看不清（2026-12-15）
+
+用户报："柔光浮雕主题，web的回车键看不到文字"。
+
+定性：共性写法、结构缺陷。soft 用 `.button:not(.button--ghost)` 和 `.bubble` 给所有按钮、所有气泡换浮雕底色，只换 `background-color`；HeroUI 按 `--button-bg`/`--button-fg` 成对上色，实心的（primary：`#send` 回车/Send、对话框确认；danger；`bubble-mine`）丢了底色、留着为底色选的字色。日间白字配近白底，`#send` 1.06:1；暗色主题里 accent 的深色字配深底同理。全仓搜"样式改底色不改字色"：tui、sketch 同时给底色和字色，glass 给 `bubble-mine` 自己的 accent——但 glass 的 accent 只有 68% 不透明，日间浅底透上来，2.44:1（新测试顺带抓到）。
+
+修：soft 的浮雕底只给中性按钮（secondary/tertiary/outline，用 HeroUI 的 `--button-bg*` 变量，悬停按下照常）和别人的气泡；实心的保留底色，只加凸起阴影。glass `bubble-mine` 改 90%。`STYLES` 移到 `web/src/pageStyles.ts`（hooks.ts 照旧导出），测试取同一张表。新测试助手 `illegible()`：每种样式、当前明暗下，所有可见的有底色的按钮和气泡，字（或图标）对底色 ≥3:1（WCAG 控件），半透明底叠在页面底色上算，读之前停掉过渡和动画。ui 测试（pane 页，夜间+日间）和 chat 回复测试（有我的气泡，夜间+日间）调用它。
+
+会不会引入新 bug：只动 soft 和 glass 的选择器/透明度；默认等其他 7 套不变（`illegible` 对它们同样 0）。中性按钮的悬停、按下在 soft 里现在有反馈（原来被浮雕底盖住）。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 机制通路 | 旧 CSS 跑新测试；新 CSS 再跑；查 HeroUI 默认 variant 真的带 `button--primary` | 旧：ui `soft: #send "回车" 1.06`，chat `soft … 1.06`、`glass … 2.44`；新：2/2；全量网页 64/66 | 干净 |
+| R2 | 边界 | 临时测试：17 个内置主题逐个设上（等屏幕底色等于该主题 paper），9 样式全查 | 16 个主题 × 9 样式 0 处；`terminal` 无自有颜色跳过（页面用日/夜间，已由正式测试覆盖） | 干净 |
+| R3 | 可复现 | 连建两次；ui+chat 两个文件连跑两次 | 两次哈希都是 AB3539EC…/44E746EB…；9/9、9/9 | 干净 |
+| R4 | 代码正确性 | 读 `illegible`：恢复原样式、移除冻结样式；读不出的颜色按黑算（偏向报错）；半透明字先叠底；全量网页 | 64/66 | 干净 |
+
+两轮全量的 2 个失败是已知的本机那对（"copying under a prompt…" 两个变体），report 里都是 capture-pane 里 `Write-Output kpW3` 和 `kpW3` 在同一行，页面还没打开就失败，未改代码时也失败（7841 行）；不是代码问题，照常计数。R2 里 tokyo-day 有一次 10 s 内没换上（换成 15 s 通过），是页面取主题慢，和这次改动无关，记下未追。

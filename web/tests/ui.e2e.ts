@@ -1,7 +1,7 @@
 // The page on a desktop, each step checked against keepane itself (its CLI);
 // a read-only page; a phone's list and Back.
 import { expect } from "e2e";
-import { dialog, box, entry, pace, pageText, test } from "../e2e/fixtures.ts";
+import { dialog, box, entry, illegible, pace, pageText, test } from "../e2e/fixtures.ts";
 import { capture, kp, page, paneNumber, portOf, token, withOption } from "../e2e/keepane.ts";
 import { phone } from "../e2e/phone.ts";
 import type { Browser } from "@e2e-dev/web";
@@ -114,6 +114,16 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
   await screen.getByRole("button", "外观").tap();
   await screen.getByRole("menuitem", { name: /^默认$/ }).tap();
   await expect.poll(style).toEqual([null, null]);
+  // Every style, dark and light: what has a fill of its own (Send, the
+  // pane's buttons) reads on it.
+  expect(await illegible(browser), "dark").toEqual([]);
+  await screen.getByRole("button", "外观").tap();
+  await entry(screen, "日间").tap();
+  await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("light"))).toBe(true);
+  expect(await illegible(browser), "light").toEqual([]);
+  await screen.getByRole("button", "外观").tap();
+  await entry(screen, "夜间").tap();
+  await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
 
   // Rename the window logs (the menu of a pane in it).
   await browser.locator(`[data-pane="%${paneNumber("work:1")}"]`).secondaryTap();

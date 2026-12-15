@@ -317,12 +317,8 @@ export function usePageMode(theme: Theme) {
   }, []);
   return { mode, dark, setMode };
 }
-/** How the page is drawn apart from its colours: its fonts, corners,
- *  spacing, depth, icons and motion (styles.css, `html[data-style]`). The
- *  colours stay the mode's (`usePageMode`), so any style goes with any
- *  colours; a pane's screen is the terminal's whatever the style. */
-export const STYLES = ["default", "clean", "compact", "lively", "glass", "tactile", "sketch", "tui", "soft"] as const;
-export type PageStyle = (typeof STYLES)[number];
+import { STYLES, type PageStyle } from "./pageStyles";
+export { STYLES, type PageStyle };
 /** The styles a touch leaves a mark in (a ring where the finger was). */
 const SPLASH: readonly PageStyle[] = ["clean", "lively", "glass", "tactile"];
 

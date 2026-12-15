@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect } from "e2e";
 import { afterEach, beforeEach } from "@e2e-dev/web";
-import { dialog, test } from "../e2e/fixtures.ts";
+import { dialog, illegible, test } from "../e2e/fixtures.ts";
 import { EXE, SOCKET, keyOn, kp, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 
 type Line = { seq: number; kind: string; text: string; from?: { handle: string }; files?: { name: string; size: number; file: string }[]; re?: number };
@@ -210,6 +210,19 @@ test("a line is replied to from the page: the reply is in its thread and quotes 
   await expect(talk.getByRole("status", `正在回复 #${asked.seq}`)).toBeHidden();
   // And the page quotes the line it answers above it.
   await expect(talk.getByText(`↩ #${asked.seq} ${bot}: an older line`)).toBeVisible();
+
+  // My bubble, the others' and Send read in every style, light and dark.
+  for (const mode of ["dark", "light"]) {
+    await browser.evaluate((m) => (localStorage.setItem("keepane-mode", m), null), mode);
+    await browser.reload();
+    await browser.locator("#nav-chat").click();
+    await screen.getByRole("complementary", "频道").getByRole("button", `#${older}`).click();
+    await expect(talk.getByText("an older line")).toBeVisible();
+    await expect(browser.locator(".bubble-mine")).toHaveCount(1);
+    await expect.poll(() => browser.evaluate((m) => document.documentElement.classList.contains(m), mode)).toBe(true);
+    expect(await illegible(browser), mode).toEqual([]);
+  }
+  await browser.evaluate(() => (localStorage.removeItem("keepane-mode"), null));
 });
 
 test("in the tactile style a line's bubble swiped right is replied to; in any other, a swipe does nothing", async ({ app, screen, browser }) => {

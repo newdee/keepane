@@ -513,7 +513,9 @@ input {
   box-shadow: var(--glass-edge);
 }
 :root[data-style="glass"] .bubble-mine {
-  background: color-mix(in oklab, var(--accent) 68%, transparent);
+  /* Nearly whole: its text's colour is chosen for the accent, and a light
+     page showing through pales it (68% read 2.4:1 on a light page). */
+  background: color-mix(in oklab, var(--accent) 90%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(160%);
   backdrop-filter: blur(14px) saturate(160%);
   box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 40%, transparent), 0 10px 28px -14px var(--accent);
@@ -693,14 +695,29 @@ input {
 :root[data-style="soft"] #root > div {
   background-color: var(--soft);
 }
+/* Only what is drawn on the page's own colour takes the relief base: a
+   filled thing (my bubble, Send, a primary or danger button) keeps its fill,
+   which its text's colour was chosen for, and only rises. A HeroUI button
+   is coloured by its --button-* pair, hover and press included. */
 :root[data-style="soft"] .bg-surface,
-:root[data-style="soft"] .bubble,
-:root[data-style="soft"] .composer,
-:root[data-style="soft"] .button:not(.button--ghost) {
+:root[data-style="soft"] .bubble:not(.bubble-mine),
+:root[data-style="soft"] .composer {
   background-color: var(--soft);
   border-color: transparent;
   box-shadow: var(--raised);
 }
+:root[data-style="soft"] .button--secondary,
+:root[data-style="soft"] .button--tertiary,
+:root[data-style="soft"] .button--outline {
+  --button-bg: var(--soft);
+  --button-bg-hover: color-mix(in oklab, var(--foreground) 6%, var(--soft));
+  --button-bg-pressed: var(--button-bg-hover);
+  border-color: transparent;
+  box-shadow: var(--raised);
+}
+:root[data-style="soft"] .button--primary,
+:root[data-style="soft"] .button--danger,
+:root[data-style="soft"] .button--danger-soft,
 :root[data-style="soft"] .bubble-mine,
 :root[data-style="soft"] .send-btn {
   box-shadow: var(--raised);
