@@ -619,6 +619,9 @@ impl Board {
                     match (argv.get(1).map(String::as_str), argv.get(3)) {
                         (Some("-gu"), _) => format!("{name}: back to the default"),
                         _ if secret => format!("{name}: set"),
+                        (_, Some(v)) if crate::config::ADDRESSES.contains(&name.as_str()) => {
+                            format!("{name}: {}", inert(&crate::config::address_shown(v)))
+                        }
                         (_, Some(v)) => format!("{name}: {}", inert(v)),
                         _ => name.clone(),
                     },

@@ -9,10 +9,14 @@ pub enum Look {
     Dots,
     Blocks,
     Binary,
+    Ascii,
+    Lines,
+    Dither,
 }
 
 impl Look {
-    pub const ALL: [Look; 4] = [Look::Plain, Look::Dots, Look::Blocks, Look::Binary];
+    pub const ALL: [Look; 7] =
+        [Look::Plain, Look::Dots, Look::Blocks, Look::Binary, Look::Ascii, Look::Lines, Look::Dither];
 
     /// Its name, as `clock-mode-look` takes it.
     pub fn name(self) -> &'static str {
@@ -21,6 +25,9 @@ impl Look {
             Look::Dots => "dots",
             Look::Blocks => "blocks",
             Look::Binary => "binary",
+            Look::Ascii => "ascii",
+            Look::Lines => "lines",
+            Look::Dither => "dither",
         }
     }
 
@@ -37,6 +44,12 @@ impl Look {
             Look::Blocks => &["░", "▒", "▓", "█"],
             // A 1 takes less ink than a 0.
             Look::Binary => &["1", "0"],
+            // Plain ASCII, as any font has it.
+            Look::Ascii => &[".", ":", "-", "=", "+", "*", "#", "%", "@"],
+            Look::Lines => &["-", "=", "≡"],
+            // Each half of a cell on or off (`glyph_at`): none, the top,
+            // the bottom, both.
+            Look::Dither => &[" ", "▀", "▄", "█"],
         }
     }
 
@@ -46,7 +59,24 @@ impl Look {
         let n = set.len();
         (n > 0).then(|| set[((share(ink) * n as f32) as usize).min(n - 1)])
     }
+
+    /// The character for `ink` at column `x`, row `y`: `dither` puts each
+    /// half of the cell on where the ink passes a 4x4 ordered (Bayer)
+    /// threshold for its place, so a shade is a pattern of halves; the
+    /// others take the cell's ink alone (`glyph`).
+    pub(super) fn glyph_at(self, ink: f32, x: u16, y: u16) -> Option<&'static str> {
+        if self != Look::Dither {
+            return self.glyph(ink);
+        }
+        let ink = share(ink);
+        let on = |row: usize| ink > (f32::from(BAYER[row % 4][usize::from(x) % 4]) + 0.5) / 16.0;
+        let (top, bottom) = (on(2 * usize::from(y)), on(2 * usize::from(y) + 1));
+        Some(self.set()[usize::from(top) | usize::from(bottom) << 1])
+    }
 }
+
+/// The 4x4 ordered-dither thresholds, sixteenths.
+const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// How much of its cell a character covers, about: 0 to 1.
 fn coverage(text: &str) -> f32 {
@@ -110,7 +140,7 @@ impl Anim {
                 if cell.wide || cell.cont || cell.text() == " " || cell.text() == ENVELOPE {
                     continue;
                 }
-                if let Some(glyph) = pal.look.glyph(ink(cell, pal.bg)) {
+                if let Some(glyph) = pal.look.glyph_at(ink(cell, pal.bg), x, y) {
                     let style = cell.style;
                     g.set(x, y, Cell::new(glyph, false, style));
                 }

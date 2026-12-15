@@ -397,16 +397,19 @@ pane 放大、还原及焦点切换带有动画，默认持续 160 毫秒。程�
 - `penguins`：冰面上的企鹅，远处是海。窗口里每个 pane 一只企鹅，在自己那段冰面上摇摇摆摆地来回走，pane 输出多时趴下来滑；CPU 越忙海浪越快，网络流量越大雪越大，内存占用越高极光越亮；每送达 1 条消息，有 1 条鱼从海里跃上冰面，上面带着 `✉`。
 - `synthwave`：霓虹网格向你奔来，CPU 越忙越快；地平线上是落下的条纹太阳（pane 输出越多条纹滑得越快），两边的山随内存占用变高，星星随网络流量闪烁；每送达 1 条消息，有 1 颗以 `✉` 为头的流星划过天空。
 - `fireworks`：夜晚的城市上空放烟花。窗口里的 pane 输出越多升起的烟花越多，炸开成一圈圈下落、渐暗的火花，CPU 越忙炸得越大；内存占用越高城里亮着的窗户越多；每送达 1 条消息，升起 1 枚两倍大的烟花，炸开的地方显示 `✉`。
+- `owl`：夜里，树枝上每个 pane 一只猫头鹰，CPU 越忙眨眼越快；输出最多的那个 pane 的猫头鹰会叫（`♪`），其他猫头鹰转头看它；萤火虫在周围飘，网络流量越大星星闪得越多；每送达 1 条消息，有 1 只鸽子带着 `✉` 飞过。
+- `bees`：草地上每个 pane 一朵花，pane 有输出时花开；蜜蜂在花之间飞，CPU 越忙蜜蜂越多、飞得越快；右边的蜂蜜罐随内存占用变满；每送达 1 条消息，有 1 只蜜蜂带着 `✉` 飞向蜜罐。
+- `train`：铁轨上的火车，每个 pane 一节车厢，pane 有输出时车窗亮起；网络流量越大开得越快，CPU 越忙烟越多；每送达 1 条消息，轨道旁的信号旗升起，旁边是 `✉`。
 
 时钟下方信息行的最后一行是 keepane 自己的情况：会话数、pane 数，以及启动以来送达的消息数。
 
-`pulse`、`matrix`、`starfield` 的颜色，以及鲨鱼的眼睛和盆景的叶子，随 CPU 温度从绿色变为黄色再变为红色，读不到温度时随 CPU 负载变化；`bars` 的柱子下段绿色、中段黄色、顶段红色。`random`（默认）每次在 pane 上打开时钟时从 13 种里随机选 1 种，不会和这个 pane 上一次的相同；`cycle` 轮流使用；写名字就固定用那一种；`off` 或 `animation off` 时钟就不动。`aquarium`、`life`、`donut`、`weather`、`hourglass`、`orbits`、`radar` 在 0.46 去掉了；从 0.77 起，配置里还写着它们的会和别的错名字一样报错。时钟显示时按 `/` 换下一种、按 `?` 换上一种，动画名在右上角显示 1 秒；只管这一次显示，不改选项（`clock-mode-animation off` 时按 `/` 会开始动画，`animation off` 时不会）。时钟只在按 `q` 时退出（tmux 是按任意键退出）；时钟显示时前缀键照常可用。动画只用主题的 16 种颜色（`pane-colours`；主题没设时用终端自己的颜色），所以每个主题有各自的配色。只在时钟显示时读取机器数据，每秒读 2 次。系统给不出的数字就不显示，不会编造：macOS 没有中断和功耗数字，上下文切换和线程数只算你能查看的进程，不是整个系统的；温度只来自真实的 CPU 传感器（Linux：thermal zone 和 hwmon；Windows：运行中的 LibreHardwareMonitor 或 OpenHardwareMonitor，因为 Windows 自带的 ACPI thermal zone 在很多机器上是个固定值；macOS：没有）。CPU 功耗来自 CPU 自带的功耗计（RAPL）：Windows 上有这个功耗计的 CPU 任何用户都能读；Linux 大多数系统只允许 root 读（`/sys/class/powercap`），所以只在能读时显示。
+`pulse`、`matrix`、`starfield` 的颜色，以及鲨鱼的眼睛和盆景的叶子，随 CPU 温度从绿色变为黄色再变为红色，读不到温度时随 CPU 负载变化；`bars` 的柱子下段绿色、中段黄色、顶段红色。`random`（默认）每次在 pane 上打开时钟时从 16 种里随机选 1 种，不会和这个 pane 上一次的相同；元旦和春节（内置到 2034 年的日期）固定选 `fireworks`；12 月在选中的动画上飘雪，雪只落在动画没画东西的格子里；`cycle` 轮流使用；写名字就固定用那一种；`off` 或 `animation off` 时钟就不动。`aquarium`、`life`、`donut`、`weather`、`hourglass`、`orbits`、`radar` 在 0.46 去掉了；从 0.77 起，配置里还写着它们的会和别的错名字一样报错。时钟显示时按 `/` 换下一种、按 `?` 换上一种，动画名在右上角显示 1 秒；只管这一次显示，不改选项（`clock-mode-animation off` 时按 `/` 会开始动画，`animation off` 时不会）。时钟只在按 `q` 时退出（tmux 是按任意键退出）；时钟显示时前缀键照常可用。动画只用主题的 16 种颜色（`pane-colours`；主题没设时用终端自己的颜色），所以每个主题有各自的配色。只在时钟显示时读取机器数据，每秒读 2 次。系统给不出的数字就不显示，不会编造：macOS 没有中断和功耗数字，上下文切换和线程数只算你能查看的进程，不是整个系统的；温度只来自真实的 CPU 传感器（Linux：thermal zone 和 hwmon；Windows：运行中的 LibreHardwareMonitor 或 OpenHardwareMonitor，因为 Windows 自带的 ACPI thermal zone 在很多机器上是个固定值；macOS：没有）。CPU 功耗来自 CPU 自带的功耗计（RAPL）：Windows 上有这个功耗计的 CPU 任何用户都能读；Linux 大多数系统只允许 root 读（`/sys/class/powercap`），所以只在能读时显示。
 
 日期（和其他地方的时间）下面紧接着用黄色写一行“等你处理”，覆盖所有 session：先列等你的 agent（它的权限 hook 运行了 `pane-wait`，显示为 `work:1.0 claude waits`，它继续往下做后消失），再列状态栏上带标记的窗口（各 session 的当前窗口不会有标记）：`bell`、`message`、`activity`、`silence`。没有要处理的就不显示这一行。
 
 手机网页开着时（`keepane web`），时钟最后一行会写 `p: phone page`：按 `p` 在时钟上显示网页的二维码，不管什么主题都是黑底白码，显示 1 分钟或到按下别的键为止。二维码里带着网页的 key，所以不会一直留在没人看的屏幕上。网页没开时，按 `p` 会提示怎么打开。
 
-`clock-mode-look` 让任何一种动画改用一套字符来画：`dots`（`·` `•` `●`）、`blocks`（`░` `▒` `▓` `█`）或 `binary`（`1` `0`）。每个格子换成墨量最接近的字符；墨量看原来的字符占了格子多少、颜色有多亮。颜色不变，数字、名字和消息的 `✉` 也不变。`plain`（默认）用动画自己的字符。
+`clock-mode-look` 让任何一种动画改用一套字符来画：`dots`（`·` `•` `●`）、`blocks`（`░` `▒` `▓` `█`）、`binary`（`1` `0`）、`ascii`（`.` `:` `-` `=` `+` `*` `#` `%` `@`）、`lines`（`-` `=` `≡`）或 `dither`（`▀` `▄` `█`：按 4×4 有序抖动决定每个格子的上半格、下半格亮不亮，深浅变成半格组成的图案）。每个格子换成墨量最接近的字符；墨量看原来的字符占了格子多少、颜色有多亮。颜色不变，数字、名字和消息的 `✉` 也不变。`plain`（默认）用动画自己的字符。
 
 `clock-mode-face` 换一种方式画时间本身：`blocks`（默认）用实心方块；`smooth` 用圆角数字；`segments` 是七段数码管，没亮的段显示成灰色；`analog` 是带时针、分针、秒针的表盘（占 18 列 9 行，放不下时改用 `blocks`）。`animation on` 时，整分钟变化的那一位数字会向上滚动到新数字。
 
@@ -691,7 +694,7 @@ keepane web voice
 
 在 Windows 的终端里，按住右 Ctrl 说话，松开后文字打进当前 pane，不带回车。录音时 pane 上有一个浮框显示声音。点一下右 Ctrl 就一直录，再点一下结束；Esc 取消。macOS 和 Linux 的终端不报告单独按下的右 Ctrl，在那里给 `voice` 绑一个键（`keepane bind-key -n F8 voice`）。
 
-同一个页面也能在电脑浏览器里用：宽屏时最左边一列是四个入口，旁边是“现在”或 pane 列表，右边是 pane。J、K 换到下一个、上一个 pane（在等你的排在前面）；焦点不在输入框里时，1、2、3……或 Y、N 回答打开着的那个。列表顶部的按钮把列表收成一条窄栏（每个 pane 一个按钮），再按一次展开；触屏上在列表上左滑收起，在窄栏上右滑展开。齿轮按钮（宽屏在入口一列的底部，手机在右上角）管页面的外观：配色（终端主题，默认；日间；夜间；跟随系统；每台设备各自记住）、语言（跟随系统：系统是中文就显示中文，否则英文；中文；英文），以及终端主题（`theme`，见“主题”一节）：终端主题是电脑上的，电脑的终端会跟着变，所有页面里的 pane 也都按它显示。旁边显示到电脑的往返时间（如 `23 ms`，100 ms 以下绿点，300 ms 以下黄点，再高或连不上是红点和“离线”）。地址末尾加 `&v=chat`（或 `now`、`panes`、`shares`）就打开那个入口。pane 工具栏里的全屏按钮只留下屏幕和输入框，浏览器支持时铺满整个屏幕（iPhone 上铺满整个页面）；输入框旁边的按钮或浏览器自己的退出全屏都能回来，旁边的列表按钮可以不退出全屏直接换到别的 pane。（页面由 `web/` 构建，用 React 和 HeroUI，打包成一个文件编进 keepane。）
+同一个页面也能在电脑浏览器里用：宽屏时最左边一列是四个入口，旁边是“现在”或 pane 列表，右边是 pane。J、K 换到下一个、上一个 pane（在等你的排在前面）；焦点不在输入框里时，1、2、3……或 Y、N 回答打开着的那个。列表顶部的按钮把列表收成一条窄栏（每个 pane 一个按钮），再按一次展开；触屏上在列表上左滑收起，在窄栏上右滑展开。齿轮按钮（宽屏在入口一列的底部，手机在右上角）管页面的外观：配色（终端主题，默认；日间；夜间；跟随系统；每台设备各自记住）、样式（默认、清爽、紧凑、活泼、液态玻璃、强交互、手绘、终端、柔光浮雕：换字体、圆角、疏密、阴影、图标和动效，不换颜色，也不改 pane 里终端的样子；每台设备各自记住；强交互下把消息气泡往右滑就是回复它）、语言（跟随系统：系统是中文就显示中文，否则英文；中文；英文），以及终端主题（`theme`，见“主题”一节）：终端主题是电脑上的，电脑的终端会跟着变，所有页面里的 pane 也都按它显示。旁边显示到电脑的往返时间（如 `23 ms`，100 ms 以下绿点，300 ms 以下黄点，再高或连不上是红点和“离线”）。地址末尾加 `&v=chat`（或 `now`、`panes`、`shares`）就打开那个入口。pane 工具栏里的全屏按钮只留下屏幕和输入框，浏览器支持时铺满整个屏幕（iPhone 上铺满整个页面）；输入框旁边的按钮或浏览器自己的退出全屏都能回来，旁边的列表按钮可以不退出全屏直接换到别的 pane。（页面由 `web/` 构建，用 React 和 HeroUI，打包成一个文件编进 keepane。）
 
 <p align="center">
   <picture>
@@ -738,7 +741,7 @@ keepane share extend 2 --for 7d     # 延长，链接不变
 keepane share again 2               # 同一个东西换一个新链接
 ```
 
-每次分享有自己的链接（一个随机令牌，不是手机页面的密钥）：拿到链接的人只能下载这一个东西，别的什么都看不到。默认 24 小时有效，`--for` 可以改（`30m`、`2h`、`7d`；`0` 表示一直有效，直到取消）。文件原样下载，下载中断后能从断开的地方接着下；文件夹边读边打成 zip 下载（里面的符号链接不打包）。在浏览器里打开链接，先看到分享的内容，旁边有「Download」按钮：Markdown 渲染后显示（也可以看源码），文本带行号显示（前 256 KiB），图片直接显示，PDF 用浏览器自带的查看器，音频（MP3、WAV、AAC、Ogg、FLAC、M4A）和视频（MP4、WebM、QuickTime）用浏览器自带的播放器播放，可以拖动进度，HTML 页面放在一个沙箱里显示——沙箱不是手机页面所在的站点，页面里的脚本能运行，但它引用的样式和图片不会加载；文件夹列出里面的文件，每个文件点开有自己的预览页；其它类型说明没有预览。`curl`、`wget` 这类程序照旧直接下载；链接加 `?dl=1` 也是下载。`--once` 的链接先不显示内容，按「View」才显示，看过一次和下载一次一样会结束这个链接。状态栏会分开提示谁在看、谁在下载。手机网页的“分享”入口列出这台机器分享的东西：状态、剩余时间、下载次数、链接，分享中的在上、已结束的在下，每组按分享时间从新到旧；「查看」在列表上面的窗口里打开这个分享自己的预览页（渲染好的内容、文件夹的文件列表，下载也在那里；有按钮在新标签页打开；一次性的和已结束的显示成预览，看一眼不会把它用掉），分享可以延长（从现在起 1 小时、24 小时、7 天，或不限时）或停止（先确认）；只读网页只能看。链接用的是手机页面的地址和端口：手机页面没开时，`share` 会把它打开。每次分享、谁在下载、什么时候下完，状态栏都会提示；pane 里的 agent 发起的分享也一样。链接和手机页面一样走 HTTP 或 HTTPS：在不信任的网络上请走 Tailscale。设计稿：[docs/design/share.md](docs/design/share.md)。
+每次分享有自己的链接（一个随机令牌，不是手机页面的密钥）：拿到链接的人只能下载这一个东西，别的什么都看不到。默认 24 小时有效，`--for` 可以改（`30m`、`2h`、`7d`；`0` 表示一直有效，直到取消）。文件原样下载，下载中断后能从断开的地方接着下；文件夹边读边打成 zip 下载（里面的符号链接不打包）。在浏览器里打开链接，分享的内容占满屏幕，名字和「Download」按钮在底部一条细条里：Markdown 渲染后显示（也可以看源码），文本带行号显示（前 256 KiB），图片直接显示，PDF 用浏览器自带的查看器，音频（MP3、WAV、AAC、Ogg、FLAC、M4A）和视频（MP4、WebM、QuickTime）用浏览器自带的播放器播放，可以拖动进度，HTML 页面放在一个沙箱里显示——沙箱不是手机页面所在的站点，页面里的脚本能运行，但它引用的样式和图片不会加载；文件夹列出里面的文件，每个文件点开有自己的预览页；其它类型说明没有预览。`curl`、`wget` 这类程序照旧直接下载；链接加 `?dl=1` 也是下载。`--once` 的链接先不显示内容，按「View」才显示，看过一次和下载一次一样会结束这个链接。状态栏会分开提示谁在看、谁在下载。手机网页的“分享”入口列出这台机器分享的东西：状态、剩余时间、下载次数、链接，分享中的在上、已结束的在下，每组按分享时间从新到旧；「查看」在列表上面的窗口里打开这个分享自己的预览页（渲染好的内容、文件夹的文件列表，下载也在那里；有按钮在新标签页打开；一次性的和已结束的显示成预览，看一眼不会把它用掉），分享可以延长（从现在起 1 小时、24 小时、7 天，或不限时）或停止（先确认）；只读网页只能看。链接用的是手机页面的地址和端口：手机页面没开时，`share` 会把它打开。每次分享、谁在下载、什么时候下完，状态栏都会提示；pane 里的 agent 发起的分享也一样。链接和手机页面一样走 HTTP 或 HTTPS：在不信任的网络上请走 Tailscale。设计稿：[docs/design/share.md](docs/design/share.md)。
 
 ## pane 完成时通知你
 
@@ -750,7 +753,7 @@ keepane 知道 pane 什么时候"完成"了：一条跑了一段时间的命令�
 - **`pane-done` hook**：想接别的服务就用它。这次完成的信息在环境变量里：`KEEPANE_DONE_KIND`（`command`、`agent`、`wait`、`task`、`exit`、`bell`）、`KEEPANE_DONE_TEXT`（那一行文字）、`KEEPANE_DONE_OUTPUT`（pane 最后输出的几行）、`KEEPANE_DONE_PANE`、`KEEPANE_DONE_NAME`、`KEEPANE_DONE_OK`（成功 1、失败 0，知道时才有）、`KEEPANE_DONE_EXIT`（退出码，shell 报告了才有：PowerShell 只说成功还是失败）、`KEEPANE_DONE_SECONDS`、`KEEPANE_DONE_GIT`（agent 这次工作在仓库里做了什么，一行，见下文），以及 `KEEPANE_DONE_JSON`。
 
 ```sh
-set -g done-webhook https://open.feishu.cn/open-apis/bot/v2/hook/<token>
+set -g done-webhook https://open.feishu.cn/open-apis/bot/v2/hook/<token>  # show-options 只显示主机名
 set -g done-webhook-format feishu
 set -g done-webhook-secret <密钥>   # 机器人开了签名校验时
 # ntfy（iOS、安卓都有 App），用 hook：Linux、macOS 上是 sh
@@ -997,8 +1000,8 @@ set -g keep-zoom off              # 切到别的 pane 就取消最大化，和 t
 set -g pane-border-lines single   # pane 之间的分隔线：heavy（默认，粗线）、single、double 或 simple（ASCII）
 set -g pane-frames on             # 每个 pane 一个圆角边框，pane-border-format 的文字写在上边框（默认关：边框四周各占 1 格）
 set -g animation off              # 不要焦点框飞过去的动画（animation-time 160：毫秒数，0 到 10000）
-set -g clock-mode-animation bars  # 时钟下方：pulse、matrix、bars、fire、starfield、sharks、bonsai、sea、cat、dino、penguins、synthwave、fireworks、random（默认）、cycle 或 off
-set -g clock-mode-look dots       # 用 dots、blocks 或 binary 字符画；plain（默认）用动画自己的字符
+set -g clock-mode-animation bars  # 时钟下方：pulse、matrix、bars、fire、starfield、sharks、bonsai、sea、cat、dino、penguins、synthwave、fireworks、owl、bees、train、random（默认）、cycle 或 off
+set -g clock-mode-look dots       # 用 dots、blocks、binary、ascii、lines 或 dither 字符画；plain（默认）用动画自己的字符
 set -g clock-mode-face analog     # 时间画成表盘；也可以是 smooth、segments、blocks（默认）
 set -g clock-mode-zones "Asia/Shanghai,America/Los_Angeles"  # 时钟日期下方显示其他地方的时间（IANA 名称，也可以只写城市：tokyo）
 set -g dashboard-icons nerd       # dashboard 的 [0] Files 用 Nerd Font 图标标出类型（默认 emoji）
@@ -1069,7 +1072,7 @@ set-environment -u GOPROXY                    # 再去掉
 set-environment -u NO_COLOR                   # 服务器启动时就带着的，也能去掉
 ```
 
-一个 pane 也可以有自己的变量：`set-environment -t PANE 名字 值`（`-u` 只在这个 pane 里去掉），或者在建 pane 时用 `-e 名字=值`（`new-session`、`new-window`、`split-window`、`respawn-pane`）。它们优先于那张表，同样在下一次提示符时进到这个 pane 的 shell，和 pane 一起保存，`resume` 时随 pane 恢复，pane 被关掉就没了。`show-environment -t PANE` 列出它们。
+一个 pane 也可以有自己的变量：`set-environment -t PANE 名字 值`（`-u` 只在这个 pane 里去掉），或者在建 pane 时用 `-e 名字=值`（`new-session`、`new-window`、`split-window`、`respawn-pane`）。它们优先于那张表，同样在下一次提示符时进到这个 pane 的 shell，和 pane 一起保存，`resume` 时随 pane 恢复，pane 被关掉就没了。`show-environment -t PANE` 列出它们。别的机器上的 pane（那台机器给了本机 `--full`）也一样：命令发到那台机器，变量存在 pane 运行的那台机器上；那边的 keepane 早于 1.15 时，它会回答不认识这个命令。
 
 ```tmux
 split-window -e AWS_PROFILE=staging          # 这个 pane 用 staging

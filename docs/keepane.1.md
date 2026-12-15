@@ -213,7 +213,9 @@ as the pane it serves): `list_panes`, `read_screen`, `send_message`,
 `query_events`, `list_ssh_hosts`; with other machines, `list_links`,
 `link_info`, `create_remote_pane`, `push_repo`; the group chat's
 `chat_list`, `chat_new`, `chat_join`, `chat_say`, `chat_read`,
-`chat_who`, `chat_group_files`.
+`chat_who`, `chat_group_files`. `create_session`, `create_window` and
+`split_pane` take `env`, the new pane's own variables, as `create-pane -e
+NAME=value` gives them (a value that looks like a secret is warned of).
 
 ### Group chat
 
@@ -356,7 +358,9 @@ given out twice.
 open at its next prompt; kept across restarts; `-u` takes a name out of
 new panes even when the server was started with it; `-t` *PANE*: that
 pane's own, over the table, taken by its shell at the next prompt, saved
-with the pane and back on `resume`, gone when the pane is; `new-session`,
+with the pane and back on `resume`, gone when the pane is; a pane of
+another machine that gave this one `--full` has it set (and shown) there,
+where it runs; `new-session`,
 `new-window`, `split-window` and `respawn-pane` take `-e NAME=value` for
 the same; a variable that looks like a secret, by a word of its name such
 as `KEY`, `TOKEN` or `PASSWORD` or by its value, is kept all the same, and
@@ -406,7 +410,10 @@ and prints a QR code carrying its address and a key. Without `--bind` it
 listens on the address this machine reaches the network through and on its
 Tailscale addresses; with it, on each address given (more than one card:
 commas, or `--bind` again), and an address this machine does not have is an
-error. The code is for the first; `web status` lists the others. `keepane web status` (the
+error. The code is for the first; `web status` lists the others. `--bind
+0.0.0.0` (or `::`) listens on every address, and the code, `web status`
+and share links name this machine's own instead (as without `--bind`),
+since no device opens 0.0.0.0. `keepane web status` (the
 server command `web-status`) says how it serves and who is connected;
 `keepane web stop` (`web-stop`) ends it, cutting off the phones on it. The
 server command `web-start` takes the same flags as `-p`, `-b`, `-r`, `-k`
@@ -568,7 +575,8 @@ left out (a file that stops reading part of the way, cut there). Every
 download is `application/octet-stream` with `Content-Disposition:
 attachment` and `Content-Security-Policy: sandbox`. A browser (its
 `Accept` naming `text/html`) gets a page first: what the link shares,
-shown by its first bytes, and a Download button (`?dl=1`); a program gets
+shown by its first bytes, and under it a thin bar with its name and a
+Download button (`?dl=1`); a program gets
 the download as before. The page has no script and loads nothing from
 elsewhere; Markdown is rendered with its HTML shown as text (`?view=source`
 its source), text shown up to 256 KiB, a picture or a PDF sent inline by
@@ -682,7 +690,9 @@ its agent never said it is free (`#{pane_work_mode}`, `#{pane_idle}`,
 `#{pane_there_place}` (`window.pane` by its indexes); `#{pane_id}` is
 its id here. The board (`C-b v`) shows another machine's pane by its
 numbers there, sends a message to `host:port/%7`, reads its inbox and
-its session's tasks there, and says in place of a list why it cannot
+its session's tasks there, shows its agent's model, cost, tokens and
+context as that machine has them (`#{agent_cost}` and the rest; empty
+from a keepane there before 1.15), and says in place of a list why it cannot
 show it (no connection, an older keepane there). Looking at it never resizes it there. When the connection
 to that machine is lost, its sessions stay here as last seen while it is
 tried again: a client in one is told at once, and after `link-lost-after`
@@ -1080,16 +1090,26 @@ towards you, faster with the cores, under a striped sun whose stripes
 slide with the panes' output, mountains taller with memory, stars with
 the network. `fireworks` is a city at night, its windows lit with memory,
 rockets going up more often the more the panes print, bursting bigger the
-busier the cores. In each of these 10 a message delivered shows as an `✉`
-(rising, a comet, in a ripple the shark races to, from a leaf, drifting
-ashore, falling beside the cat, which wakes, falling to the dinosaur, on a
-fish leaping onto the ice, a meteor, a rocket twice the size). In `pulse`,
+busier the cores. `owl` is night on a branch, an owl for each pane,
+blinking quicker with the cores; the busiest pane's owl hoots and the
+others turn to it; fireflies, and stars with the network. `bees` is a
+meadow, a flower for each pane open while it prints, bees more and
+quicker with the cores, a jar of honey filled to the memory used.
+`train` is a train with a carriage for each pane, its windows lit while
+it prints, faster with the network, smoke with the cores. In each of these
+13 a message delivered shows as an `✉` (rising, a comet, in a ripple the
+shark races to, from a leaf, drifting ashore, falling beside the cat,
+which wakes, falling to the dinosaur, on a fish leaping onto the ice, a
+meteor, a rocket twice the size, carried by a pigeon, carried by a bee to
+the jar, by the signal raised at the track). In `pulse`,
 `matrix` and `starfield`, and in the shark's eyes and the bonsai's leaves,
 the colour goes from green through yellow to red with the CPU's
 temperature, or with the cores' load when there is no temperature; the
 bars are green at the bottom, yellow higher up and red at the top.
-`random` (the default) picks one of the 13 each time the clock is put on
-a pane, never the one it had before; `cycle` takes them in turn; a name
+`random` (the default) picks one of the 16 each time the clock is put on
+a pane, never the one it had before (on New Year's Day and on the Spring
+Festival, its dates to 2034, it picks `fireworks`; in December snow falls
+over what it picked, in the cells the animation leaves empty); `cycle` takes them in turn; a name
 sets that one; `off`, or `animation off`, leaves the clock still
 (`aquarium`, `life`, `donut`, `weather`, `hourglass`, `orbits` and
 `radar` were taken out in 0.46, and from 0.77 are refused as any other
@@ -1100,7 +1120,8 @@ under `clock-mode-animation off`, none under `animation off`). The clock
 stays until `q` (tmux's goes at any key); the prefix still works under it.
 
 `clock-mode-look` draws any of them in a set of characters instead of its
-own: `dots`, `blocks` or `binary`, each cell the character with as much
+own: `dots`, `blocks`, `binary`, `ascii`, `lines` or `dither` (each half of
+a cell on or off by a 4x4 ordered pattern), each cell the character with as much
 ink as it had (how much of the cell its own character covered, how bright
 it was). The colours stay, and so do the figures, the names and each
 message's `✉`. `plain`, the default, keeps its own characters.
@@ -1150,7 +1171,10 @@ The person's options (`agent-pane-limit`, `agent-commands`,
 made) may read and not change, by `set` or by a file it sources; it may
 not `save-settings` or `reload-settings` either. A secret's value
 (`done-webhook-secret`, `feishu-app-secret`) shows as `(set)` and is kept
-out of the event log, the log and the `:` prompt's history.
+out of the event log, the log and the `:` prompt's history. `done-webhook`
+shows its host only (`https://open.feishu.cn/…`): a bot's address often
+holds its token. The settings file keeps it whole; the shown form, set
+back, keeps it as it was.
 Set with `set -g` (`set -gu` back to the default) or on the settings board (prefix `g`), read with
 `show-options -g`. A name may be shortened while it stays one option's.
 *(theme)* is the built-in theme's value (`theme`).
@@ -1192,7 +1216,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `clock-mode-info` | `on` | The lines under the clock (date, waits, pane, machine). |
 | `clock-mode-zones` | empty | Other places' time under the date (IANA names, 8 at most). |
 | `clock-mode-animation` | `random` | What moves under the clock (a name, `random`, `cycle`, `off`). |
-| `clock-mode-look` | `plain` | The characters it is drawn in: `plain`, `dots`, `blocks`, `binary`. |
+| `clock-mode-look` | `plain` | The characters it is drawn in: `plain`, `dots`, `blocks`, `binary`, `ascii`, `lines`, `dither`. |
 | `clock-mode-face` | `blocks` | How the time is drawn: `blocks`, `smooth`, `segments`, `analog`. |
 | `base-index` | `0` | The first window's number. |
 | `remain-on-exit` | `off` | A pane stays, saying why, when its program exits: `on`, or `failed` only when it ended with an error. |

@@ -876,6 +876,18 @@ moves with the machine and with keepane (`clock-mode-animation`):
   under rockets going up, more of them the more the panes print, bursting
   into rings of sparks that fall and fade, bigger the busier the cores;
   each message a rocket twice the size with its `✉` where it bursts.
+- `owl`: night, an owl for each pane on a branch, blinking quicker the
+  busier the cores; the owl whose pane prints the most hoots (`♪`) and the
+  others turn their heads to it; fireflies drift about, stars twinkle more
+  with the network; each message a pigeon flying over with its `✉`.
+- `bees`: a meadow, a flower for each pane, opening while its pane prints;
+  bees flying from flower to flower, more and quicker the busier the cores;
+  a jar of honey at the right, as full as the memory is used; each message
+  a bee carrying its `✉`.
+- `train`: a train on its rails, a carriage for each pane, its windows
+  lit while its pane prints; faster the busier the network, more smoke the
+  busier the cores; each message raises the signal by the track, its `✉`
+  beside the flag.
 
 The lines over it end with keepane's own: its sessions and panes, and the
 messages it has delivered since it started.
@@ -884,8 +896,11 @@ In `pulse`, `matrix` and `starfield`, and in the shark's eyes and the
 bonsai's leaves, the colour goes from green through yellow to red with the
 CPU's temperature, or with the cores' load when there is no temperature;
 the bars are green at the bottom, yellow higher up and red at the top.
-`random` (the default) picks one of the 13
-each time the clock is put on a pane, never the one it had before; `cycle`
+`random` (the default) picks one of the 16
+each time the clock is put on a pane, never the one it had before; on New
+Year's Day and on the Spring Festival (its dates to 2034) it picks
+`fireworks`, and in December snow falls over whatever it picked, only in
+the cells the animation leaves empty; `cycle`
 takes them in turn; a name sets that one; `off`, or `animation off`, leaves
 the clock still. (`aquarium`, `life`, `donut`, `weather`, `hourglass`,
 `orbits` and `radar` were taken out in 0.46; from 0.77 a config that
@@ -921,8 +936,10 @@ carries the page's key, so it is not left on a screen nobody watches.
 Without a page, `p` says how to start one.
 
 `clock-mode-look` draws any of them in a set of characters instead of its
-own: `dots` (`·` `•` `●`), `blocks` (`░` `▒` `▓` `█`) or `binary` (`1`
-`0`). Each cell takes the character with as much ink as it had: how much
+own: `dots` (`·` `•` `●`), `blocks` (`░` `▒` `▓` `█`), `binary` (`1`
+`0`), `ascii` (`.` `:` `-` `=` `+` `*` `#` `%` `@`), `lines` (`-` `=` `≡`) or
+`dither` (`▀` `▄` `█`: each half of a cell on or off by a 4x4 ordered
+pattern, so a shade is a pattern of halves). Each cell takes the character with as much ink as it had: how much
 of the cell its own character covered, and how bright it was. The colours
 stay, and so do the figures, the names and each message's `✉`. `plain`,
 the default, keeps its own characters.
@@ -1715,6 +1732,10 @@ swipe left on the list folds it, a swipe right on the strip opens it. The
 gear (at the foot of the places on a wide screen, at the top right on a
 phone) holds how the page looks: its colours (the terminal's theme, the
 default; light; dark; like the system; each device keeps its choice), its
+style (default, clean, compact, lively, liquid glass, tactile, hand-drawn,
+terminal, soft relief: the fonts, corners, spacing, shadows, icons and motion,
+never the colours, and never a pane's terminal; each device keeps its choice;
+in tactile, swiping a chat line's bubble right replies to it), its
 language (the system's: Chinese on a Chinese system, else English; Chinese;
 English), and the terminal's theme (`theme`, see Themes): that one is the
 computer's, so its terminal changes too, and every page shows the panes in
@@ -1811,7 +1832,8 @@ share lasts 24 hours unless `--for` says (`30m`, `2h`, `7d`; `0` until it
 is stopped). A file downloads as it is, and a download
 cut off carries on where it stopped; a folder downloads as a zip written
 while it is read (links in it are left out). Opened in a browser, the
-link shows what it shares first, with a Download button: Markdown rendered
+link shows what it shares first, filling the screen, with its name and a
+Download button in a thin bar under it: Markdown rendered
 (or its source), text with line numbers (the first 256 KiB), a picture, a
 PDF in the browser's own viewer, a sound (MP3, WAV, AAC, Ogg, FLAC, M4A) or a
 video (MP4, WebM, QuickTime) in the browser's own player, seekable, an HTML page in a frame whose sandbox is
@@ -1890,7 +1912,7 @@ background`) and has `▶1` after its name in the dashboard
   repository, in a line; see below), and `KEEPANE_DONE_JSON`.
 
 ```sh
-set -g done-webhook https://open.feishu.cn/open-apis/bot/v2/hook/<token>
+set -g done-webhook https://open.feishu.cn/open-apis/bot/v2/hook/<token>  # show-options prints its host only
 set -g done-webhook-format feishu
 set -g done-webhook-secret <secret>  # if the bot checks signatures
 # ntfy (an app on iOS and Android), from the hook: sh on Linux and macOS
@@ -2409,8 +2431,8 @@ set -g keep-zoom off              # moving to another pane unzooms, as in tmux (
 set -g pane-border-lines single   # the lines between panes: heavy (the default), single, double or simple (ASCII)
 set -g pane-frames on             # each pane in a rounded frame of its own, its pane-border-format text on top (off by default: the frame takes a column and a row on each side)
 set -g animation off              # no frame flying to where the keys go (animation-time 160: its milliseconds, 0-10000)
-set -g clock-mode-animation bars  # under the clock: pulse, matrix, bars, fire, starfield, sharks, bonsai, sea, cat, dino, penguins, synthwave, fireworks, random (the default), cycle or off
-set -g clock-mode-look dots       # drawn in dots, blocks or binary; plain (the default) is its own characters
+set -g clock-mode-animation bars  # under the clock: pulse, matrix, bars, fire, starfield, sharks, bonsai, sea, cat, dino, penguins, synthwave, fireworks, owl, bees, train, random (the default), cycle or off
+set -g clock-mode-look dots       # drawn in dots, blocks, binary, ascii, lines or dither; plain (the default) is its own characters
 set -g clock-mode-face analog     # the time as a dial; or smooth, segments, blocks (the default)
 set -g clock-mode-zones "Asia/Shanghai,America/Los_Angeles"  # other places' time under the clock's date (IANA names, or a city alone: tokyo)
 set -g dashboard-icons nerd       # the dashboard's [0] Files marks entries with a Nerd Font's icons (emoji by default)
@@ -2516,7 +2538,9 @@ the pane is made (`new-session`, `new-window`, `split-window`,
 `respawn-pane`). They win over the table, reach its shell at the next
 prompt the same way, are saved with the pane and come back with it on
 `resume`, and go when the pane is killed. `show-environment -t PANE` lists
-them.
+them. For a pane of another machine (one that gave this one `--full`) both
+are sent to that machine and kept there, where the pane runs; a keepane
+there before 1.15 says it runs no such command.
 
 ```tmux
 split-window -e AWS_PROFILE=staging          # this pane works on staging

@@ -569,6 +569,7 @@ impl Server {
             name: text("name"),
             mode: text("mode"),
             message: None,
+            env: Vec::new(),
             argv,
         };
         let made = self.create_pane(None, c);

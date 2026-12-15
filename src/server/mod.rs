@@ -6439,7 +6439,7 @@ impl Server {
                 if let Some(p) = self.find_pane_mut(pid)
                     && !p.clock
                 {
-                    clock_on(p, seed);
+                    clock_on(p, seed, chrono::Local::now().date_naive());
                 }
                 Outcome::Ok
             }
@@ -7685,6 +7685,14 @@ impl Server {
                 ctx.pane_message = t.message.map(|m| m.to_string()).unwrap_or(ctx.pane_message);
                 ctx.pane_status = t.status.clone().unwrap_or(ctx.pane_status);
                 ctx.pane_unheard = t.unheard.unwrap_or(ctx.pane_unheard);
+                if let Some(a) = &t.agent {
+                    ctx.agent = a.kind.clone();
+                    ctx.agent_model = a.model.clone();
+                    ctx.agent_cost = a.cost.clone();
+                    ctx.agent_tokens = a.tokens.clone();
+                    ctx.agent_context = a.context.clone();
+                    ctx.agent_limit = a.limit.clone();
+                }
                 ctx.pane_there_id = format!("%{}", r.id);
                 if let (Some(rw), Some(i)) = (&w.remote, t.index) {
                     ctx.pane_there_place = format!("{}.{i}", rw.index);
@@ -10863,6 +10871,9 @@ impl Server {
             return None;
         }
         let load = self.meter_read(now);
+        // `random`'s snow in December (`clockanim::snowy`); a kind set by
+        // name, or turned to by a key, has none.
+        let snow = self.opts.clock_mode_animation == "random" && clockanim::snowy(wall.date_naive());
         let mut next: Option<Duration> = None;
         for (id, kind) in kinds {
             // What each pane of the clock's window has printed, in the
@@ -10882,7 +10893,9 @@ impl Server {
                 p.clock_anim = Some((clockanim::Anim::new(kind, u64::from(id)), now));
             }
             let input = clockanim::Input { load: load.clone(), outs, messages, day: clockanim::day_seconds(&wall) };
+            let snowing = snow && p.clock_over.is_none();
             if let Some((a, last)) = p.clock_anim.as_mut() {
+                a.snow = snowing;
                 a.step(now.duration_since(*last).as_secs_f64(), input);
                 *last = now;
             }
@@ -12714,12 +12727,18 @@ fn clock_ink(opts: &Options) -> render::ClockInk {
 }
 
 /// Put a clock on `p`: a turn more (`cycle`'s next kind), and a kind picked
-/// at random for it, never the one it had before (`random`).
-fn clock_on(p: &mut Pane, seed: u64) {
+/// at random for it, never the one it had before (`random`); on a day of
+/// fireworks (`clockanim::festive`: New Year's Day, the Spring Festival)
+/// `random` picks them.
+fn clock_on(p: &mut Pane, seed: u64, today: chrono::NaiveDate) {
     p.clock = true;
     p.clock_turns = p.clock_turns.wrapping_add(1);
     let r = seed ^ (u64::from(p.id) << 40) ^ u64::from(p.clock_turns);
-    p.clock_pick = Some(clockanim::Kind::random(p.clock_pick, r));
+    p.clock_pick = Some(if clockanim::festive(today) {
+        clockanim::Kind::Fireworks
+    } else {
+        clockanim::Kind::random(p.clock_pick, r)
+    });
     (p.clock_anim, p.clock_lines, p.clock_over, p.clock_qr) = (None, None, None, None);
 }
 
@@ -12891,7 +12910,7 @@ mod tests {
         let all = clockanim::Kind::ALL;
         let (mut last, mut seen) = (None, std::collections::HashSet::new());
         for turn in 1..=200u32 {
-            clock_on(&mut p, 0x5eed);
+            clock_on(&mut p, 0x5eed, PLAIN_DAY);
             assert_eq!(p.clock_turns, turn);
             let k = clock_kind(&opts, &p).expect("random draws one");
             assert_ne!(Some(k), last, "turn {turn}: the same kind again");
@@ -12904,7 +12923,7 @@ mod tests {
         let order = |p: &mut Pane, seed: u64| -> Vec<_> {
             (0..8)
                 .map(|_| {
-                    clock_on(p, seed);
+                    clock_on(p, seed, PLAIN_DAY);
                     clock_kind(&Options::default(), p)
                 })
                 .collect()
@@ -12914,9 +12933,23 @@ mod tests {
         opts.clock_mode_animation = "cycle".into();
         p.clock_turns = 0;
         for k in all.into_iter().chain(all) {
-            clock_on(&mut p, 0x5eed);
+            clock_on(&mut p, 0x5eed, PLAIN_DAY);
             assert_eq!(clock_kind(&opts, &p), Some(k));
         }
+        // A day of fireworks: `random` picks them each time, a name or
+        // `cycle` is as it was.
+        opts.clock_mode_animation = "random".into();
+        for day in [(2027, 1, 1), (2027, 2, 6), (2034, 2, 19)] {
+            let day = chrono::NaiveDate::from_ymd_opt(day.0, day.1, day.2).unwrap();
+            for _ in 0..3 {
+                clock_on(&mut p, 0x5eed, day);
+                assert_eq!(clock_kind(&opts, &p), Some(clockanim::Kind::Fireworks), "{day}");
+            }
+        }
+        opts.clock_mode_animation = "cycle".into();
+        let turns = p.clock_turns;
+        clock_on(&mut p, 0x5eed, chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+        assert_eq!(clock_kind(&opts, &p), Some(all[turns as usize % all.len()]));
         opts.clock_mode_animation = "dino".into();
         assert_eq!(clock_kind(&opts, &p), Some(clockanim::Kind::Dino));
         opts.clock_mode_animation = "off".into();
@@ -12926,6 +12959,9 @@ mod tests {
         assert_eq!(clock_kind(&opts, &p), None);
     }
 
+    /// A day of no fireworks (`clockanim::festive`).
+    const PLAIN_DAY: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+
     /// `/` and `?`: the next kind and the one before, round the ends; the
     /// kind they turn to stands in for the option until the clock is put on
     /// again; `animation off` still wins.
@@ -12933,12 +12969,13 @@ mod tests {
     fn a_key_turns_the_clocks_kind() {
         use clockanim::Kind;
         assert_eq!(Kind::turned(Some(Kind::Pulse), true), Kind::Matrix);
-        assert_eq!(Kind::turned(Some(Kind::Pulse), false), Kind::Fireworks);
+        assert_eq!(Kind::turned(Some(Kind::Pulse), false), Kind::Train);
         assert_eq!(Kind::turned(Some(Kind::Starfield), true), Kind::Sharks);
         assert_eq!(Kind::turned(Some(Kind::Cat), true), Kind::Dino);
-        assert_eq!(Kind::turned(Some(Kind::Fireworks), true), Kind::Pulse);
+        assert_eq!(Kind::turned(Some(Kind::Fireworks), true), Kind::Owl);
+        assert_eq!(Kind::turned(Some(Kind::Train), true), Kind::Pulse);
         assert_eq!(Kind::turned(None, true), Kind::Pulse);
-        assert_eq!(Kind::turned(None, false), Kind::Fireworks);
+        assert_eq!(Kind::turned(None, false), Kind::Train);
         for k in Kind::ALL {
             assert_eq!(Kind::turned(Some(Kind::turned(Some(k), true)), false), k);
         }
@@ -12949,14 +12986,14 @@ mod tests {
         };
         let mut p = Pane::spawn(3, &argv, None, 40, 6, 100, &[], std::sync::mpsc::channel().0).unwrap();
         let mut opts = Options { clock_mode_animation: "off".into(), ..Options::default() };
-        clock_on(&mut p, 1);
+        clock_on(&mut p, 1, PLAIN_DAY);
         assert_eq!(clock_kind(&opts, &p), None);
         p.clock_over = Some((Kind::Penguins, Instant::now()));
         assert_eq!(clock_kind(&opts, &p), Some(Kind::Penguins));
         opts.animation = false;
         assert_eq!(clock_kind(&opts, &p), None);
         opts.animation = true;
-        clock_on(&mut p, 1);
+        clock_on(&mut p, 1, PLAIN_DAY);
         assert_eq!(p.clock_over, None);
         assert_eq!(clock_kind(&opts, &p), None);
     }

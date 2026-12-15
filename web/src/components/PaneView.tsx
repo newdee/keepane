@@ -40,7 +40,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getJson, post, q, type Pane, type Renamed, type Theme } from "../api";
 import { ansiToHtml, blank } from "../ansi";
 import { bounced, headOf, keyBounced, stampDetail, stampText, under, where } from "../format";
-import { useMedia, useScreen, useStatusLine, useStored, useVisible } from "../hooks";
+import { EDGE, useMedia, useScreen, useStatusLine, useStored, useVisible } from "../hooks";
 import { t } from "../i18n";
 import { copyText, outputOf, plain } from "../copy";
 import { draftOf, keepDraft } from "../draft";
@@ -79,8 +79,6 @@ const PINNED = ["C-c", "Enter"];
 const HISTORY_MAX = 50;
 // A box losing its focus this soon after a tap on its row: the tap took it.
 const KEEP_KEYS_MS = 600;
-/** A touch starting this near the left edge, in px, is an edge swipe (App's). */
-export const EDGE = 32;
 // The left column of command times, in characters.
 const GUTTER = 6;
 // A pane too wide to read at this width wraps at a size that reads (the
@@ -523,7 +521,7 @@ export function PaneView(props: Props) {
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {/* The pane's bar: back (phone), what it is (tap: another pane), the tools. */}
       {props.focus ? null : (
-      <div className="flex items-center gap-1 border-b border-separator px-2 py-1.5 sm:px-3">
+      <div className="bar flex items-center gap-1 border-b border-separator px-2 py-1.5 sm:px-3">
         {!props.wide ? (
           <Button id="back" isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("Back", "返回")} onPress={props.onBack}>
             <ArrowLeft className="size-5" />
@@ -642,7 +640,7 @@ export function PaneView(props: Props) {
       )}
 
       {find !== null ? (
-        <div className="flex items-center gap-1 border-b border-separator px-2 py-1.5 sm:px-3">
+        <div className="bar flex items-center gap-1 border-b border-separator px-2 py-1.5 sm:px-3">
           <Search className="ml-1 size-4 shrink-0 text-muted" />
           <Input
             id="find"
@@ -1094,7 +1092,7 @@ function Composer({
 
   return (
     <div
-      className="border-t border-separator bg-background/80 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] backdrop-blur sm:px-3"
+      className="bar border-t border-separator bg-background/80 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] backdrop-blur sm:px-3"
       onPointerDownCapture={() => (heldAt.current = Date.now())}
     >
       {title ? (
@@ -1140,7 +1138,7 @@ function Composer({
                   ? t("Enter runs", "回车执行")
                   : t("Enter types", "回车填入")
           }
-          className="max-h-32 min-h-10 flex-1 resize-none font-term text-base placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap"
+          className="composer max-h-32 min-h-10 flex-1 resize-none font-term text-base placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap"
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -1219,7 +1217,7 @@ function Composer({
             }, 0);
           }}
         />
-        <Button id="send" className="mb-0.5 shrink-0 pointer-coarse:h-11" onPress={() => submit()} aria-label={sendLabel}>
+        <Button id="send" className="send-btn mb-0.5 shrink-0 pointer-coarse:h-11" onPress={() => submit()} aria-label={sendLabel}>
           {tell ? <Mail className="size-4" /> : text && !live ? <SendHorizontal className="size-4" /> : <CornerDownLeft className="size-4" />}
           <span className="hidden sm:inline">{sendLabel}</span>
         </Button>

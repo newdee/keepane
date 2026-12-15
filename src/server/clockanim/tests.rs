@@ -959,9 +959,19 @@ fn every_kind_moves_on_an_idle_machine() {
     let days: Vec<f64> = (0..48).map(|i| f64::from(i) * 1_800.0).chain([3_599.0, 86_399.0]).collect();
     let bands: Vec<(u16, u16)> = [40u16, 80].into_iter().flat_map(|w| (3u16..=9).map(move |h| (w, h))).collect();
     let mut checked = 0;
-    for kind in
-        [Kind::Sharks, Kind::Bonsai, Kind::Sea, Kind::Cat, Kind::Dino, Kind::Penguins, Kind::Synthwave, Kind::Fireworks]
-    {
+    for kind in [
+        Kind::Sharks,
+        Kind::Bonsai,
+        Kind::Sea,
+        Kind::Cat,
+        Kind::Dino,
+        Kind::Penguins,
+        Kind::Synthwave,
+        Kind::Fireworks,
+        Kind::Owl,
+        Kind::Bees,
+        Kind::Train,
+    ] {
         for &day in &days {
             let dt = kind.frame().as_secs_f64();
             let mut a = Anim::new(kind, 7);
@@ -983,7 +993,7 @@ fn every_kind_moves_on_an_idle_machine() {
             }
         }
     }
-    assert_eq!(checked, 8 * 50 * 14);
+    assert_eq!(checked, 11 * 50 * 14);
 }
 
 /// The moon: rising on the left at 18:00, highest at midnight, setting on
@@ -1179,7 +1189,7 @@ fn a_look_redraws_the_cells_and_keeps_the_text() {
         let a = run_with_messages(kind, &busy(), 60, 0.05, &[55]);
         let own = drawn(&a, band(), &Palette::default());
         assert_eq!(drawn(&a, band(), &Palette { look: Look::Plain, ..Palette::default() }), own, "{kind:?}");
-        for look in [Look::Dots, Look::Blocks, Look::Binary] {
+        for look in [Look::Dots, Look::Blocks, Look::Binary, Look::Ascii, Look::Lines, Look::Dither] {
             let pal = Palette { look, ..Palette::default() };
             let g = drawn(&a, band(), &pal);
             let kept = a.kept.borrow().clone();
@@ -1356,4 +1366,188 @@ fn the_fireworks_go_up_with_the_output() {
     };
     assert_eq!(lit(0.0), 0);
     assert!(lit(1.0) > 5, "{}", lit(1.0));
+}
+
+/// `steps` frames of `dt`, each pane printing at its own rate (bytes a
+/// step), the cores at `cpu`.
+fn run_panes(kind: Kind, cpu: f32, per_step: &[u64], steps: usize, dt: f64) -> Anim {
+    run_by(kind, steps, dt, |i| Input {
+        load: Load { cpu, ..Load::default() },
+        outs: per_step.iter().map(|b| b * i as u64).collect(),
+        day: MORNING + i as f64 * dt,
+        ..Input::default()
+    })
+}
+
+/// The owls: one a pane on the branch; the busiest pane's owl hoots and the
+/// others turn to it; they blink quicker the busier the cores; a message
+/// is a pigeon over them with its envelope.
+#[test]
+fn an_owl_a_pane_turns_to_the_busy_one() {
+    let pal = Palette::default();
+    // Three panes, the middle one printing: its owl hoots, the left one
+    // looks right, the right one left.
+    let a = run_panes(Kind::Owl, 0.0, &[0, 40_000, 0], 40, 0.1);
+    assert_eq!(a.hooting(3), Some(1));
+    let t = text(&drawn(&a, full(), &pal));
+    assert!(t.contains("(OO,)") || t.contains("(--,)"), "{t}");
+    assert!(t.contains("(,OO)") || t.contains("(,--)"), "{t}");
+    assert_eq!(marked(&drawn(&a, full(), &pal), &["♪"]).len(), 1, "{t}");
+    // Nobody printing: nobody hoots, all look ahead.
+    let quiet = run_panes(Kind::Owl, 0.0, &[0, 0, 0], 40, 0.1);
+    assert_eq!(quiet.hooting(3), None);
+    let t = text(&drawn(&quiet, full(), &pal));
+    assert!(!t.contains('♪') && !t.contains("(OO,)") && !t.contains("(,OO)"), "{t}");
+    assert_eq!(t.matches(" ,_, ").count(), 3, "three owls:\n{t}");
+    // Blinks: more with busy cores, over the same 20 s.
+    let shut = |cpu: f32| {
+        let mut a = Anim::new(Kind::Owl, 7);
+        let mut n = 0;
+        for i in 0..200 {
+            a.step(
+                0.1,
+                Input {
+                    load: Load { cpu, ..Load::default() },
+                    outs: vec![0],
+                    day: MORNING + f64::from(i) * 0.1,
+                    ..Input::default()
+                },
+            );
+            n += usize::from(a.blinking(0));
+        }
+        n
+    };
+    assert!(shut(1.0) > 2 * shut(0.0), "{} {}", shut(1.0), shut(0.0));
+    // A message: the pigeon and its envelope on the top row.
+    let m = run_with_messages(Kind::Owl, &Load::default(), 20, 0.1, &[15]);
+    let g = drawn(&m, full(), &pal);
+    let e = envelopes(&g);
+    assert!(e.len() == 1 && e[0].1 == full().y, "{}", text(&g));
+}
+
+/// The bees: a flower a pane, open while its pane prints; more bees the
+/// busier the cores; a jar filled to the memory used; a message is a bee
+/// carrying its envelope.
+#[test]
+fn the_bees_go_to_the_open_flowers() {
+    let pal = Palette::default();
+    let a = run_panes(Kind::Bees, 0.0, &[40_000, 0, 40_000], 60, 0.066);
+    assert!(a.meadow.bloom[0] > 0.9 && a.meadow.bloom[1] < 0.1 && a.meadow.bloom[2] > 0.9, "{:?}", a.meadow.bloom);
+    let t = text(&drawn(&a, full(), &pal));
+    assert_eq!(t.matches('@').count(), 2, "two in bloom:\n{t}");
+    assert_eq!(t.matches('o').count(), 1, "one a bud:\n{t}");
+    assert_eq!(bees::bees(&Load::default()), 2);
+    assert_eq!(bees::bees(&Load { cpu: 1.0, ..Load::default() }), 6);
+    let count = |cpu: f32| marked(&drawn(&run_panes(Kind::Bees, cpu, &[0], 30, 0.066), full(), &pal), &["●"]).len();
+    assert!(count(1.0) > count(0.0), "{} {}", count(1.0), count(0.0));
+    // The jar: as many rows of honey as the memory used, of its rows.
+    let honey = |memory: f32| {
+        let a = run_by(Kind::Bees, 10, 0.066, |_| Input {
+            load: Load { memory: Some(memory), ..Load::default() },
+            outs: vec![0],
+            ..Input::default()
+        });
+        let g = drawn(&a, full(), &pal);
+        let jx = full().x + full().w - 3;
+        (0..g.rows).filter(|&y| g.get(jx, y).text() == "█").count()
+    };
+    assert_eq!((honey(0.0), honey(1.0)), (0, bees::JAR_H as usize));
+    assert!(honey(0.5) > 0 && honey(0.5) < honey(1.0));
+    let m = run_with_messages(Kind::Bees, &Load::default(), 20, 0.066, &[15]);
+    assert_eq!(envelopes(&drawn(&m, full(), &pal)).len(), 1);
+}
+
+/// The train: a carriage a pane, its windows lit while its pane prints;
+/// faster the busier the network; a message raises the signal.
+#[test]
+fn the_train_carries_a_carriage_a_pane() {
+    let pal = Palette::default();
+    let a = run_panes(Kind::Train, 0.0, &[40_000, 0], 40, 0.066);
+    assert_eq!(a.carriages(64), 2);
+    assert_eq!(a.carriages(20), 1);
+    let g = drawn(&a, full(), &pal);
+    let windows: Vec<Style> = (0..g.rows)
+        .flat_map(|y| (0..g.cols).map(move |x| (x, y)))
+        .filter(|&(x, y)| g.get(x, y).text() == "█" && g.get(x, y).style.fg == Color::Idx(BRIGHT_YELLOW))
+        .map(|(x, y)| g.get(x, y).style)
+        .collect();
+    assert!(windows.len() <= 4, "one carriage lit, at most its 4 windows: {}", text(&g));
+    let speed = |net: f64| train::train_speed(&Load { net: Some((net, 0.0)), ..Load::default() });
+    assert_eq!((speed(0.0), speed(1e9)), (4.0, 20.0));
+    let m = run_with_messages(Kind::Train, &Load::default(), 20, 0.066, &[15]);
+    let g = drawn(&m, full(), &pal);
+    assert_eq!(envelopes(&g).len(), 1, "{}", text(&g));
+    let later = run_with_messages(Kind::Train, &Load::default(), 100, 0.066, &[15]);
+    assert!(envelopes(&drawn(&later, full(), &pal)).is_empty(), "the signal down after 4 s");
+}
+
+/// The new looks: `ascii` in plain ASCII, `lines` in three, `dither` in
+/// halves set by a 4x4 ordered threshold: a shade is a pattern whose share
+/// of halves on follows the ink.
+#[test]
+fn ascii_lines_and_dither_draw_the_ink() {
+    assert_eq!((Look::Ascii.glyph(0.0), Look::Ascii.glyph(1.0)), (Some("."), Some("@")));
+    assert!(Look::Ascii.set().iter().all(|g| g.is_ascii()));
+    assert_eq!(
+        (Look::Lines.glyph(0.1), Look::Lines.glyph(0.5), Look::Lines.glyph(0.9)),
+        (Some("-"), Some("="), Some("≡"))
+    );
+    for look in Look::ALL {
+        assert_eq!(Look::named(look.name()), look);
+    }
+    // Over a 4x4 block (8 rows of halves), the halves on are the ink's share
+    // of 32, within one.
+    for ink in [0.0f32, 0.1, 0.25, 0.5, 0.75, 1.0] {
+        let mut on = 0;
+        for y in 0..4u16 {
+            for x in 0..4u16 {
+                on += match Look::Dither.glyph_at(ink, x, y).unwrap() {
+                    " " => 0,
+                    "▀" | "▄" => 1,
+                    "█" => 2,
+                    g => panic!("{g}"),
+                };
+            }
+        }
+        assert!((on as f32 - ink * 32.0).abs() <= 1.0, "{ink}: {on}");
+    }
+    // The same ink in two places: not always the same character.
+    let at: HashSet<&str> = (0..4u16).map(|x| Look::Dither.glyph_at(0.5, x, 0).unwrap()).collect();
+    assert!(at.len() > 1, "{at:?}");
+    assert_eq!(Look::Blocks.glyph_at(0.5, 3, 1), Look::Blocks.glyph(0.5));
+}
+
+/// Fireworks' days and snow's month; the snow falls only in the cells the
+/// animation left empty, and moves.
+#[test]
+fn the_season_snows_and_lets_off_fireworks() {
+    use chrono::NaiveDate;
+    let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    assert!(festive(day(2026, 1, 1)) && festive(day(2050, 1, 1)));
+    assert!(festive(day(2026, 2, 17)) && festive(day(2028, 1, 26)) && festive(day(2034, 2, 19)));
+    assert!(!festive(day(2026, 2, 18)) && !festive(day(2027, 2, 17)) && !festive(day(2026, 12, 31)));
+    assert!(snowy(day(2026, 12, 1)) && snowy(day(2026, 12, 31)));
+    assert!(!snowy(day(2026, 11, 30)) && !snowy(day(2027, 1, 1)));
+    let pal = Palette::default();
+    for kind in Kind::ALL {
+        let mut a = run(kind, &busy(), 40, 0.05);
+        let bare = drawn(&a, band(), &pal);
+        a.snow = true;
+        let snowed = drawn(&a, band(), &pal);
+        let mut flakes = 0;
+        for y in 0..bare.rows {
+            for x in 0..bare.cols {
+                if bare.get(x, y) != snowed.get(x, y) {
+                    assert_eq!(bare.get(x, y).text(), " ", "{kind:?} ({x}, {y}) covered");
+                    flakes += 1;
+                }
+            }
+        }
+        assert!(flakes > 0 || kind == Kind::Matrix || kind == Kind::Fire, "{kind:?}: no snow");
+    }
+    let mut a = run(Kind::Cat, &Load::default(), 10, 0.1);
+    a.snow = true;
+    let before = drawn(&a, band(), &pal);
+    a.step(0.5, Input { outs: vec![0], day: MORNING, ..Input::default() });
+    assert_ne!(drawn(&a, band(), &pal), before, "the snow falls");
 }

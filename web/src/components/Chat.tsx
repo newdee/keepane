@@ -4,7 +4,7 @@ import { FileChip, GroupFiles } from "./Files";
 import { MicButton, joinSaid } from "./Voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getJson, post, q } from "../api";
-import { useStored, useVisible } from "../hooks";
+import { swipeToReply, useStored, useVisible } from "../hooks";
 import { t } from "../i18n";
 
 // The group chat (docs/design/chat.md), as the page shows it: the channels
@@ -516,7 +516,7 @@ function Conversation({
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`#${channel.name}`}>
-      <header className="flex items-center gap-2 border-b border-separator px-3 py-2">
+      <header className="bar flex items-center gap-2 border-b border-separator px-3 py-2">
         {!wide ? (
           <Button isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("Channels", "频道")} onPress={onBack}>
             <ArrowLeft className="size-4.5" />
@@ -589,7 +589,7 @@ function Conversation({
               <li key={it.key}>
                 {it.kind === "day" ? (
                   <div className="flex justify-center py-1">
-                    <span className="rounded-full bg-surface px-3 py-0.5 text-xs text-muted">{it.label}</span>
+                    <span className="note rounded-full bg-surface px-3 py-0.5 text-xs text-muted">{it.label}</span>
                   </div>
                 ) : it.kind === "new" ? (
                   <div className="flex items-center gap-3 py-1 text-xs font-medium text-accent" role="separator">
@@ -703,7 +703,10 @@ function Bubbles({
         </span>
         {group.lines.map((l) => (
           <div key={l.seq} className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
-            <div className="sweep max-w-full rounded-[16px_4px_16px_16px] px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words shadow-[0_8px_22px_-14px_var(--accent)]">
+            <div
+              className="bubble bubble-mine sweep max-w-full rounded-[16px_4px_16px_16px] px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words shadow-[0_8px_22px_-14px_var(--accent)]"
+              {...swipeToReply(onReply && (() => onReply(l)))}
+            >
               {l.re ? <Quote n={l.re} line={find(l.re)} person /> : null}
               {l.text}
               <Files line={l} channel={channel} />
@@ -726,17 +729,18 @@ function Bubbles({
       <div className="flex min-w-0 flex-col items-start gap-1">
         <div className="flex items-baseline gap-2 px-1">
           <span className={"text-[13px] font-semibold " + colour.text}>{group.handle}</span>
-          {group.role ? <span className="rounded-md bg-surface-secondary px-1.5 font-data text-[10.5px] text-muted">{group.role}</span> : null}
+          {group.role ? <span className="tag rounded-md bg-surface-secondary px-1.5 font-data text-[10.5px] text-muted">{group.role}</span> : null}
           <span className="text-[11px] text-muted">{clock(group.at)}</span>
         </div>
         {group.lines.map((l, i) => (
           <div key={l.seq} className="flex max-w-full flex-col items-start sm:max-w-[42rem]">
             <div
               className={
-                "max-w-full bg-surface px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words ring-1 ring-separator " +
+                "bubble max-w-full bg-surface px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words ring-1 ring-separator " +
                 (i === 0 ? "rounded-[4px_16px_16px_16px] " : "rounded-2xl ") +
                 (calls(l) ? "ring-2 ring-accent/60" : "")
               }
+              {...swipeToReply(onReply && (() => onReply(l)))}
             >
               {l.re ? <Quote n={l.re} line={find(l.re)} person={false} /> : null}
               <Said text={l.text} members={members} />
@@ -872,7 +876,7 @@ function Composer({
     }
   };
   return (
-    <div className="relative border-t border-separator px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)]">
+    <div className="bar relative border-t border-separator px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)]">
       {list.length ? (
         <ul
           className="absolute bottom-full left-1/2 mb-2 w-[min(48rem,calc(100%-24px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-separator bg-overlay shadow-xl"
@@ -917,7 +921,7 @@ function Composer({
           </button>
         </div>
       ) : null}
-      <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-separator bg-surface px-3 py-1.5 shadow-[0_10px_30px_-20px_var(--accent)] focus-within:border-accent">
+      <div className="composer mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-separator bg-surface px-3 py-1.5 shadow-[0_10px_30px_-20px_var(--accent)] focus-within:border-accent">
         <AtSign className="mb-2.5 size-4 shrink-0 text-muted" aria-hidden />
         <textarea
           ref={area}
@@ -969,7 +973,7 @@ function Composer({
         />
         <button
           type="button"
-          className="sweep mb-0.5 grid size-9 shrink-0 place-items-center rounded-xl shadow-[0_6px_16px_-8px_var(--accent)] outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40 disabled:shadow-none pointer-coarse:size-10"
+          className="send-btn sweep mb-0.5 grid size-9 shrink-0 place-items-center rounded-xl shadow-[0_6px_16px_-8px_var(--accent)] outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40 disabled:shadow-none pointer-coarse:size-10"
           aria-label={t("Send", "发送")}
           disabled={!text.trim() || busy}
           onClick={send}

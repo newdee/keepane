@@ -2851,6 +2851,9 @@ async fn under_the_clock_something_moves_with_the_machine() {
         ("penguins", &["(o>", "<o)", "=(o>", "<o)="]),
         ("synthwave", &["━", "│", "╱", "╲"]),
         ("fireworks", &["█"]),
+        ("owl", &["(   )", "\"━"]),
+        ("bees", &["▁▂", "▂▁"]),
+        ("train", &["═"]),
     ] {
         h.cli(&["set", "-g", "clock-mode-animation", kind]).await;
         c.prefix('t').await;
@@ -2930,7 +2933,7 @@ async fn under_the_clock_something_moves_with_the_machine() {
         c.wait_for("clock gone", |s| !s.contents().contains("███")).await;
     }
     let (code, _, err) = h.cli(&["set", "-g", "clock-mode-animation", "unicorns"]).await;
-    assert!(code != 0 && err.contains("one of bars, bonsai, cat, cycle, dino, fire, fireworks, matrix, off, penguins, pulse, random, sea, sharks, starfield, synthwave"), "{err}");
+    assert!(code != 0 && err.contains("one of bars, bees, bonsai, cat, cycle, dino, fire, fireworks, matrix, off, owl, penguins, pulse, random, sea, sharks, starfield, synthwave, train"), "{err}");
     // One gone since 0.45 (read as random until 0.76): refused as any other.
     let (code, _, err) = h.cli(&["set", "-g", "clock-mode-animation", "donut"]).await;
     assert!(code != 0 && err.contains("bad clock-mode-animation 'donut'"), "{err}");
@@ -9182,6 +9185,15 @@ async fn a_copy_of_another_machine_follows_it_over_an_encrypted_stream() {
     })
     .await;
     assert_ne!(a.cli(&["has-session", "-t", "%copied-name"]).await.0, 0, "%name is this machine's");
+    // Its own environment is kept there, where it runs: set from here, it is
+    // that machine's pane's, and shown from here as there.
+    let (code, _, err) = a.cli(&["set-environment", "-t", &there, "KP_THERE", "from-a"]).await;
+    assert_eq!(code, 0, "{err}");
+    let (_, real, _) = b.cli(&["show-environment", "-t", "wb:0.0"]).await;
+    assert!(real.contains("KP_THERE=from-a"), "kept there: {real}");
+    let (code, shown, err) = a.cli(&["show-environment", "-t", &there]).await;
+    assert!(code == 0 && shown.contains("KP_THERE=from-a"), "shown from here: {err}{shown}");
+    assert!(!a.cli(&["show-environment"]).await.1.contains("KP_THERE"), "not this machine's table");
     // What changes its shape is done there, asked from here: a split there
     // (here the eye goes to the new pane; there it stays where it was), a
     // zoom on that pane (there it is the pane zoomed, so the one looked at),
@@ -9192,10 +9204,13 @@ async fn a_copy_of_another_machine_follows_it_over_an_encrypted_stream() {
     let here =
         async |id: &str| a.cli(&["display-message", "-p", "-t", &format!("{addr_b}/%{id}"), "#{pane_id}"]).await.1;
     assert_eq!(looked_at_b().await.trim(), format!("0.%{pane}"));
-    let (code, _, err) = a.cli(&["split-window", "-t", &format!("{addr_b}/wb")]).await;
+    // With an environment of its own (-e): that one is kept there too.
+    let (code, _, err) = a.cli(&["split-window", "-t", &format!("{addr_b}/wb"), "-e", "KP_SPLIT=there"]).await;
     assert_eq!(code, 0, "{err}");
     assert_eq!(panes_b().await, 2, "split there");
     let new_there = pane_id(&b, "wb:0.1").await.to_string();
+    let (_, own, _) = b.cli(&["show-environment", "-t", "wb:0.1"]).await;
+    assert!(own.contains("KP_SPLIT=there"), "the split's own, there: {own}");
     assert_eq!(looked_at_b().await.trim(), format!("0.%{pane}"), "there the eye stays");
     assert_eq!(looked_at_a().await.trim(), here(&new_there).await.trim(), "here the new pane is looked at");
     let (code, _, err) = a.cli(&["resize-pane", "-Z", "-t", &format!("{addr_b}/%{new_there}")]).await;

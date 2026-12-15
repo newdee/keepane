@@ -162,7 +162,7 @@ list-events [-t 目标] [-S 时长] [-n 行数]  # 如 -S 1h；-n 取内存里�
 list-tasks [-t 会话]
 show-task 编号
 dashboard                              # 别名 dash；默认绑定 prefix v
-create-pane [-k session|window|split] [-t 目标] [-s 会话名] [-h] [-c 目录] [-n 名字] [-m 模式] [-M 首条消息] [-- 程序]
+create-pane [-k session|window|split] [-t 目标] [-s 会话名] [-h] [-c 目录] [-n 名字] [-m 模式] [-M 首条消息] [-e NAME=value]... [-- 程序]
 setup [claude|codex|gemini|cursor|opencode] [--install]   # 不带 agent 列出各家状态；默认只打印要加的配置
 mcp                                    # stdio MCP 服务端
 ```

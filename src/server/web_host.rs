@@ -103,6 +103,31 @@ fn same_addrs(a: &[IpAddr], b: &[IpAddr]) -> bool {
     a.first() == b.first() && sorted(a) == sorted(b)
 }
 
+/// The addresses another device reaches the page at, for those listened
+/// on: one that means every address (`-b 0.0.0.0`, `-b ::`) is none to
+/// open, so it stands for this machine's own (the one it reaches the
+/// network through, its Tailscale ones; IPv4 ones only for 0.0.0.0). Each
+/// once, in order; the loopback when there is nothing else.
+fn reachable(served: &[IpAddr]) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for ip in served {
+        let these = if ip.is_unspecified() {
+            crate::link::listen_addrs(&[]).into_iter().filter(|a| ip.is_ipv6() || a.is_ipv4()).collect()
+        } else {
+            vec![*ip]
+        };
+        for a in these {
+            if !a.is_unspecified() && !out.contains(&a) {
+                out.push(a);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(IpAddr::from([127, 0, 0, 1]));
+    }
+    out
+}
+
 fn scanned(ip: IpAddr, port: u16, key: &str) -> String {
     page_address("http", &crate::link::hostport(ip, port), key)
 }
@@ -142,9 +167,10 @@ impl WebHost {
         &self.options
     }
 
-    /// The addresses served on, the one scanned first.
+    /// The addresses the page is reached at (`reachable`), the one scanned
+    /// first.
     pub(super) fn addrs(&self) -> Vec<IpAddr> {
-        self.served.iter().map(|(ip, _)| *ip).collect()
+        reachable(&self.served.iter().map(|(ip, _)| *ip).collect::<Vec<_>>())
     }
 
     /// Where `path` (`/s/TOKEN`) is reached: over http on each address
@@ -152,11 +178,8 @@ impl WebHost {
     /// Tailscale name while its certificate serves (trusted by every device,
     /// no CA to install). The one builder of these links.
     pub(super) fn links(&self, path: &str) -> Vec<String> {
-        let mut v: Vec<String> = self
-            .served
-            .iter()
-            .map(|(ip, _)| format!("http://{}{path}", crate::link::hostport(*ip, self.port)))
-            .collect();
+        let mut v: Vec<String> =
+            self.addrs().iter().map(|ip| format!("http://{}{path}", crate::link::hostport(*ip, self.port))).collect();
         if let Some(name) = self.state.tls.as_ref().and_then(|t| t.tailnet_name()) {
             v.push(format!("https://{name}:{}{path}", self.port));
         }
@@ -195,7 +218,7 @@ impl WebHost {
         }
         first.push_str(&format!(" · since {} · {} connected", self.since.format("%H:%M"), self.clients()));
         let mut lines = vec![first];
-        for (ip, _) in self.served.iter().skip(1) {
+        for ip in self.addrs().iter().skip(1) {
             lines.push(format!("also {}", scanned(*ip, self.port, &self.key)));
         }
         // How it answers HTTPS, beside where it is served.
@@ -370,7 +393,7 @@ impl Server {
         );
         let served: Vec<_> =
             listeners.into_iter().map(|(ip, l)| (ip, tokio::spawn(crate::web::serve(l, state.clone())))).collect();
-        let url = scanned(ip, port, &key);
+        let url = scanned(reachable(&[ip])[0], port, &key);
         let where_ = served.iter().map(|(ip, _)| crate::link::hostport(*ip, port)).collect::<Vec<_>>().join(", ");
         log::info!("web: serving on {where_}");
         self.note_message(&format!("web: serving on {where_}"));
@@ -506,7 +529,7 @@ impl Server {
         if same_addrs(&now, &have) {
             return;
         }
-        w.url = scanned(now[0], w.port, &w.key);
+        w.url = scanned(reachable(&now)[0], w.port, &w.key);
         let where_ = now.iter().map(|ip| crate::link::hostport(*ip, w.port)).collect::<Vec<_>>().join(", ");
         log::info!("web: now serving on {where_}");
         self.note_message(&format!("web: now serving on {where_}"));
@@ -690,6 +713,28 @@ mod tests {
 
     fn here() -> Options {
         Options { port: Some(0), bind: vec![IpAddr::from([127, 0, 0, 1])], ..Options::default() }
+    }
+
+    /// Served on "every address" (`-b 0.0.0.0`): the links and the address
+    /// to scan are this machine's own, never 0.0.0.0, which no device can
+    /// open. An address given stays as it is.
+    #[test]
+    fn every_address_is_shown_as_this_machines_own() {
+        let any4 = IpAddr::from([0, 0, 0, 0]);
+        let any6: IpAddr = "::".parse().unwrap();
+        let own: Vec<IpAddr> = crate::link::listen_addrs(&[]);
+        let v4: Vec<IpAddr> = own.iter().copied().filter(IpAddr::is_ipv4).collect();
+        let shown = reachable(&[any4]);
+        assert!(shown.iter().all(|a| !a.is_unspecified() && a.is_ipv4()), "{shown:?}");
+        assert_eq!(shown, if v4.is_empty() { vec![IpAddr::from([127, 0, 0, 1])] } else { v4.clone() });
+        assert!(reachable(&[any6]).iter().all(|a| !a.is_unspecified()));
+        let lo = IpAddr::from([127, 0, 0, 1]);
+        assert_eq!(reachable(&[lo]), [lo], "an address given: as it is");
+        let both = reachable(&[lo, any4, lo]);
+        assert_eq!(both.first(), Some(&lo), "in order");
+        assert_eq!(both.iter().filter(|a| **a == lo).count(), 1, "each once: {both:?}");
+        // (Not served on 0.0.0.0 here: listening on every address asks the
+        // system's firewall, a window on Windows.)
     }
 
     fn text(o: Outcome) -> String {

@@ -54,32 +54,66 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
   await entry(screen, "跟随终端主题").tap();
   await expect.poll(() => browser.evaluate(() => localStorage.getItem("keepane-mode"))).toBe(null);
   await withOption("theme", undefined, async () => {
+    // The terminal's themes: a sheet of their own (1.14.0), open while
+    // one after another is picked.
     await screen.getByRole("button", "外观").tap();
-    await entry(screen, "Tokyo Day").tap();
+    await screen.getByRole("menuitem", { name: /^终端主题：/ }).tap();
+    const sheet = dialog(screen, /^终端主题/);
+    const pick = (name: string) => sheet.getByRole("button", { name: new RegExp(`^${name}$`) }).tap();
+    await pick("Tokyo Day");
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("tokyo-day");
     await expect.poll(() => browser.evaluate(() => getComputedStyle(document.querySelector("pre.term")!.parentElement!).backgroundColor)).toBe("rgb(225, 226, 231)");
-    await screen.getByRole("button", "外观").tap();
-    await entry(screen, "Tokyo Night").tap();
+    await pick("Tokyo Night");
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("tokyo-night");
-    await screen.getByRole("button", "外观").tap();
-    await screen.getByRole("menuitem", { name: /^Paper$/ }).tap();
+    await pick("Paper");
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("paper");
     await expect.poll(termBg).toBe("rgb(240, 231, 210)");
     // Following the terminal: the page's background is the terminal's, light.
     await expect.poll(pageBg).toBe("rgb(240, 231, 210)");
     await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("light"))).toBe(true);
-    await screen.getByRole("button", "外观").tap();
-    await entry(screen, "Paper Dark").tap();
+    await pick("Paper Dark");
     await expect.poll(() => kp("show", "-gv", "theme").trim()).toBe("paper-dark");
     await expect.poll(termBg).toBe("rgb(23, 23, 22)");
     await expect.poll(pageBg).toBe("rgb(23, 23, 22)");
     await expect.poll(() => browser.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
+    await browser.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
   });
   // Dark of its own again: no longer the terminal's background.
   await screen.getByRole("button", "外观").tap();
   await entry(screen, "夜间").tap();
   await expect.poll(() => browser.evaluate(() => localStorage.getItem("keepane-mode"))).toBe("dark");
   await expect.poll(pageBg).not.toBe("rgb(23, 23, 22)");
+
+  // The page's style: apart from its colours, which stay as they are in
+  // every style; kept on this device; the default sets nothing.
+  const colours = () =>
+    browser.evaluate(() => {
+      const s = getComputedStyle(document.documentElement);
+      return ["--background", "--foreground", "--accent", "--surface"].map((v) => s.getPropertyValue(v).trim()).join(" ");
+    });
+  const style = () => browser.evaluate(() => [document.documentElement.dataset.style ?? null, localStorage.getItem("keepane-style")]);
+  // A pane's screen is the terminal's whatever the style.
+  const termFont = () => browser.evaluate(() => getComputedStyle(document.querySelector("pre.term")!).fontFamily);
+  const plain = await colours();
+  const plainTerm = await termFont();
+  for (const [label, name] of [
+    ["液态玻璃", "glass"],
+    ["手绘", "sketch"],
+    ["终端", "tui"],
+    ["柔光浮雕", "soft"],
+  ]) {
+    await screen.getByRole("button", "外观").tap();
+    await screen.getByRole("menuitem", { name: new RegExp(`^${label}$`) }).tap();
+    await expect.poll(style).toEqual([name, name]);
+    expect(await colours(), `${name} keeps the colours`).toBe(plain);
+    expect(await termFont(), `${name} keeps the terminal's font`).toBe(plainTerm);
+  }
+  await browser.reload();
+  await expect.poll(style, { message: "kept across a reload" }).toEqual(["soft", "soft"]);
+  await screen.getByRole("button", "外观").tap();
+  await screen.getByRole("menuitem", { name: /^默认$/ }).tap();
+  await expect.poll(style).toEqual([null, null]);
 
   // Rename the window logs (the menu of a pane in it).
   await browser.locator(`[data-pane="%${paneNumber("work:1")}"]`).secondaryTap();

@@ -1094,7 +1094,8 @@ impl Server {
     /// pane's creation: only `agent-commands` programs, within
     /// `agent-pane-limit` for the whole line of creators.
     pub(super) fn create_pane(&mut self, cid: Option<ClientId>, c: crate::command::CreatePane) -> Outcome {
-        let crate::command::CreatePane { kind, target, session_name, horizontal, cwd, name, mode, message, argv } = c;
+        let crate::command::CreatePane { kind, target, session_name, horizontal, cwd, name, mode, message, env, argv } =
+            c;
         // An agent's creation: its own, within its budget and list. A person's
         // is nobody's.
         let me = self.agent_caller(cid);
@@ -1157,9 +1158,9 @@ impl Server {
                 argv,
                 attach_existing: false,
                 size: (None, None),
-                env: Vec::new(),
+                env,
             },
-            "window" => Cmd::NewWindow { name: None, cwd, target, argv, detached: true, env: Vec::new() },
+            "window" => Cmd::NewWindow { name: None, cwd, target, argv, detached: true, env },
             _ => Cmd::SplitWindow {
                 horizontal,
                 cwd,
@@ -1169,13 +1170,17 @@ impl Server {
                 before: false,
                 full: false,
                 count: 1,
-                env: Vec::new(),
+                env,
             },
         };
         let before = self.all_panes();
-        if let Outcome::Error(e) = self.exec(inner, cid) {
-            return Outcome::Error(format!("create-pane: {e}"));
-        }
+        // What making it said: a value of its environment that looks like a
+        // secret is warned of.
+        let said = match self.exec(inner, cid) {
+            Outcome::Error(e) => return Outcome::Error(format!("create-pane: {e}")),
+            Outcome::Text(t) => Some(t),
+            _ => None,
+        };
         // The oldest of the new: a hook (after-split-window...) runs within
         // the same command and may make more after ours.
         let Some(new) = self.all_panes().difference(&before).copied().min() else {
@@ -1194,6 +1199,7 @@ impl Server {
             &format!(",\"by\":{},\"program\":{},\"mode\":\"{}\"", js(&by), js(&stem), mode.as_str()),
         );
         let mut out = vec![self.whoami(new)];
+        out.extend(said);
         if let Some(text) = message {
             let t = Target { pane_id: Some(new), ..Default::default() };
             match self.send_message(cid, Some(&t), Answer { reply: false, re: None, task: None }, None, text, None) {

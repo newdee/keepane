@@ -76,13 +76,15 @@ pub struct Options {
     pub clock_mode_zones: Vec<chrono_tz::Tz>,
     /// What moves under the clock (`clock-mode-animation`): `pulse`,
     /// `matrix`, `bars`, `fire`, `starfield`, `sharks`, `bonsai`, `sea`, `cat`,
-    /// `dino`, `penguins`, `synthwave`, `fireworks`;
+    /// `dino`, `penguins`, `synthwave`, `fireworks`, `owl`, `bees`, `train`;
     /// `random` (the default: one of them at random each time a
-    /// clock is put on a pane, never the one before), `cycle` (the next of
+    /// clock is put on a pane, never the one before; `fireworks` on New
+    /// Year's Day and the Spring Festival, snow over it in December), `cycle` (the next of
     /// them each time) or `off`; `animation off` stops it too.
     pub clock_mode_animation: String,
     /// `clock-mode-look`: the characters it is drawn in: `plain` (its
-    /// own, the default), `dots`, `blocks` or `binary` (each cell the one
+    /// own, the default), `dots`, `blocks`, `binary`, `ascii`, `lines` or
+    /// `dither` (each cell the one
     /// of the set with as much ink as the cell had).
     pub clock_mode_look: String,
     /// `clock-mode-face`: how the time is drawn: `blocks` (the default),
@@ -323,6 +325,7 @@ pub const CHAT_LAYOUTS: &[&str] = &["plain", "im"];
 /// What `clock-mode-animation` can be.
 pub const CLOCK_ANIMATIONS: &[&str] = &[
     "bars",
+    "bees",
     "bonsai",
     "cat",
     "cycle",
@@ -331,6 +334,7 @@ pub const CLOCK_ANIMATIONS: &[&str] = &[
     "fireworks",
     "matrix",
     "off",
+    "owl",
     "penguins",
     "pulse",
     "random",
@@ -338,10 +342,11 @@ pub const CLOCK_ANIMATIONS: &[&str] = &[
     "sharks",
     "starfield",
     "synthwave",
+    "train",
 ];
 
 /// What `clock-mode-look` can be.
-pub const CLOCK_LOOKS: &[&str] = &["binary", "blocks", "dots", "plain"];
+pub const CLOCK_LOOKS: &[&str] = &["ascii", "binary", "blocks", "dither", "dots", "lines", "plain"];
 
 /// What `clock-mode-face` can be.
 pub const CLOCK_FACES: &[&str] = &["analog", "blocks", "segments", "smooth"];
@@ -638,6 +643,34 @@ pub const SECRETS: &[&str] = &["done-webhook-secret", "feishu-app-secret"];
 
 fn secret_shown(s: &str) -> String {
     if s.is_empty() { String::new() } else { SECRET_SHOWN.into() }
+}
+
+/// The options whose value is an address that may carry a token in its
+/// path or query (a bot's webhook): shown as `address_shown` gives it,
+/// kept whole in the settings file.
+pub const ADDRESSES: &[&str] = &["done-webhook"];
+
+/// What stands for the part of an address not shown.
+const ADDRESS_HIDDEN: &str = "…";
+
+/// `url` as it may be shown: its scheme and host, `/…` for the rest (the
+/// path, the query, a user and password), whole when there is no rest.
+/// Anything that does not read as `scheme://host` is not shown at all.
+pub fn address_shown(url: &str) -> String {
+    let Some((scheme, after)) = url.split_once("://") else {
+        return if url.is_empty() { String::new() } else { SECRET_SHOWN.into() };
+    };
+    let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let (authority, rest) = after.split_at(end);
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((_, host)) => (true, host),
+        None => (false, authority),
+    };
+    if user || !rest.trim_start_matches('/').is_empty() {
+        format!("{scheme}://{host}/{ADDRESS_HIDDEN}")
+    } else {
+        format!("{scheme}://{host}")
+    }
 }
 
 /// Options `show-options` can print, in display order.
@@ -1753,6 +1786,9 @@ impl Options {
             "web-asr-source" => self.web_asr_source = one_of(name, value, ASR_SOURCES)?,
             "web-tls" => self.web_tls = parse_bool(value)?,
             "web-tls-tailscale" => self.web_tls_tailscale = parse_bool(value)?,
+            // What `show-options` prints for it, set back, keeps it.
+            "done-webhook"
+                if value.trim().ends_with(ADDRESS_HIDDEN) && value.trim() == address_shown(&self.done_webhook) => {}
             "done-webhook" => {
                 let v = value.trim();
                 let ok = v.is_empty()
@@ -1883,6 +1919,7 @@ impl Options {
         match resolve_name(name).ok()?.as_str() {
             "done-webhook-secret" => Some(self.done_webhook_secret.clone()),
             "feishu-app-secret" => Some(self.feishu_app_secret.clone()),
+            "done-webhook" => Some(self.done_webhook.clone()),
             _ => self.get(name),
         }
     }
@@ -1969,7 +2006,8 @@ impl Options {
             "done-after" => self.done_after.to_string(),
             "done-lines" => self.done_lines.to_string(),
             "done-panes" => self.done_panes.clone(),
-            "done-webhook" => self.done_webhook.clone(),
+            // An address shows its host only: the rest may hold a token.
+            "done-webhook" => address_shown(&self.done_webhook),
             "git-command" => self.git_command.clone(),
             "link-clone-dir" => self.link_clone_dir.clone(),
             "link-push-limit" => size_name(self.link_push_limit),
@@ -2161,6 +2199,24 @@ mod tests {
     /// `done-events` keeps its words in one order, takes `all` and `none`,
     /// and refuses a word it does not know; the webhook takes http(s) only.
     #[test]
+    fn an_address_shows_its_host_only() {
+        for (url, shown) in [
+            ("", ""),
+            ("https://h.example", "https://h.example"),
+            ("https://h.example/", "https://h.example"),
+            ("http://h.example:8080", "http://h.example:8080"),
+            ("https://h.example/hook/abc", "https://h.example/…"),
+            ("https://h.example?token=abc", "https://h.example/…"),
+            ("https://h.example#abc", "https://h.example/…"),
+            ("https://me:pw@h.example", "https://h.example/…"),
+            ("https://me:pw@h.example/x?y", "https://h.example/…"),
+            ("no address", SECRET_SHOWN),
+        ] {
+            assert_eq!(address_shown(url), shown, "{url}");
+        }
+    }
+
+    #[test]
     fn done_options_take_what_they_can_use() {
         let mut o = Options::default();
         assert_eq!(o.get("done-events").unwrap(), "command agent wait");
@@ -2174,6 +2230,13 @@ mod tests {
         assert_eq!(o.get("done-events").unwrap(), "none");
         assert!(o.set("done-events", "command beep").unwrap_err().contains("'beep'"));
         o.set("done-webhook", "https://open.feishu.cn/open-apis/bot/v2/hook/abc").unwrap();
+        // Its host is shown, the token in its path is not; saved whole.
+        assert_eq!(o.get("done-webhook").unwrap(), "https://open.feishu.cn/…");
+        assert_eq!(o.get_to_save("done-webhook").unwrap(), "https://open.feishu.cn/open-apis/bot/v2/hook/abc");
+        o.set("done-webhook", "https://open.feishu.cn/…").unwrap();
+        assert_eq!(o.done_webhook, "https://open.feishu.cn/open-apis/bot/v2/hook/abc", "what show printed keeps it");
+        assert!(o.set("done-webhook", "https://other.example/…").is_ok());
+        assert_eq!(o.done_webhook, "https://other.example/…", "another host's is a new address");
         o.set("done-webhook", "").unwrap();
         assert_eq!(o.get("done-webhook").unwrap(), "");
         for bad in ["ftp://x", "https://x y", "https://x\"y", "x"] {
@@ -2624,7 +2687,10 @@ mod tests {
         assert_eq!(CLOCK_ANIMATIONS.len(), kinds.len() + 3);
         o.set("clock-mode-animation", "dino").unwrap();
         let e = o.set("clock-mode-animation", "unicorns").unwrap_err();
-        assert!(e.contains("one of bars, bonsai, cat, cycle, dino, fire, fireworks, matrix, off, penguins"), "{e}");
+        assert!(
+            e.contains("one of bars, bees, bonsai, cat, cycle, dino, fire, fireworks, matrix, off, owl, penguins"),
+            "{e}"
+        );
         assert_eq!(o.clock_mode_animation, "dino", "a refused value leaves the old one");
         // One keepane had up to 0.45 (read as random until 0.76): refused,
         // as any other value it does not have.
@@ -2643,7 +2709,7 @@ mod tests {
         assert_eq!(CLOCK_LOOKS.len(), crate::server::clockanim::Look::ALL.len());
         o.set("clock-mode-look", "dots").unwrap();
         let e = o.set("clock-mode-look", "neon").unwrap_err();
-        assert!(e.contains("one of binary, blocks, dots, plain"), "{e}");
+        assert!(e.contains("one of ascii, binary, blocks, dither, dots, lines, plain"), "{e}");
         assert_eq!(o.clock_mode_look, "dots", "a refused value leaves the old one");
         assert_eq!(resolve_name("clock-mode-l").as_deref(), Ok("clock-mode-look"));
         // How the time is drawn: the blocks by default, or another face.

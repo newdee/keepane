@@ -56,6 +56,8 @@ fn tools() -> Vec<Value> {
             "mode": mode.clone(),
             "message": s("First message for it: delivered as soon as it is ready"),
             "cwd": s("Working directory"),
+            "env": { "type": "object", "additionalProperties": { "type": "string" },
+                "description": "Its own environment variables, NAME to value (a value that looks like a secret is warned of: it is saved with the pane)" },
         });
         match kind {
             "session" => p["session"] = s("Name for the new session"),
@@ -471,6 +473,12 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
             if a["horizontal"].as_bool() == Some(true) {
                 c.push("-h".into());
             }
+            if let Some(env) = a["env"].as_object() {
+                for (k, v) in env {
+                    let v = v.as_str().ok_or_else(|| format!("{name}: env {k}: a value is a string"))?;
+                    c.extend(["-e".into(), format!("{k}={v}")]);
+                }
+            }
             if let Some(cmd) = str_of("command") {
                 c.push("--".into());
                 c.push(cmd);
@@ -833,6 +841,14 @@ mod tests {
             command("create_window", &json!({"command": "claude", "args": ["--model", "x"], "mode": "ai"})).unwrap(),
             ["create-pane", "-k", "window", "-m", "ai", "--", "claude", "--model", "x"]
         );
+        // Its own environment: each as -e NAME=value, a value with = and
+        // spaces kept whole; a value that is not a string refused.
+        let argv =
+            command("split_pane", &json!({"env": {"NODE_ENV": "test", "Q": "a = b"}, "command": "pwsh"})).unwrap();
+        assert_eq!(argv, ["create-pane", "-k", "split", "-e", "NODE_ENV=test", "-e", "Q=a = b", "--", "pwsh"]);
+        let Ok(crate::command::Cmd::CreatePane(c)) = crate::command::parse(&argv) else { panic!("{argv:?}") };
+        assert_eq!(c.env, [("NODE_ENV".to_string(), "test".to_string()), ("Q".into(), "a = b".into())]);
+        assert!(command("create_session", &json!({"env": {"N": 3}})).is_err());
     }
 
     #[tokio::test]

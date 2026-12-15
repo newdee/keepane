@@ -802,6 +802,20 @@ impl Stats {
         self.usage.limits.map(|l| l.text()).unwrap_or_default()
     }
 
+    /// What the board shows of it, as a machine copying its pane is told
+    /// (`link_proto::PaneShape::agent`).
+    pub fn shape(&self) -> crate::link_proto::AgentShape {
+        let [tokens, ..] = self.counts();
+        crate::link_proto::AgentShape {
+            kind: self.kind.word().to_string(),
+            model: self.usage.model.clone(),
+            cost: self.cost_text(),
+            tokens,
+            context: self.context_text(),
+            limit: self.limit_text(),
+        }
+    }
+
     /// The `agent_*` formats.
     pub fn fill(&self, ctx: &mut crate::format::Context) {
         ctx.agent = self.kind.word().to_string();

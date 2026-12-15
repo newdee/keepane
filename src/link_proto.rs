@@ -342,6 +342,29 @@ pub struct PaneShape {
     pub status: Option<String>,
     #[prost(bool, optional, tag = "19")]
     pub unheard: Option<bool>,
+    /// Its agent's figures as its machine shows them (none from a keepane
+    /// before 1.15.0, or for a pane with no agent seen).
+    #[prost(message, optional, tag = "20")]
+    pub agent: Option<AgentShape>,
+}
+
+/// A pane's agent as its machine shows it on the board: `#{agent}`,
+/// `#{agent_model}`, `#{agent_cost}`, `#{agent_tokens}`, `#{agent_context}`,
+/// `#{agent_limit}`, each the text there (empty: not known).
+#[derive(Clone, PartialEq, Eq, Message, serde::Serialize)]
+pub struct AgentShape {
+    #[prost(string, tag = "1")]
+    pub kind: String,
+    #[prost(string, tag = "2")]
+    pub model: String,
+    #[prost(string, tag = "3")]
+    pub cost: String,
+    #[prost(string, tag = "4")]
+    pub tokens: String,
+    #[prost(string, tag = "5")]
+    pub context: String,
+    #[prost(string, tag = "6")]
+    pub limit: String,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -600,6 +623,7 @@ impl From<&journal::Shape> for Shape {
                                     message: p.message,
                                     status: Some(p.status.clone()),
                                     unheard: Some(p.unheard),
+                                    agent: p.agent.clone(),
                                 })
                                 .collect(),
                         })

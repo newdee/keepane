@@ -155,16 +155,24 @@ pub fn page(meta: &Meta, preview: &Preview) -> String {
         })
         .collect();
     let tabs = if tabs.is_empty() { String::new() } else { format!("<nav class=tabs>{tabs}</nav>") };
+    // What is good to know but not to look at all the time: behind the ⓘ.
     let banner = meta.banner.as_ref().map(|b| format!("<p class=banner>{}</p>", esc(b))).unwrap_or_default();
     let body = preview_html(preview);
+    // A page, a PDF or a video takes all the room there is, edge to edge.
+    let fill = matches!(preview, Preview::Html { .. } | Preview::Pdf { .. } | Preview::Video { .. });
+    // The preview first and largest; what it is and its download in one
+    // thin bar under it.
     format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
          <meta name=referrer content=no-referrer><title>{name}</title><style>{STYLE}</style>\
-         <header><div class=meta><h1>{name}</h1><p class=sub>{sub}</p></div>\
-         <a class=btn href=\"{download}\" download>Download</a></header>{tabs}{banner}<main>{body}</main>\
-         <footer>Shared from keepane · this link shows only what was shared</footer></html>",
+         <main{main_class}>{body}</main>\
+         <footer class=bar>{tabs}<div class=meta><h1 title=\"{name}\">{name}</h1><p class=sub>{sub}</p></div>\
+         <details class=info><summary aria-label=\"About this link\" title=\"About this link\">i</summary>\
+         <div class=pop>{banner}<p>Shared from keepane · this link shows only what was shared</p></div></details>\
+         <a class=btn href=\"{download}\" download>Download</a></footer></html>",
         name = esc(&meta.name),
         download = esc(&meta.download),
+        main_class = if fill { " class=fill" } else { "" },
     )
 }
 
@@ -257,27 +265,35 @@ fn preview_html(p: &Preview) -> String {
     }
 }
 
-/// The page's look: keepane's paper-dark colours; one column on a phone.
+/// The page's look: keepane's paper-dark colours; the preview takes the
+/// screen, what it is and its download a thin bar under it.
 const STYLE: &str = "\
 :root{--paper:#1c1b19;--bar:#262420;--line:#3a3732;--ink:#cecabe;--faint:#8a857a;--pick:#3f2624;--accent:#dd625e;--warn:#d9a441}\
 *{box-sizing:border-box}\
 html{background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}\
-body{margin:0}\
-header{display:flex;align-items:center;gap:14px;padding:14px 20px;background:var(--bar);border-bottom:1px solid var(--line);flex-wrap:wrap}\
-.meta{flex:1;min-width:0}\
-h1{font-size:17px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
-.sub{margin:2px 0 0;color:var(--faint);font-size:12.5px;display:flex;gap:10px;flex-wrap:wrap}\
+body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh}\
+main{flex:1;min-height:0;overflow:auto;padding:16px 20px 28px}\
+main.fill{padding:0;overflow:hidden}\
+.bar{flex:none;position:relative;display:flex;align-items:center;gap:10px;padding:5px 10px 5px 14px;padding-bottom:calc(5px + env(safe-area-inset-bottom));background:var(--bar);border-top:1px solid var(--line)}\
+.meta{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px}\
+h1{font-size:13px;font-weight:600;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
+.sub{margin:0;color:var(--faint);font-size:12px;display:flex;gap:8px;white-space:nowrap}\
+@media (max-width:560px){.sub>span:not(:has(.once)){display:none}}\
 .once{color:var(--warn)}\
 .btn,.btn2{display:inline-block;border-radius:8px;padding:8px 16px;font-weight:600;text-decoration:none}\
-.btn{background:var(--accent);color:#1c1b19}\
+.btn{flex:none;background:var(--accent);color:#1c1b19;padding:4px 12px;border-radius:6px;font-size:12.5px}\
 .btn2{border:1px solid var(--accent);color:var(--ink)}\
-.btn:focus-visible,.btn2:focus-visible,a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}\
-.tabs{display:flex;gap:4px;padding:0 20px;background:var(--bar);border-bottom:1px solid var(--line)}\
-.tabs a{color:var(--faint);text-decoration:none;padding:8px 10px;border-bottom:2px solid transparent}\
-.tabs a.on{color:var(--ink);border-bottom-color:var(--accent)}\
-.banner{margin:12px 20px 0;padding:8px 12px;border-radius:8px;background:var(--pick);font-size:13px}\
-main{padding:16px 20px 28px}\
-footer{color:var(--faint);font-size:12px;padding:10px 20px;border-top:1px solid var(--line)}\
+.btn:focus-visible,.btn2:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}\
+.tabs{flex:none;display:flex;gap:2px;padding:2px;border-radius:7px;background:var(--paper)}\
+.tabs a{color:var(--faint);text-decoration:none;padding:2px 9px;border-radius:5px;font-size:12px}\
+.tabs a.on{color:var(--ink);background:var(--line)}\
+.info{flex:none}\
+.info summary{list-style:none;cursor:pointer;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);color:var(--faint);display:grid;place-items:center;font:italic 600 12px/1 Georgia,serif}\
+.info summary::-webkit-details-marker{display:none}\
+.info[open] summary{color:var(--ink);border-color:var(--faint)}\
+.pop{position:absolute;right:10px;bottom:calc(100% + 6px);z-index:2;max-width:min(420px,calc(100vw - 20px));padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bar);color:var(--faint);font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.45)}\
+.pop p{margin:0}.pop p+p{margin-top:6px}\
+.banner{color:var(--ink)}\
 .md{max-width:780px;margin:0 auto;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:20px 28px;overflow-wrap:anywhere}\
 .md a{color:var(--accent)}\
 .md code{font-family:ui-monospace,Consolas,monospace;background:var(--paper);padding:1px 5px;border-radius:4px}\
@@ -291,10 +307,10 @@ pre.text span{display:block;padding-right:14px;white-space:pre}\
 pre.text span::before{counter-increment:ln;content:counter(ln);display:inline-block;width:48px;padding-right:12px;text-align:right;color:var(--faint);user-select:none}\
 .picture{display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;padding:12px;background:repeating-conic-gradient(#222 0 25%,#2a2a2a 0 50%) 50%/20px 20px}\
 .picture img{max-width:100%;height:auto}\
-iframe{display:block;width:100%;height:75vh;border:1px solid var(--line);border-radius:10px}\
+iframe{display:block;width:100%;height:100%;border:0}\
 iframe.html{background:#fff}\
 audio.audio{display:block;width:100%}\
-video.video{display:block;width:100%;max-height:75vh;border-radius:10px;background:#000}\
+video.video{display:block;width:100%;height:100%;object-fit:contain;background:#000}\
 .folder{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}\
 .folder li+li{border-top:1px solid var(--line)}\
 .folder a{display:flex;justify-content:space-between;gap:12px;padding:9px 14px;color:var(--ink);text-decoration:none}\
@@ -322,6 +338,27 @@ mod tests {
             tabs: vec![("Rendered".into(), "?".into(), true), ("Source".into(), "?view=source".into(), false)],
             banner: None,
         }
+    }
+
+    /// The preview first, from the top; what it is, its tabs and its
+    /// download in one bar under it; what is good to know behind the ⓘ. A
+    /// page fills the room edge to edge, a text does not.
+    #[test]
+    fn the_preview_comes_first_and_the_rest_is_a_bar_under_it() {
+        let mut m = meta();
+        m.banner = Some("Shown in a sandbox".into());
+        let html = page(&m, &Preview::Html { src: "?raw=1".into() });
+        let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("no {s} in {html}"));
+        assert!(at("<main class=fill>") < at("<footer class=bar>"), "{html}");
+        for in_bar in
+            ["<nav class=tabs>", "<h1 title=\"a&lt;b&gt;&quot;c&quot;.md\">", "<details class=info>", ">Download</a>"]
+        {
+            assert!(at(in_bar) > at("<footer class=bar>"), "{in_bar} in the bar");
+        }
+        assert!(at("<p class=banner>Shown in a sandbox</p>") > at("<details class=info>"), "the banner behind the ⓘ");
+        assert_eq!(html.matches("<header").count(), 0, "nothing above the preview");
+        let text = page(&meta(), &Preview::Text { text: "x".into(), cut: None });
+        assert!(text.contains("<main><pre class=text>"), "a text scrolls in its own room: {text}");
     }
 
     /// The page carries no script and loads nothing from elsewhere; the

@@ -388,6 +388,7 @@ const DOCS: &[Doc] = &[
         ("-n", "name", "The pane's name."),
         ("-m", "mode", "Its work mode: normal, shell or ai."),
         ("-M", "text", "A message for it to start with."),
+        ("-e", "NAME=value", "A variable the new pane has of its own."),
     ]),
     d("show-task", "Show a task and its messages.", &[
         ("-J", "", "As JSON."),

@@ -130,6 +130,8 @@ pub struct There {
     pub message: Option<u64>,
     pub status: Option<String>,
     pub unheard: Option<bool>,
+    /// Its agent's figures there (`#{agent_cost}`, `#{agent_context}`…).
+    pub agent: Option<crate::link_proto::AgentShape>,
 }
 
 /// vt100 callbacks: collects terminal replies ConPTY expects from a real

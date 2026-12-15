@@ -85,6 +85,8 @@ pub struct CreatePane {
     pub name: Option<String>,
     pub mode: Option<String>,
     pub message: Option<String>,
+    /// `-e NAME=value`: the new pane's own environment.
+    pub env: Vec<(String, String)>,
     pub argv: Vec<String>,
 }
 
@@ -1757,7 +1759,7 @@ impl fmt::Display for Cmd {
             }
             Cmd::Whoami => f.write_str("whoami"),
             Cmd::CreatePane(c) => {
-                let CreatePane { kind, target, session_name, horizontal, cwd, name, mode, message, argv } = &**c;
+                let CreatePane { kind, target, session_name, horizontal, cwd, name, mode, message, env, argv } = &**c;
                 write!(f, "create-pane -k {kind}")?;
                 fmt_target(f, target)?;
                 if let Some(s) = session_name {
@@ -1778,6 +1780,7 @@ impl fmt::Display for Cmd {
                 if let Some(m) = message {
                     write!(f, " -M {}", quote(m))?;
                 }
+                fmt_env(f, env)?;
                 if !argv.is_empty() {
                     f.write_str(" --")?;
                     for a in argv {
@@ -2878,16 +2881,17 @@ fn env_arg(cmd: &str, word: &str) -> Result<(String, String), String> {
 
 /// Quote a word for the command language if it needs it.
 /// `line` as it may be kept (a log, the event log, prompt history): a
-/// secret option's value (`config::SECRETS`) shown as `(set)`, the rest as
-/// it was. A line that does not read is cut after the secret's name. Each
+/// secret option's value (`config::SECRETS`) shown as `(set)`, an address
+/// (`config::ADDRESSES`) as its host, the rest as it was. A line that does not read is cut after the secret's name. Each
 /// `;`-separated part is looked at; a line with no secret comes back whole.
 pub fn redact_secrets(line: &str) -> String {
-    use crate::config::{SECRET_SHOWN, SECRETS};
+    use crate::config::{ADDRESSES, SECRET_SHOWN, SECRETS};
     // A word that names a secret, or could (`feishu-app` is ambiguous, and
     // the value after it may be the secret all the same).
+    let hidden = |n: &str| SECRETS.contains(&n) || ADDRESSES.contains(&n);
     let secret = |n: &str| {
-        crate::config::resolve_name(n).is_ok_and(|n| SECRETS.contains(&n.as_str()))
-            || crate::config::option_candidates(n).iter().any(|c| SECRETS.contains(c))
+        crate::config::resolve_name(n).is_ok_and(|n| hidden(&n))
+            || crate::config::option_candidates(n).iter().any(|c| hidden(c))
     };
     // An environment variable that looks like a secret (`looks_secret`).
     let hide = |env: &mut Vec<(String, String)>| {
@@ -2905,6 +2909,12 @@ pub fn redact_secrets(line: &str) -> String {
             Ok(Some(Cmd::SetOption { name, append, target, .. })) if SECRETS.contains(&name.as_str()) => {
                 Some(Cmd::SetOption { name, value: SECRET_SHOWN.into(), append, target }.to_string())
             }
+            Ok(Some(Cmd::SetOption { name, value, append, target }))
+                if ADDRESSES.contains(&name.as_str()) && crate::config::address_shown(&value) != value =>
+            {
+                let value = crate::config::address_shown(&value);
+                Some(Cmd::SetOption { name, value, append, target }.to_string())
+            }
             Ok(Some(Cmd::SetEnvironment { name, value: Some(v), remove: false, target }))
                 if crate::server::looks_secret(&name, &v) =>
             {
@@ -2916,6 +2926,7 @@ pub fn redact_secrets(line: &str) -> String {
                     | Cmd::NewWindow { env, .. }
                     | Cmd::SplitWindow { env, .. }
                     | Cmd::RespawnPane { env, .. } => hide(env),
+                    Cmd::CreatePane(c) => hide(&mut c.env),
                     _ => false,
                 };
                 hid.then(|| cmd.to_string())
@@ -3597,7 +3608,7 @@ pub const FLAGS: &[(&str, &[&str])] = &[
     ("whoami", &[]),
     ("list-tasks", &["-t"]),
     ("dashboard", &[]),
-    ("create-pane", &["-k", "-t", "-s", "-h", "-c", "-n", "-m", "-M"]),
+    ("create-pane", &["-k", "-t", "-s", "-h", "-c", "-n", "-m", "-M", "-e"]),
     ("show-task", &["-J", "-t"]),
     ("list-events", &["-t", "-S", "-n"]),
     ("list-panes", &["-a", "-s", "-t", "-F"]),
@@ -4488,8 +4499,10 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
         "create-pane" => {
             let (mut kind, mut target, mut session_name, mut horizontal) = ("split".to_string(), None, None, false);
             let (mut cwd, mut name, mut mode, mut message) = (None, None, None, None);
+            let mut env = Vec::new();
             while a.is_flag() {
                 match a.next().unwrap() {
+                    "-e" => env.push(env_arg(n, a.value("-e")?)?),
                     "-k" => kind = a.value("-k")?.to_string(),
                     "-t" => target = Some(Target::parse(a.value("-t")?)),
                     "-s" => session_name = Some(a.value("-s")?.to_string()),
@@ -4519,6 +4532,7 @@ pub fn parse(words: &[String]) -> Result<Cmd, String> {
                 name,
                 mode,
                 message,
+                env,
                 argv,
             }))
         }
@@ -7414,6 +7428,9 @@ mod tests {
             ("set-environment -t %3 MY_PASS \"a b c\"", "set-environment -t %3 MY_PASS (set)"),
             ("neww -e EDITOR=vim -e API_KEY=abc123 vim", "new-window -e EDITOR=vim -e API_KEY=(set) vim"),
             ("splitw -e DB=postgres://u:abc123@h/db", "split-window -v -e DB=(set)"),
+            // A webhook's address: its host, not the token in its path.
+            ("set -g done-webhook https://h.example/hook/abc123", "set-option done-webhook https://h.example/…"),
+            ("set -g done-webhook \"https://h.example/abc123", "set -g done-webhook (set)"),
         ] {
             let kept = redact_secrets(line);
             assert_eq!(kept, want, "{line}");
@@ -7427,6 +7444,7 @@ mod tests {
             "setenv EDITOR vim",
             "setenv -u GITHUB_TOKEN",
             "neww -e EDITOR=vim",
+            "set -g done-webhook https://h.example",
         ] {
             assert_eq!(redact_secrets(line), line, "no secret set: as it was");
         }

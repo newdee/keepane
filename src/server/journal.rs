@@ -240,6 +240,8 @@ pub struct PaneShape {
     pub message: Option<u64>,
     pub status: String,
     pub unheard: bool,
+    /// Its agent's figures as the board here shows them (none: no agent).
+    pub agent: Option<crate::link_proto::AgentShape>,
 }
 
 impl Shape {
@@ -477,6 +479,7 @@ impl Server {
     /// machines copied here, `mirrored`, which are theirs to tell).
     pub(super) fn journal_shape(&self) -> Shape {
         let (base, pane_base) = (self.opts.base_index, self.opts.pane_base_index);
+        let agents = &self.agents.stats;
         Shape {
             sessions: self
                 .sessions
@@ -529,6 +532,7 @@ impl Server {
                                         message: p.actor.current.as_ref().map(|m| m.id),
                                         status: p.actor.status.as_ref().map(|(s, _)| s.clone()).unwrap_or_default(),
                                         unheard: p.actor.unheard(),
+                                        agent: agents.get(&id).map(|a| a.shape()),
                                     })
                                 })
                                 .collect(),
@@ -759,6 +763,7 @@ mod tests {
                             message: None,
                             status: String::new(),
                             unheard: false,
+                            agent: None,
                         })
                         .collect(),
                 }],

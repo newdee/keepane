@@ -7946,3 +7946,28 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 3 | 边界与退化输入 | 新加进 e2e：theme-path 是空目录时 picker 到底也没有"yours"组；一个读不了的用户主题（`set -g mouse on`）在 `-J` 里照样列出，group own，颜色 null。测试：Windows lib 933、e2e 全量 220、console 16；Linux lib 911、e2e 22。全过。 | 干净（1/3） |
 | 4 | 静态一致性 + 可复现 | `list-themes -J` 连取两次逐字节相同（2282 字节，18 行，5 组）；名字顺序和不带 `-J` 的一致；terminal 颜色全 null、prism 有 accent2、sea-glass 在 own。手册"classics（tokyo-night 到 dracula）、two accents（prism 到 synth-day）"与 `THEME_GROUPS` 一致；compatibility.md 讲的是主题文件兼容，不受影响；首页测试数 1169 → 1170。范围内 e2e 4 个连跑 3 次全过，lib 相关模块 90 过。 | 干净（2/3） |
 | 5 | 逻辑不变量（每个入口的组都连续） | 临时用户主题 `a-first`（按字母排在内置主题前）：`-J` 的组顺序 keepane > classic > two-accents > y2k > own，各组连续，a-first 在最后一组。工具脚本和网页 e2e 没有依赖旧菜单（`ui.e2e.ts` 点的"跟随终端主题"是页面颜色）。测试：web check 0；Windows lib 933；e2e 全量 219 过 1 失败——`the_clock_draws_the_time_in_the_face_set`（秒针须在一秒开始 200 ms 内动）在全量并行负载下超时，单独重跑 3/3 过，这次没改时钟代码（mod.rs 只动了 picker 和 list-themes）：判为负载，不是代码问题（推断部分：负载导致延迟）；Linux lib 911、e2e 22。 | 干净（3/3），验收通过 |
+
+## 279. 1.15.0：网页样式九套；时钟 owl、bees、train，三种画法，节日；pane 的环境变量到另一台机器；远程 agent 的数字；done-webhook 只显示主机；0.0.0.0 链接；分享页预览为主（2026-12-15）
+
+用户 2026-12-15："都按推荐来，全部做完了发一次版本。"（待定设计页 6 项按推荐，加上 share 打印 0.0.0.0 的问题）；看过网页样式 demo 后："第7套不需要，可以加一版手绘风格的吗"；"可以了，这九套都做吧，做完发版"。同日追加分享预览页："上面那一栏太宽了，导致预览在特别下面……把文件名和那个按钮显示在底部或者其他不起眼的位置"，"因为用户的注意力基本上主要是在预览里面"。
+
+- **时钟**：`owl`、`bees`、`train` 三个场景（共 16 个），每个 pane 一只猫头鹰 / 一朵花 / 一节车厢，消息各有 `✉`；`clock-mode-look` 加 `ascii`、`lines`、`dither`（4x4 有序抖动，半格）；`random` 在元旦和春节（到 2034）选 `fireworks`，12 月在空格里下雪（按键换过场景的 pane 不下）。
+- **环境变量**：`create-pane -e`，MCP 的 `create_session`、`create_window`、`split_pane` 带 `env`；另一台机器的 pane（给了本机 `--full`）的 `set-environment -t`、`show-environment -t` 和 `new-window`/`split-window`/`respawn-pane -e` 转到那台机器去做，那边保存。
+- **远程 agent**：PaneShape 标签 20 `AgentShape`，看板和 `#{agent_cost}` 等显示那台机器给的数字（每项最多 64 个可打印字符）。
+- **done-webhook**：`show-options`、设置面板、日志里只显示主机（`ADDRESSES`、`address_shown`），设置文件存全文。
+- **0.0.0.0**：`web_host::reachable`：监听"所有地址"时，二维码、`web status`、分享链接写本机自己的地址。
+- **网页样式**：`usePageStyle`（`keepane-style`，`html[data-style]`），齿轮菜单"页面配色"和"页面样式"分开；九套（默认、清爽、紧凑、活泼、液态玻璃、强交互、手绘、终端、柔光浮雕）只改字体、圆角、疏密、阴影、图标、动效，不改颜色，不碰 pane 的终端（屏幕底色是内联的 `theme.bg`）。语义钩子 `.bar`、`.bubble`、`.bubble-mine`、`.composer`、`.send-btn`、`.note`、`.tag`。强交互：触点光环、触感、气泡右滑回复（`swipeToReply`，左边 `EDGE` 32 px 内归页面的返回手势，常量从 PaneView 移到 hooks 共用）。
+- **分享页**：预览从顶部开始占满，名字、种类大小、Page/Source、ⓘ（沙箱说明和页尾那句）、Download 收进底部一条 38 px 的细条；HTML、PDF、视频铺满（`main.fill`）。
+- 会不会引入新 bug：`default` 样式不设 `data-style`，所有样式规则都不生效，原页面不变（截图对比）；分享页的转义、无脚本不变（原测试）；`-e` 对远程 pane 从拒绝变成转发（行为变化，测试补上）。
+
+| 轮 | 视角 | 做了什么 / 数字 | 结论 |
+|---|---|---|---|
+| 实现中 | 真实页面（ego lite，隔离服务器 `e2e-web`，390×844 和 1280 宽） | 九套样式各截一张聊天页（手机、宽屏共 18 张），`data-style` 都对、气泡 3 个；柔光浮雕在深色上看不出浮雕（阴影比底色还暗）——底色混入 10% 前景色后改好。分享页：HTML、Markdown、图片三种，宽屏预览占 762/800 px，手机 806/844 px，细条 38 px，页面不滚动；ⓘ 打开后说明浮在细条上方。 | 实现中修正 |
+| 1 | 静态一致性 + 机制通路 | CSS 用到的 18 个类和变量逐个查到定义（HeroUI 7 个、页面 11 个）。**发现**：`swipeToReply` 把滑动状态放在每次渲染新建的闭包里，滑到一半来一条新消息，新处理函数看不到起点，气泡停在半路；也没处理 `touchcancel`。改为按元素存在 `WeakMap`，加 `onTouchCancel`；测试补"滑到一半来消息"一段。变异：改回每次新建的表，测试在"正在回复"可见处失败，改回后通过。**发现**：`ui.e2e.ts` 的"Tokyo Day"一步从 278（主题进了面板）起就找不到——测试过时，改成打开面板再点。分享页加单元测试 `the_preview_comes_first_and_the_rest_is_a_bar_under_it`。 | 有发现，不计 |
+| 2 | 不变量（样式不改颜色、不碰终端） | ui 测试：玻璃、手绘、终端、柔光四套各切一次，`--background --foreground --accent --surface` 逐字节不变，终端字体不变，刷新后保留，选默认后两处都清空。屏幕底色是内联 `theme.bg`，`.bg-surface` 规则碰不到。CSS 开头注释说"没有自己的颜色"，玻璃和柔光用了白光黑影——改注释（只是文档）；发布说明里"页面也只显示主机"没有依据，删掉。测试：fmt、clippy 0，`npm run check` 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（1/3） |
+| 3 | 代码正确性（错误路径） | `reachable` 空时退回 127.0.0.1、去重、保序，日志仍写真实监听地址。**发现**：`new-window`/`split-window`/`respawn-pane -e` 对另一台机器的 pane 原来拒绝，这次改成转发，但没有测试。`a_copy_of_another_machine_follows_it_over_an_encrypted_stream` 里的 split 加 `-e KP_SPLIT=there`，在那台机器上 `show-environment` 读到，通过。 | 有发现，不计 |
+| 4 | 边界与退化输入 | 减少动效：`*::before` 也被全局规则覆盖，玻璃的光不动；`EDGE` 边界：起点 = 32 算气泡滑动，< 32 归页面返回，两边不重叠；宽屏列表的左右滑只认 `aside` 或 x < 32，气泡都不是。`keepane-style` 存了不认识的值按默认（`STYLES.includes`）。测试：Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（1/3） |
+| 5 | 可复现性 | 网页连建两次：`index.html` 和 `.gz` 哈希相同（2138B1FD…、B8C28FD5…）；时钟 16 个场景"同样的步骤同样的画面"测试在；`clockanim` 里没有读时间或随机数的地方（grep `rand::`、`now()` 0 处），雪和画法都是纯函数。测试：fmt 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（2/3） |
+| 6 | 文档对代码 | 菜单 9 项 = `STYLES` 9 项同序；CSS 有 8 个非默认样式的块；`SPLASH` 是 `STYLES` 的子集；README 两份、手册、设计文档的分享页说法还是"旁边有 Download 按钮"，设计文档写约 34 px（实测 38）——改文档（只是文档，按用户 12-09 定，照常计数）。测试：fmt、clippy 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（3/3），验收通过 |
+
+网页每轮失败的 2 个都是 `copying under a prompt and a command wider than the pane`（两个变体），失败处在打开页面之前，`capture-pane` 读到 `Write-Output kpW3` 和输出 `kpW3` 在同一行，四轮数据相同；1.11.2（第 7841 行）把网页改动 stash 掉重建后同样失败。判为这台机器上 PowerShell 的问题，不是这次的代码（依据：失败步骤只用服务器；推断部分：原因是 PSReadLine 的换行）。

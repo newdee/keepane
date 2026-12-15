@@ -268,6 +268,18 @@ impl Server {
                         message: rp.message,
                         status: rp.status.as_deref().map(|s| super::link_tree::printable(s, 256)),
                         unheard: rp.unheard,
+                        // Text from the wire: printable, short, as shown.
+                        agent: rp.agent.as_ref().map(|a| {
+                            let short = |s: &str| super::link_tree::printable(s, 64);
+                            crate::link_proto::AgentShape {
+                                kind: short(&a.kind),
+                                model: short(&a.model),
+                                cost: short(&a.cost),
+                                tokens: short(&a.tokens),
+                                context: short(&a.context),
+                                limit: short(&a.limit),
+                            }
+                        }),
                     };
                     ids.push(p.id);
                     w.panes.push(p);
@@ -646,6 +658,13 @@ fn there_targets(cmd: &mut Cmd) -> Option<Vec<(&mut Option<Target>, Level)>> {
         | Cmd::SetCwd { target, .. }
         | Cmd::PipePane { target, .. }
         | Cmd::Record { target, .. } => vec![(target, Pane)],
+        // A pane's own environment is kept where the pane runs (a keepane
+        // before 1.15 there says it runs no such command). Without -t it is
+        // this machine's table: nothing to route.
+        Cmd::SetEnvironment { target: target @ Some(_), .. }
+        | Cmd::ShowEnvironment { target: target @ Some(_), .. } => {
+            vec![(target, Pane)]
+        }
         Cmd::SaveSession { target, all: false } => vec![(target, Session)],
         // What the board reads of a pane (its events, its agent's trace, its
         // directories, a file, its repository): asked of the machine it runs
@@ -684,6 +703,7 @@ pub(super) fn is_look(cmd: &Cmd) -> bool {
             | Cmd::TraceMessage { wait: None, .. }
             | Cmd::ShowTask { .. }
             | Cmd::ListTasks { .. }
+            | Cmd::ShowEnvironment { .. }
     )
 }
 
@@ -771,18 +791,6 @@ fn refused_on_copy(cmd: &Cmd) -> Option<(Vec<Option<&Target>>, &'static str)> {
     Some(match cmd {
         Cmd::KillSession { target, all_but: true } => (vec![target.as_ref()], "be the one session kept"),
         Cmd::WebFit { target, .. } => (vec![target.as_ref()], "size it to a phone"),
-        // A pane's own environment is kept where the pane runs: not asked
-        // of a machine that may not know it (yet).
-        Cmd::SetEnvironment { target: Some(t), .. } | Cmd::ShowEnvironment { target: Some(t), .. } => {
-            (vec![Some(t)], "set or show a pane's environment")
-        }
-        Cmd::NewWindow { target, env, .. }
-        | Cmd::SplitWindow { target, env, .. }
-        | Cmd::RespawnPane { target, env, .. }
-            if !env.is_empty() =>
-        {
-            (vec![target.as_ref()], "give a pane an environment of its own (-e)")
-        }
         _ => return None,
     })
 }

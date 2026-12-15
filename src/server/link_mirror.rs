@@ -1672,7 +1672,7 @@ mod tests {
 
     #[test]
     fn zoomed_there_the_pane_chosen_here_stays_chosen_and_is_drawn_in_its_place() {
-        let (mut s, _typed) = copying();
+        let (mut s, mut typed) = copying();
         s.mirror_apply(KEY, snapshot(10, &[(1, "one", 3), (4, "four", 4)])).unwrap();
         let sid = s.mirror_session("10.0.0.2:7681", "work").unwrap();
         let (p1, p4) = {
@@ -1711,23 +1711,66 @@ mod tests {
         assert!(
             s.split_pane(sid, 0, p1, true, None, &[], &[], false, false).unwrap_err().contains("only that machine can")
         );
-        // A pane's own environment is not set or asked of a copy: kept
-        // where the pane runs, by a machine that may not know it yet.
-        for line in [
-            format!("set-environment -t %{p1} KP v"),
-            format!("show-environment -t %{p1}"),
-            format!("respawn-pane -k -t %{p1} -e KP=v"),
-            format!("split-window -t %{p1} -e KP=v"),
+        // A pane's own environment is kept where the pane runs: set, shown
+        // or given where a pane is made, it is sent there by its ids, never
+        // kept here.
+        live(&mut s);
+        for (line, head) in [
+            (format!("set-environment -t %{p1} KP v"), "set-environment -t $1:@2.%1 KP v"),
+            (format!("set-environment -u -t %{p1} KP"), "set-environment -t $1:@2.%1 -u KP"),
+            (format!("show-environment -t %{p1}"), "show-environment -t $1:@2.%1"),
+            (format!("respawn-pane -k -t %{p1} -e KP=v"), "respawn-pane"),
+            (format!("split-window -t %{p1} -e KP=v"), "split-window"),
         ] {
             let cmd = crate::command::parse_line(&line).unwrap().unwrap();
-            match s.exec(cmd, None) {
-                Outcome::Error(e) => assert!(e.contains("only that machine can"), "{line}: {e}"),
-                _ => panic!("{line}: not refused"),
-            }
+            assert!(matches!(s.exec(cmd, None), Outcome::Ok), "{line}");
+            let there = sent(&mut typed).1;
+            assert!(there.starts_with(head) && there.contains("$1:@2.%1"), "{line}: {there}");
+            assert_eq!(line.contains("-e KP=v"), there.contains("-e KP=v"), "{line}: {there}");
         }
+        assert!(s.find_pane(p1).unwrap().own_env.is_empty(), "nothing kept here");
+        // The table (no -t) is this machine's: nothing sent.
+        assert!(matches!(run(&mut s, "set-environment KT v", None), Outcome::Ok | Outcome::Text(_)));
+        assert!(typed.try_recv().is_err(), "the table is not sent");
+        // Set here all the same (a way no command takes): refused.
         let e = s.set_pane_environment(p1, "KP".into(), Some("v".into())).unwrap_err();
         assert!(e.contains("another machine"), "{e}");
-        assert!(s.find_pane(p1).unwrap().own_env.is_empty());
+    }
+
+    /// A pane's agent as its machine shows it (its cost, its context…) is
+    /// what the board here shows of it; a keepane that says none (before
+    /// 1.15) leaves them empty, and control characters from the wire go.
+    #[test]
+    fn an_agents_figures_there_are_shown_here() {
+        let (mut s, _typed) = copying();
+        s.mirror_apply(KEY, snapshot(10, &[(1, "one", 3), (4, "four", 4)])).unwrap();
+        let fmt = "#{agent}|#{agent_model}|#{agent_cost}|#{agent_tokens}|#{agent_context}|#{agent_limit}";
+        let shown = |s: &mut Server, pane: &str| match run(
+            s,
+            &format!("display-message -p -t 10.0.0.2:7681/%{pane} '{fmt}'"),
+            None,
+        ) {
+            Outcome::Text(t) => t.trim().to_string(),
+            o => panic!("{}", said(&o)),
+        };
+        assert_eq!(shown(&mut s, "1"), "|||||", "none said: none shown");
+        let mut next = shape(&[1, 4]);
+        next.sessions[0].windows[0].panes[0].agent = Some(crate::link_proto::AgentShape {
+            kind: "claude".into(),
+            model: "opus\u{1b}[31m".into(),
+            cost: "$1.82".into(),
+            tokens: "1.2M".into(),
+            context: "61%".into(),
+            limit: "34%/12%".into(),
+        });
+        let change = ToClient {
+            kind: Some(to_client::Kind::Entry(Entry { seq: 11, at: 0, change: Some(entry::Change::Shape(next)) })),
+        };
+        s.mirror_apply(KEY, change).unwrap();
+        let one = shown(&mut s, "1");
+        assert!(one.starts_with("claude|opus") && one.ends_with("|$1.82|1.2M|61%|34%/12%"), "{one}");
+        assert!(!one.contains('\u{1b}'), "no control characters: {one:?}");
+        assert_eq!(shown(&mut s, "4"), "|||||", "a pane with no agent");
     }
 
     /// A machine that says no (or is away): what is typed into its copy
@@ -2258,6 +2301,11 @@ mod tests {
         assert!(refused(&s, "kill-pane -t 10.0.0.2:7681/%1").contains("names a place on another machine"));
         // A third machine's session copied here is not this machine's.
         assert!(refused(&s, &format!("kill-session -t ${sid}")).contains("copied here"));
+        // A pane's own environment: taken for a pane named, never the
+        // table (no -t), which is this machine's person's.
+        assert!(refused(&s, "set-environment KT v").contains("not a command"));
+        assert!(refused(&s, "show-environment").contains("not a command"));
+        assert!(refused(&s, &format!("set-environment -t ${sid} KT v")).contains("copied here"));
     }
 
     #[test]

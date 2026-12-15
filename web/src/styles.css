@@ -337,6 +337,386 @@ input {
   color: var(--foreground);
 }
 
+/* ---------- The page's styles (hooks.ts usePageStyle, html[data-style]) ----------
+   Each is how the page is drawn apart from its colours: fonts, corners,
+   spacing, depth, icons and motion. None has a colour of its own: all of
+   them mix the colours the page wears (the terminal's theme, light, dark),
+   with no more than white for light and black for shade, so any style goes
+   with any colours. `default` sets nothing here. A pane's
+   screen (`.term`) is the terminal's in every style. Hooks: `.bar` (a strip
+   at a top or bottom edge), `.bubble` (`.bubble-mine`: the person's),
+   `.composer` (a text box to send from), `.send-btn`, `.note`, `.tag`. */
+
+/* A touch leaves a ring where the finger was (hooks.ts SPLASH). */
+.touch-ring {
+  position: fixed;
+  z-index: 9999;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
+  pointer-events: none;
+  animation: touch-ring 0.5s ease-out forwards;
+}
+@keyframes touch-ring {
+  from {
+    transform: scale(0.3);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+/* A line that names the person keeps its mark where a style draws the
+   bubbles' edges itself. */
+:root[data-style] .bubble.ring-2 {
+  outline: 2px solid color-mix(in oklab, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* 清爽 clean: larger corners, a little more room, no lines, soft shadows. */
+:root[data-style="clean"] {
+  --radius: 0.75rem;
+  --spacing: 0.26rem;
+  --surface-shadow: 0 6px 22px -12px color-mix(in oklab, var(--foreground) 35%, transparent);
+  --overlay-shadow: 0 18px 48px -18px color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+:root[data-style="clean"] .bar {
+  border-color: transparent;
+}
+:root[data-style="clean"] .bubble,
+:root[data-style="clean"] .composer {
+  border-color: transparent;
+  box-shadow: var(--surface-shadow);
+  border-radius: 20px;
+}
+:root[data-style="clean"] .bubble-mine {
+  border-radius: 20px 20px 6px 20px;
+}
+:root[data-style="clean"] svg.lucide {
+  stroke-width: 1.6;
+}
+
+/* 紧凑 compact: small corners, less room, smaller text, no shadows, hardly
+   any motion. */
+:root[data-style="compact"] {
+  --radius: 0.2rem;
+  --spacing: 0.2rem;
+  --text-base: 0.875rem;
+  --text-sm: 0.8125rem;
+  --text-xs: 0.6875rem;
+  --surface-shadow: none;
+  --overlay-shadow: 0 0 0 1px var(--border);
+}
+:root[data-style="compact"] .bubble,
+:root[data-style="compact"] .send-btn {
+  border-radius: 4px;
+  box-shadow: none;
+}
+:root[data-style="compact"] .nav-ind-tabs,
+:root[data-style="compact"] .nav-ind-rail {
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 -2px 0 var(--accent);
+  transition-duration: 0.12s;
+}
+:root[data-style="compact"] .enter-push,
+:root[data-style="compact"] .enter-pop,
+:root[data-style="compact"] .enter-swap,
+:root[data-style="compact"] .enter-place,
+:root[data-style="compact"] .arrive,
+:root[data-style="compact"] .drop-in {
+  animation-duration: 0.12s;
+}
+
+/* 活泼 lively: round everything, bolder icons, a press that gives, a
+   bouncier marker. */
+:root[data-style="lively"] {
+  --radius: 1rem;
+}
+:root[data-style="lively"] svg.lucide {
+  stroke-width: 2.3;
+}
+:root[data-style="lively"] .bubble {
+  border-radius: 22px 22px 22px 6px;
+}
+:root[data-style="lively"] .bubble-mine {
+  border-radius: 22px 22px 6px 22px;
+}
+:root[data-style="lively"] .composer,
+:root[data-style="lively"] .send-btn,
+:root[data-style="lively"] .button {
+  border-radius: 999px;
+}
+:root[data-style="lively"] .button,
+:root[data-style="lively"] .send-btn {
+  transition: transform 0.35s cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+:root[data-style="lively"] .button:active,
+:root[data-style="lively"] .send-btn:active {
+  transform: scale(0.88);
+}
+:root[data-style="lively"] .row-press:active {
+  transform: scale(0.96);
+}
+:root[data-style="lively"] .nav-ind-tabs,
+:root[data-style="lively"] .nav-ind-rail {
+  transition-timing-function: cubic-bezier(0.34, 1.8, 0.5, 1);
+}
+
+/* 液态玻璃 liquid glass: light drifting behind frosted, see-through layers;
+   the places float as a capsule. The light is the page's own colours. */
+:root[data-style="glass"] {
+  --radius: 1rem;
+  --glass: color-mix(in oklab, var(--background) 52%, transparent);
+  --glass-edge: inset 0 1px 0 color-mix(in oklab, #fff 22%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+:root[data-style="glass"] #root::before {
+  content: "";
+  position: fixed;
+  inset: -15%;
+  pointer-events: none;
+  background:
+    radial-gradient(32% 28% at 18% 22%, color-mix(in oklab, var(--accent) 55%, transparent), transparent 70%),
+    radial-gradient(34% 30% at 85% 55%, color-mix(in oklab, var(--accent-2, var(--accent)) 50%, transparent), transparent 70%),
+    radial-gradient(30% 26% at 35% 90%, color-mix(in oklab, var(--success) 35%, transparent), transparent 70%);
+  filter: blur(36px);
+  animation: glass-drift 26s ease-in-out infinite alternate;
+}
+:root[data-style="glass"].light #root::before {
+  opacity: 0.6;
+}
+@keyframes glass-drift {
+  to {
+    transform: translate(4%, -3%) rotate(8deg) scale(1.08);
+  }
+}
+:root[data-style="glass"] #root > div {
+  position: relative;
+  background-color: transparent;
+}
+:root[data-style="glass"] .bar,
+:root[data-style="glass"] .bg-surface,
+:root[data-style="glass"] .bg-overlay,
+:root[data-style="glass"] .composer {
+  background-color: var(--glass);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+:root[data-style="glass"] .bg-surface,
+:root[data-style="glass"] .bubble,
+:root[data-style="glass"] .composer {
+  border-color: transparent;
+  box-shadow: var(--glass-edge);
+}
+:root[data-style="glass"] .bubble-mine {
+  background: color-mix(in oklab, var(--accent) 68%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 40%, transparent), 0 10px 28px -14px var(--accent);
+}
+:root[data-style="glass"] .bar {
+  border-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+:root[data-style="glass"] .nav-bar {
+  margin: 0 10px calc(env(safe-area-inset-bottom) + 8px);
+  padding-bottom: 4px;
+  border: 0;
+  border-radius: 24px;
+  box-shadow: var(--glass-edge), 0 12px 32px -16px color-mix(in oklab, #000 50%, transparent);
+}
+:root[data-style="glass"] .nav-ind-tabs,
+:root[data-style="glass"] .nav-ind-rail {
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 25%, transparent);
+  transition-timing-function: cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+/* 强交互 tactile: buttons that press down like keys, a ring and a tap felt
+   where the phone can, bubbles swiped right to reply (hooks.ts
+   swipeToReply), springy movement. */
+:root[data-style="tactile"] {
+  --radius: 0.9rem;
+  --key: 0 3px 0 color-mix(in oklab, var(--foreground) 22%, var(--background));
+}
+:root[data-style="tactile"] svg.lucide {
+  stroke-width: 2.2;
+}
+:root[data-style="tactile"] .button:not(.button--ghost),
+:root[data-style="tactile"] .send-btn,
+:root[data-style="tactile"] .composer {
+  box-shadow: var(--key);
+}
+:root[data-style="tactile"] .button,
+:root[data-style="tactile"] .send-btn {
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s;
+}
+:root[data-style="tactile"] .button:not(.button--ghost):active,
+:root[data-style="tactile"] .send-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 transparent;
+}
+:root[data-style="tactile"] .button--ghost:active,
+:root[data-style="tactile"] .row-press:active {
+  transform: scale(0.94);
+}
+:root[data-style="tactile"] .bubble {
+  touch-action: pan-y;
+  transition: transform 0.45s cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+:root[data-style="tactile"] .nav-ind-tabs,
+:root[data-style="tactile"] .nav-ind-rail {
+  transition-timing-function: cubic-bezier(0.34, 2, 0.5, 1);
+}
+
+/* 手绘 hand-drawn: pencil boxes with uneven corners, hand lettering on dotted
+   paper, icons whose lines shake a little (App's #kp-rough). */
+:root[data-style="sketch"] {
+  --font-sans: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", "Kaiti SC", "STKaiti", "KaiTi", cursive;
+  --radius: 0.6rem;
+  --pencil: color-mix(in oklab, var(--foreground) 70%, var(--background));
+  --wobble: 255px 16px 225px 16px / 16px 225px 16px 255px;
+}
+:root[data-style="sketch"] #root > div {
+  background-image: radial-gradient(color-mix(in oklab, var(--foreground) 13%, transparent) 1px, transparent 1.2px);
+  background-size: 18px 18px;
+}
+:root[data-style="sketch"] svg.lucide {
+  filter: url(#kp-rough);
+  stroke-width: 1.9;
+}
+:root[data-style="sketch"] .bubble,
+:root[data-style="sketch"] .composer,
+:root[data-style="sketch"] .send-btn,
+:root[data-style="sketch"] .bg-surface.rounded-xl {
+  border: 1.6px solid var(--pencil);
+  border-radius: var(--wobble);
+  box-shadow: 2px 3px 0 color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+:root[data-style="sketch"] .bubble:not(.bubble-mine) {
+  transform: rotate(-0.6deg);
+}
+:root[data-style="sketch"] .bubble-mine {
+  transform: rotate(0.6deg);
+  background: color-mix(in oklab, var(--accent) 24%, var(--background));
+  color: var(--foreground);
+}
+:root[data-style="sketch"] .bar {
+  border-style: dashed;
+  border-color: var(--pencil);
+}
+:root[data-style="sketch"] .note,
+:root[data-style="sketch"] .tag {
+  background: none;
+  border: 1.4px solid currentColor;
+}
+:root[data-style="sketch"] .nav-ind-tabs,
+:root[data-style="sketch"] .nav-ind-rail {
+  background: none;
+  border: 2px dashed color-mix(in oklab, var(--accent) 75%, transparent);
+  border-radius: var(--wobble);
+}
+
+/* 终端 terminal: the page in the terminal's font, square corners, boxes in
+   thin lines, square-ended icons, no sliding between places. */
+:root[data-style="tui"] {
+  --font-sans: var(--term-font);
+  --radius: 0px;
+  --surface-shadow: none;
+  --overlay-shadow: 0 0 0 1px var(--border);
+}
+:root[data-style="tui"] .bubble {
+  box-shadow: none;
+  border: 1px solid var(--border);
+}
+:root[data-style="tui"] .bubble-mine {
+  background: none;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+:root[data-style="tui"] .bubble-mine::before {
+  content: "> ";
+}
+:root[data-style="tui"] .sweep {
+  background: var(--accent);
+}
+:root[data-style="tui"] .bubble-mine.sweep {
+  background: none;
+}
+:root[data-style="tui"] svg.lucide {
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+:root[data-style="tui"] .nav-ind-tabs,
+:root[data-style="tui"] .nav-ind-rail {
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  transition: none;
+}
+:root[data-style="tui"] .nav-ind-rail::before {
+  border-radius: 0;
+}
+:root[data-style="tui"] .enter-push,
+:root[data-style="tui"] .enter-pop,
+:root[data-style="tui"] .enter-swap,
+:root[data-style="tui"] .enter-place,
+:root[data-style="tui"] .arrive,
+:root[data-style="tui"] .drop-in {
+  animation: none;
+}
+
+/* 柔光浮雕 soft relief: things rise out of the background by a light and a
+   dark shadow, and sink into it when chosen or pressed; no lines. */
+:root[data-style="soft"] {
+  --radius: 1.1rem;
+  /* Relief needs a base lighter than its shade: on a dark page, a little
+     of the page's own foreground in its background. */
+  --soft: color-mix(in oklab, var(--background) 90%, var(--foreground));
+  --hi: color-mix(in oklab, var(--foreground) 16%, var(--soft));
+  --lo: color-mix(in oklab, #000 75%, var(--soft));
+  --raised: -4px -4px 10px var(--hi), 4px 4px 12px var(--lo);
+  --sunk: inset 3px 3px 7px var(--lo), inset -3px -3px 7px var(--hi);
+  --surface-shadow: var(--raised);
+}
+:root[data-style="soft"].light {
+  --soft: var(--background);
+  --hi: color-mix(in oklab, #fff 85%, var(--background));
+  --lo: color-mix(in oklab, #000 14%, var(--background));
+}
+:root[data-style="soft"] #root > div {
+  background-color: var(--soft);
+}
+:root[data-style="soft"] .bg-surface,
+:root[data-style="soft"] .bubble,
+:root[data-style="soft"] .composer,
+:root[data-style="soft"] .button:not(.button--ghost) {
+  background-color: var(--soft);
+  border-color: transparent;
+  box-shadow: var(--raised);
+}
+:root[data-style="soft"] .bubble-mine,
+:root[data-style="soft"] .send-btn {
+  box-shadow: var(--raised);
+}
+:root[data-style="soft"] .bar {
+  border-color: transparent;
+}
+:root[data-style="soft"] .button:active,
+:root[data-style="soft"] .send-btn:active {
+  box-shadow: var(--sunk);
+}
+:root[data-style="soft"] .nav-ind-tabs,
+:root[data-style="soft"] .nav-ind-rail {
+  background: var(--soft);
+  box-shadow: var(--sunk);
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

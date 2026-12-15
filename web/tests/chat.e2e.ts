@@ -212,6 +212,69 @@ test("a line is replied to from the page: the reply is in its thread and quotes 
   await expect(talk.getByText(`↩ #${asked.seq} ${bot}: an older line`)).toBeVisible();
 });
 
+test("in the tactile style a line's bubble swiped right is replied to; in any other, a swipe does nothing", async ({ app, screen, browser }) => {
+  const asked = lines(older).filter((l) => l.kind === "say").at(-1)!;
+  // A finger on the bubble, `dx` to the right of where it went down, as a
+  // phone sends it: one touch event at a time.
+  const touch = (type: string, dx: number) =>
+    browser.evaluate(
+      ([text, type, dx]) => {
+        const el = [...document.querySelectorAll<HTMLElement>(".bubble")].find((b) => b.textContent!.includes(text as string))!;
+        const r = el.getBoundingClientRect();
+        const w = window as unknown as { x0?: number };
+        if (type === "touchstart") w.x0 = r.left + 20;
+        const at = [new Touch({ identifier: 1, target: el, clientX: w.x0! + (dx as number), clientY: r.top + r.height / 2 })];
+        el.dispatchEvent(new TouchEvent(type as string, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : at, changedTouches: at }));
+        return null;
+      },
+      ["an older line", type, dx],
+    );
+  const swipe = async (dx: number) => {
+    await touch("touchstart", 0);
+    for (let i = 1; i <= 6; i++) await touch("touchmove", (dx * i) / 6);
+    await touch("touchend", dx);
+  };
+  const shifted = () => browser.evaluate(() => [...document.querySelectorAll<HTMLElement>(".bubble")].find((b) => b.textContent!.includes("an older line"))!.style.transform);
+  await app.open(page(portOf(app.baseUrl)));
+  await browser.evaluate(() => (localStorage.removeItem("keepane-style"), null));
+  await browser.locator("#nav-chat").click();
+  await screen.getByRole("complementary", "频道").getByRole("button", `#${older}`).click();
+  const talk = screen.getByRole("region", `#${older}`);
+  await expect(talk.getByText("an older line")).toBeVisible();
+  const replying = talk.getByRole("status", `正在回复 #${asked.seq}`);
+
+  // The default style: a swipe is only a swipe.
+  await swipe(90);
+  await expect(replying).toBeHidden();
+
+  // Tactile: too short a swipe springs back; a long one replies.
+  await browser.evaluate(() => (localStorage.setItem("keepane-style", "tactile"), null));
+  await browser.reload();
+  await expect(talk.getByText("an older line")).toBeVisible();
+  await swipe(30);
+  await expect(replying).toBeHidden();
+  expect(await shifted(), "back in place").toBe("");
+  await swipe(90);
+  await expect(replying).toBeVisible();
+  const box = talk.getByRole("textbox", `在 #${older} 里说点什么`);
+  await box.press("Escape");
+  await expect(replying).toBeHidden();
+  // A line arriving mid-swipe draws the channel again: the swipe goes on.
+  await touch("touchstart", 0);
+  await touch("touchmove", 45);
+  asPane(paneNumber(`work:${window}`), "chat-say", older, `meanwhile ${tok}`);
+  await expect(talk.getByText(`meanwhile ${tok}`)).toBeVisible();
+  await touch("touchmove", 90);
+  await touch("touchend", 90);
+  await expect(replying).toBeVisible();
+  expect(await shifted(), "back in place").toBe("");
+  await box.pressSequentially(`swiped ${tok}`);
+  await box.press("Enter");
+  await expect.poll(() => lines(older).at(-1)!.text, { message: "said" }).toBe(`swiped ${tok}`);
+  expect(lines(older).at(-1)!.re).toBe(asked.seq);
+  await browser.evaluate(() => (localStorage.removeItem("keepane-style"), null));
+});
+
 test("the channel picked last, on a board or a page, opens on a wide screen; gone, the first does", async ({ app, screen, browser }) => {
   // Picked elsewhere (a board in the terminal: `chat-pick`): not the one
   // said in last, so only the server's pick can open it.

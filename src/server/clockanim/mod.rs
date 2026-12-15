@@ -3,9 +3,10 @@
 //! (`fire`), a flight through stars (`starfield`), a shark hunting fish
 //! (`sharks`), a tree growing (`bonsai`), a moonlit sea (`sea`), a cat
 //! asleep (`cat`), a dinosaur running a desert (`dino`), penguins on the
-//! ice (`penguins`), a neon grid under a setting sun (`synthwave`) or
-//! fireworks over a city (`fireworks`), each moved by what the machine is
-//! doing (its cores,
+//! ice (`penguins`), a neon grid under a setting sun (`synthwave`),
+//! fireworks over a city (`fireworks`), owls on a branch at night (`owl`),
+//! bees in a meadow (`bees`) or a train on its rails (`train`), each moved
+//! by what the machine is doing (its cores,
 //! memory, disks, network, the CPU's temperature and power, context
 //! switches, interrupts, swap, processes) and by what keepane does (what
 //! the window's panes print, the messages it delivers).
@@ -22,6 +23,7 @@
 //! (`bonsai` and `sea` go by it); nothing reads the clock.
 
 mod bars;
+mod bees;
 mod bonsai;
 mod cat;
 mod dino;
@@ -29,12 +31,15 @@ mod fire;
 mod fireworks;
 mod look;
 mod matrix;
+mod owl;
 mod penguins;
 mod pulse;
 mod sea;
+mod season;
 mod sharks;
 mod starfield;
 mod synthwave;
+mod train;
 
 use super::layout::Rect;
 use super::render::{Cell, Grid, Style};
@@ -42,6 +47,7 @@ use crate::format::human_count;
 use crate::sysinfo::Load;
 use bars::Bar;
 pub use look::Look;
+pub use season::{festive, snowy};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -64,10 +70,13 @@ pub enum Kind {
     Penguins,
     Synthwave,
     Fireworks,
+    Owl,
+    Bees,
+    Train,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 16] = [
         Kind::Pulse,
         Kind::Matrix,
         Kind::Bars,
@@ -81,6 +90,9 @@ impl Kind {
         Kind::Penguins,
         Kind::Synthwave,
         Kind::Fireworks,
+        Kind::Owl,
+        Kind::Bees,
+        Kind::Train,
     ];
 
     /// Its name, as `clock-mode-animation` takes it.
@@ -99,6 +111,9 @@ impl Kind {
             Kind::Penguins => "penguins",
             Kind::Synthwave => "synthwave",
             Kind::Fireworks => "fireworks",
+            Kind::Owl => "owl",
+            Kind::Bees => "bees",
+            Kind::Train => "train",
         }
     }
 
@@ -142,8 +157,10 @@ impl Kind {
             | Kind::Sharks
             | Kind::Dino
             | Kind::Synthwave
-            | Kind::Fireworks => 66,
-            Kind::Bonsai | Kind::Cat | Kind::Penguins => 100,
+            | Kind::Fireworks
+            | Kind::Bees
+            | Kind::Train => 66,
+            Kind::Bonsai | Kind::Cat | Kind::Penguins | Kind::Owl => 100,
         })
     }
 }
@@ -365,6 +382,11 @@ pub struct Anim {
     ice: penguins::Ice,
     drive: synthwave::Drive,
     show: fireworks::Show,
+    perch: owl::Perch,
+    meadow: bees::Meadow,
+    line: train::Line,
+    /// Snow over it (`random` in December: `season`).
+    pub snow: bool,
     /// Where the last frame drew text a look leaves as it is.
     kept: RefCell<Vec<(u16, u16, u16)>>,
 }
@@ -407,6 +429,10 @@ impl Anim {
             ice: Default::default(),
             drive: Default::default(),
             show: Default::default(),
+            perch: Default::default(),
+            meadow: Default::default(),
+            line: Default::default(),
+            snow: false,
             kept: RefCell::default(),
         }
     }
@@ -464,6 +490,9 @@ impl Anim {
             Kind::Penguins => self.step_penguins(dt),
             Kind::Synthwave => self.step_synthwave(dt),
             Kind::Fireworks => self.step_fireworks(dt),
+            Kind::Owl => self.step_owl(dt),
+            Kind::Bees => self.step_bees(dt),
+            Kind::Train => self.step_train(dt),
         }
     }
 
@@ -488,6 +517,12 @@ impl Anim {
             Kind::Penguins => self.draw_penguins(g, band, pal),
             Kind::Synthwave => self.draw_synthwave(g, band, pal),
             Kind::Fireworks => self.draw_fireworks(g, band, pal),
+            Kind::Owl => self.draw_owl(g, band, pal),
+            Kind::Bees => self.draw_bees(g, band, pal),
+            Kind::Train => self.draw_train(g, band, pal),
+        }
+        if self.snow {
+            self.draw_snow(g, band, pal);
         }
         self.dress(g, band, pal);
     }

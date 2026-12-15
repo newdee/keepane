@@ -1,7 +1,31 @@
 import { Button, Chip, Dropdown, Header, Label, Separator, Toast, toast } from "@heroui/react";
 import { setVoice, voiceOf } from "./components/Voice";
 import { HttpsSheet, httpsOffered, useHttpsUpgrade } from "./components/Https";
-import { Check, ChevronRight, Languages, Laptop, Moon, MousePointerClick, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings as Gear, ShieldCheck, Sun, SwatchBook } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  Cloud,
+  Droplets,
+  Hand,
+  Languages,
+  Laptop,
+  Moon,
+  MousePointerClick,
+  Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PenTool,
+  Plus,
+  Rows3,
+  Settings as Gear,
+  ShieldCheck,
+  Smile,
+  Sparkles,
+  Square,
+  SquareTerminal,
+  Sun,
+  SwatchBook,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, key, keptPane, post, q, startPlace, type DoneItem, type Info, type Pane, type Renamed } from "./api";
 import {
@@ -9,12 +33,15 @@ import {
   useFullscreen,
   useLatency,
   useMedia,
+  EDGE,
   usePageMode,
+  usePageStyle,
   usePanes,
   useStored,
   useTermTheme,
   useViewportHeight,
   type Mode,
+  type PageStyle,
 } from "./hooks";
 import { dropDrafts } from "./draft";
 import { headOf, where } from "./format";
@@ -23,7 +50,7 @@ import { Latency } from "./components/Status";
 import { NavRail, NavTabs, PLACES, type Place } from "./components/Nav";
 import { NowView, waits } from "./components/Now";
 import { PaneList, PaneRail } from "./components/PaneList";
-import { EDGE, PaneView } from "./components/PaneView";
+import { PaneView } from "./components/PaneView";
 import { ConfirmClose, InboxSheet, RenameDialog, Switcher } from "./components/Sheets";
 import { ChatView, useChatUnread } from "./components/Chat";
 import { SharesView } from "./components/Shares";
@@ -89,6 +116,7 @@ export default function App() {
   useEffect(() => void (panes && dropDrafts(panes.map((p) => p.id))), [panes]);
   const term = useTermTheme();
   const page = usePageMode(term.theme);
+  const look = usePageStyle();
   // The language is kept in i18n; this state only redraws the page when it changes.
   const [lang, setLangState] = useState<Lang>(currentLang);
   const latency = useLatency(!!info);
@@ -421,6 +449,8 @@ export default function App() {
       }}
       mode={page.mode}
       setMode={page.setMode}
+      style={look.style}
+      setStyle={look.setStyle}
       theme={term.theme.name}
       readOnly={!!info?.readOnly}
       onHttps={httpsOffered(info?.ca) ? () => setHttpsOpen(true) : undefined}
@@ -603,6 +633,13 @@ export default function App() {
       onTouchEnd={onEdgeEnd}
     >
       <Toast.Provider placement={wide ? "bottom end" : "top"} />
+      {/* The hand-drawn style's pencil: lines that shake a little (styles.css). */}
+      <svg width="0" height="0" className="absolute" aria-hidden>
+        <filter id="kp-rough" x="-20%" y="-20%" width="140%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="2" seed="4" />
+          <feDisplacementMap in="SourceGraphic" scale="1.6" />
+        </filter>
+      </svg>
       {wide && !(focus && current) ? (
         <NavRail
           place={place}
@@ -667,6 +704,8 @@ function Settings({
   setLang,
   mode,
   setMode,
+  style,
+  setStyle,
   theme,
   readOnly,
   onHttps,
@@ -676,6 +715,8 @@ function Settings({
   setLang: (l: Lang) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
+  style: PageStyle;
+  setStyle: (s: PageStyle) => void;
   theme: string;
   readOnly: boolean;
   /** HTTPS by keepane's CA is there and the page is not on it: how to. */
@@ -684,7 +725,8 @@ function Settings({
   onThemes: () => void;
 }) {
   // The one place for how the page looks: its colours (the terminal's, its
-  // own light or dark, the system's), the language, the terminal's theme.
+  // own light or dark, the system's), its style (shapes, depth, motion;
+  // never a colour), the language, the terminal's theme.
   return (
     <Dropdown>
       <Button id="settings" isIconOnly variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("Appearance", "外观")}>
@@ -695,6 +737,7 @@ function Settings({
           onAction={(k) => {
             const key = String(k);
             if (key.startsWith("mode:")) setMode(key.slice(5) as Mode);
+            else if (key.startsWith("style:")) setStyle(key.slice(6) as PageStyle);
             else if (key.startsWith("lang:")) setLang(key.slice(5) as Lang);
             else if (key === "themes") onThemes();
             else if (key === "https") onHttps?.();
@@ -710,7 +753,7 @@ function Settings({
           ) : null}
           {onHttps ? <Separator /> : null}
           <Dropdown.Section>
-            <Header>{t("This page's colours", "页面颜色")}</Header>
+            <Header>{t("This page's colours", "页面配色")}</Header>
             {(
               [
                 ["term", t("The terminal's theme", "跟随终端主题"), SwatchBook],
@@ -723,6 +766,29 @@ function Settings({
                 <I className="size-4" />
                 <Label>{label}</Label>
                 {mode === m ? <Check className="ml-auto size-4 text-accent" /> : null}
+              </Dropdown.Item>
+            ))}
+          </Dropdown.Section>
+          <Separator />
+          <Dropdown.Section>
+            <Header>{t("This page's style", "页面样式")}</Header>
+            {(
+              [
+                ["default", t("Default", "默认"), Square],
+                ["clean", t("Clean", "清爽"), Sparkles],
+                ["compact", t("Compact", "紧凑"), Rows3],
+                ["lively", t("Lively", "活泼"), Smile],
+                ["glass", t("Liquid glass", "液态玻璃"), Droplets],
+                ["tactile", t("Tactile", "强交互"), Hand],
+                ["sketch", t("Hand-drawn", "手绘"), PenTool],
+                ["tui", t("Terminal", "终端"), SquareTerminal],
+                ["soft", t("Soft relief", "柔光浮雕"), Cloud],
+              ] as const
+            ).map(([s, label, I]) => (
+              <Dropdown.Item key={s} id={"style:" + s} textValue={label}>
+                <I className="size-4" />
+                <Label>{label}</Label>
+                {style === s ? <Check className="ml-auto size-4 text-accent" /> : null}
               </Dropdown.Item>
             ))}
           </Dropdown.Section>

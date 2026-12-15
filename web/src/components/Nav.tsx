@@ -85,7 +85,7 @@ export function NavRail(props: Props & { foot: ReactNode }) {
 /** On a phone: the four places along the bottom. */
 export function NavTabs(props: Props) {
   return (
-    <nav id="tabs" aria-label={t("Places", "地方")} className="shrink-0 border-t border-separator bg-background/90 px-2 pt-1 pb-[calc(env(safe-area-inset-bottom)+4px)] backdrop-blur">
+    <nav id="tabs" aria-label={t("Places", "地方")} className="bar nav-bar shrink-0 border-t border-separator bg-background/90 px-2 pt-1 pb-[calc(env(safe-area-inset-bottom)+4px)] backdrop-blur">
       <Items {...props} rail={false} />
     </nav>
   );

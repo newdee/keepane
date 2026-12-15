@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
 import { api, getJson, key, needsCode, post, type Done, type DoneItem, type Pane, type Screen, type StatusLine, type Theme } from "./api";
 import { store, stored } from "./format";
 import { t } from "./i18n";
@@ -317,6 +317,106 @@ export function usePageMode(theme: Theme) {
   }, []);
   return { mode, dark, setMode };
 }
+/** How the page is drawn apart from its colours: its fonts, corners,
+ *  spacing, depth, icons and motion (styles.css, `html[data-style]`). The
+ *  colours stay the mode's (`usePageMode`), so any style goes with any
+ *  colours; a pane's screen is the terminal's whatever the style. */
+export const STYLES = ["default", "clean", "compact", "lively", "glass", "tactile", "sketch", "tui", "soft"] as const;
+export type PageStyle = (typeof STYLES)[number];
+/** The styles a touch leaves a mark in (a ring where the finger was). */
+const SPLASH: readonly PageStyle[] = ["clean", "lively", "glass", "tactile"];
+
+/** The page's style, chosen on this device; `default` is the page as it
+ *  always was (no `data-style`, no rule of a style applies). */
+export function usePageStyle() {
+  const [style, setState] = useState<PageStyle>(() => {
+    try {
+      const s = localStorage.getItem("keepane-style");
+      return (STYLES as readonly string[]).includes(s ?? "") ? (s as PageStyle) : "default";
+    } catch {
+      return "default";
+    }
+  });
+  useEffect(() => {
+    const r = document.documentElement;
+    if (style === "default") delete r.dataset.style;
+    else r.dataset.style = style;
+    if (!SPLASH.includes(style)) return;
+    const on = (e: PointerEvent) => {
+      const hit = (e.target as HTMLElement | null)?.closest?.("button, a, [role=button], [role=menuitem], [role=tab], [role=option]");
+      if (!hit || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const ring = document.createElement("span");
+      ring.className = "touch-ring";
+      ring.style.left = e.clientX + "px";
+      ring.style.top = e.clientY + "px";
+      document.body.append(ring);
+      ring.addEventListener("animationend", () => ring.remove());
+      // A key pressed: felt as well, where the phone can.
+      if (style === "tactile" && e.pointerType === "touch") navigator.vibrate?.(8);
+    };
+    document.addEventListener("pointerdown", on, { passive: true });
+    return () => document.removeEventListener("pointerdown", on);
+  }, [style]);
+  const setStyle = useCallback((s: PageStyle) => {
+    setState(s);
+    try {
+      if (s === "default") localStorage.removeItem("keepane-style");
+      else localStorage.setItem("keepane-style", s);
+    } catch {
+      /* kept for this visit */
+    }
+  }, []);
+  return { style, setStyle };
+}
+
+/** A line's bubble swiped right (`tactile`): it follows the finger, and
+ *  past `REPLY_PX` the line is replied to; anything else, nothing. A swipe
+ *  from the screen's left edge is the page's own (back), not this. */
+const REPLY_PX = 64;
+/** A touch starting this near the left edge, in px, is an edge swipe (App's):
+ *  back, or the list opened; nothing else takes it. */
+export const EDGE = 32;
+/** The swipe a bubble is in, kept on the bubble itself: the handlers are
+ *  made again at every render (a line arriving mid-swipe), the swipe goes on. */
+const swiping = new WeakMap<HTMLElement, { x: number; y: number; dx: number }>();
+export function swipeToReply(onReply?: () => void) {
+  if (!onReply) return {};
+  // Back in place, whatever ended the swipe (a lift, the browser taking it).
+  const reset = (el: HTMLElement) => {
+    el.style.transition = "";
+    el.style.transform = "";
+    swiping.delete(el);
+  };
+  return {
+    onTouchStart: (e: TouchEvent<HTMLElement>) => {
+      const t = e.touches[0];
+      if (document.documentElement.dataset.style === "tactile" && e.touches.length === 1 && t.clientX >= EDGE)
+        swiping.set(e.currentTarget, { x: t.clientX, y: t.clientY, dx: 0 });
+      else reset(e.currentTarget);
+    },
+    onTouchMove: (e: TouchEvent<HTMLElement>) => {
+      const s = swiping.get(e.currentTarget);
+      if (!s) return;
+      const t = e.touches[0];
+      const x = t.clientX - s.x;
+      if (Math.abs(t.clientY - s.y) > Math.abs(x)) return reset(e.currentTarget);
+      s.dx = Math.max(0, Math.min(96, x));
+      e.currentTarget.style.transition = "none";
+      e.currentTarget.style.transform = `translateX(${s.dx}px)`;
+    },
+    onTouchEnd: (e: TouchEvent<HTMLElement>) => {
+      const s = swiping.get(e.currentTarget);
+      if (!s) return;
+      reset(e.currentTarget);
+      if (s.dx >= REPLY_PX) {
+        navigator.vibrate?.(10);
+        onReply();
+      }
+    },
+    onTouchCancel: (e: TouchEvent<HTMLElement>) => reset(e.currentTarget),
+  };
+}
+
 /** The phone's keyboard takes part of the screen: the page's height follows
  *  what is left, so the input stays above it. */
 export function useViewportHeight() {
