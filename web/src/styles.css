@@ -743,3 +743,5 @@ input {
     transition-duration: 0.01ms !important;
   }
 }
+/* A column's border being dragged (Divider): the cursor stays the dragging one everywhere, nothing is selected. */
+:root.dragging-column, :root.dragging-column * { cursor: col-resize !important; user-select: none !important; }

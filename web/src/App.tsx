@@ -54,6 +54,7 @@ import { PaneView } from "./components/PaneView";
 import { ConfirmClose, InboxSheet, RenameDialog, Switcher } from "./components/Sheets";
 import { ChatView, useChatUnread } from "./components/Chat";
 import { SharesView } from "./components/Shares";
+import { Divider, useColumnWidth, widthStyle } from "./components/Divider";
 import { ThemeSheet, themeLabel } from "./components/Themes";
 import { store, stored } from "./format";
 
@@ -64,6 +65,8 @@ const SWIPE_MS = 800;
 const SYSTEM_BACK_MS = 350;
 /** The lines of each pane a cell of the grid shows. */
 const GRID_LINES = 4;
+/** The pane list's column on a wide page, its border dragged (its own width: the classes'). */
+const LIST_COLUMN = { name: "list", width: 340, min: 240, max: 640 };
 
 /** The place the address names (`v=`), else the one the page was on last time; before places, the chat or the
  *  shares if one of them was left open, else what happens now. */
@@ -91,6 +94,7 @@ type Enter = { how: "push" | "pop" | "swap" | "place"; n: number };
 export default function App() {
   useViewportHeight();
   const wide = useMedia("(min-width: 960px)");
+  const [listWidth, setListWidth] = useColumnWidth(LIST_COLUMN);
   const [info, setInfo] = useState<Info | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -523,6 +527,7 @@ export default function App() {
           key={place}
           aria-label={place === "now" ? t("Now", "现在") : t("Panes", "pane 列表")}
           className={listCol + (wide ? "w-[340px] shrink-0 border-r border-separator xl:w-[380px] " : "flex-1 ") + enterClass(["pop", "place"])}
+          style={wide ? widthStyle(listWidth) : undefined}
           data-enter={enter.n}
           onContextMenu={noSystemMenu}
         >
@@ -576,6 +581,9 @@ export default function App() {
             </div>
           ) : null}
         </aside>
+      ) : null}
+      {showList && !rail && wide ? (
+        <Divider column={LIST_COLUMN} side="left" width={listWidth} set={setListWidth} label={t("Width of the list", "列表宽度")} />
       ) : null}
       {current && info ? (
         <div key={current} className={"flex min-h-0 min-w-0 flex-1 " + enterClass(wide ? ["swap"] : ["push"])} data-enter={enter.n}>

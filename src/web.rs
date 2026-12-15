@@ -515,6 +515,26 @@ pub fn qr_text(data: &str) -> Result<String> {
     Ok(code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).quiet_zone(true).build())
 }
 
+/// The QR code as an SVG picture, dark on white with its quiet zone (four
+/// modules), one path of unit squares: for a page to show (a share's link).
+pub fn qr_svg(data: &str) -> Result<String> {
+    const QUIET: usize = 4;
+    let code = qrcode::QrCode::new(data.as_bytes()).context("make the QR code")?;
+    let w = code.width();
+    let colors = code.to_colors();
+    let mut d = String::new();
+    for (i, c) in colors.iter().enumerate() {
+        if *c == qrcode::Color::Dark {
+            d.push_str(&format!("M{} {}h1v1h-1z", i % w + QUIET, i / w + QUIET));
+        }
+    }
+    let side = w + 2 * QUIET;
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {side} {side}\" shape-rendering=\"crispEdges\">\
+         <rect width=\"{side}\" height=\"{side}\" fill=\"#fff\"/><path fill=\"#000\" d=\"{d}\"/></svg>"
+    ))
+}
+
 /// Compare without stopping at the first difference.
 pub fn same_key(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -677,6 +697,17 @@ impl Response {
     fn json(body: String) -> Response {
         Response::new(200, "application/json; charset=utf-8", body)
     }
+}
+
+/// One share as `share -l -J` gives it (none: no share by that number), or
+/// the answer to give when it could not be asked.
+async fn one_share(state: &State, id: u32) -> std::result::Result<Option<serde_json::Value>, Response> {
+    let listed = match crate::client::query(&state.socket, &["share", "-l", "-J"]).await {
+        Ok((0, out, _)) => serde_json::from_str::<serde_json::Value>(out.trim()).unwrap_or_default(),
+        Ok((_, _, err)) => return Err(Response::text(500, err.trim())),
+        Err(e) => return Err(Response::text(500, &format!("{e:#}"))),
+    };
+    Ok(listed["shares"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id)).cloned())
 }
 
 async fn connection(mut stream: impl Conn, peer: IpAddr, state: &State) -> Result<()> {
@@ -1231,6 +1262,7 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                 | "/api/chat/group-file-rm"
                 | "/api/share/stop"
                 | "/api/share/extend"
+                | "/api/share/again"
                 | "/api/transcribe"
         )
     {
@@ -1492,12 +1524,10 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
             let Some(id) = req.param("id").and_then(|i| i.parse::<u32>().ok()) else {
                 return Response::text(400, "id: a share's number");
             };
-            let listed = match q(vec!["share".into(), "-l".into(), "-J".into()]).await {
-                Ok((0, out, _)) => serde_json::from_str::<serde_json::Value>(out.trim()).unwrap_or_default(),
-                Ok((_, _, err)) => return Response::text(500, err.trim()),
-                Err(e) => return Response::text(500, &format!("{e:#}")),
+            let share = match one_share(state, id).await {
+                Ok(s) => s,
+                Err(r) => return r,
             };
-            let share = listed["shares"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id)).cloned();
             match share {
                 Some(s) if s["kind"] == "file" => match s["path"].as_str() {
                     Some(p) => preview::file(std::path::Path::new(p)).await,
@@ -1505,6 +1535,29 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                 },
                 Some(_) => Response::text(415, "a folder: its files are not shown here"),
                 None => Response::text(404, "no such share (share -l)"),
+            }
+        }
+        // A share's link as a QR code (SVG), for a phone to read off this
+        // screen: only a link `share -l` gives for that share, so the page
+        // cannot have any text made into one here.
+        (true, "/api/share/qr") => {
+            let Some(id) = req.param("id").and_then(|i| i.parse::<u32>().ok()) else {
+                return Response::text(400, "id: a share's number");
+            };
+            let Some(link) = req.param("link") else {
+                return Response::text(400, "link: one of the share's links");
+            };
+            let share = match one_share(state, id).await {
+                Ok(s) => s,
+                Err(r) => return r,
+            };
+            let theirs = share.is_some_and(|s| s["links"].as_array().is_some_and(|l| l.iter().any(|x| x == link)));
+            if !theirs {
+                return Response::text(404, "not a link of that share (share -l)");
+            }
+            match qr_svg(link) {
+                Ok(svg) => Response::new(200, "image/svg+xml", svg),
+                Err(e) => Response::text(500, &format!("{e:#}")),
             }
         }
         (false, "/api/send")
@@ -1520,6 +1573,7 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
         | (false, "/api/chat/group-file-rm")
         | (false, "/api/share/stop")
         | (false, "/api/share/extend")
+        | (false, "/api/share/again")
         | (false, "/api/transcribe")
             if state.read_only =>
         {
@@ -1686,17 +1740,15 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
                 Err(e) => Response::text(500, &format!("{e:#}")),
             }
         }
-        // A share stopped, or given more time (`for`: `1h`, `24h`, `7d`,
-        // `0` for no end; none: as long as it had): `share stop|extend`.
-        (false, "/api/share/stop") | (false, "/api/share/extend") => {
+        // A share stopped, given more time (`for`: `1h`, `24h`, `7d`, `0`
+        // for no end; none: as long as it had), or shared again on a new
+        // link (an ended one too): `share stop|extend|again`.
+        (false, "/api/share/stop") | (false, "/api/share/extend") | (false, "/api/share/again") => {
             let Some(id) = req.param("id").and_then(|i| i.parse::<u32>().ok()) else {
                 return Response::text(400, "id: a share's number");
             };
-            let mut argv: Vec<String> = if req.path == "/api/share/stop" {
-                vec!["share".into(), "stop".into(), id.to_string()]
-            } else {
-                vec!["share".into(), "extend".into(), id.to_string()]
-            };
+            let what = req.path.trim_start_matches("/api/share/");
+            let mut argv: Vec<String> = vec!["share".into(), what.into(), id.to_string()];
             if req.path == "/api/share/extend"
                 && let Some(d) = req.param("for")
             {
@@ -2692,10 +2744,10 @@ mod tests {
         // Group files and shares: the key guards them; deleting, stopping
         // and extending are POSTs, refused read-only; what names a channel,
         // a file, a share or a time is checked before anything is asked.
-        for path in ["/api/chat/group-files", "/api/shares", "/api/share/file", "/api/share/stop"] {
+        for path in ["/api/chat/group-files", "/api/shares", "/api/share/file", "/api/share/stop", "/api/share/qr"] {
             assert_eq!(handle(&req("GET", path, None), ip, &s).await.status, 401, "{path} without a key");
         }
-        for path in ["/api/chat/group-file-rm", "/api/share/stop", "/api/share/extend"] {
+        for path in ["/api/chat/group-file-rm", "/api/share/stop", "/api/share/extend", "/api/share/again"] {
             assert_eq!(handle(&req("GET", path, Some("sekrit")), ip, &s).await.status, 405, "{path}");
             assert_eq!(handle(&req("POST", path, Some("sekrit")), ip, &ro).await.status, 403, "{path} read-only");
         }
@@ -2710,11 +2762,33 @@ mod tests {
             (with("POST", "/api/chat/group-file-rm", &[("c", "0190a-1"), ("f", "-x")]), "a flag for a file"),
             (with("GET", "/api/share/file", &[("id", "x")]), "not a share's number"),
             (with("POST", "/api/share/stop", &[]), "no share"),
+            (with("POST", "/api/share/again", &[("id", "-1")]), "not a share's number"),
+            (with("GET", "/api/share/qr", &[("link", "http://x/s/y")]), "no share"),
+            (with("GET", "/api/share/qr", &[("id", "3")]), "no link"),
             (with("POST", "/api/share/extend", &[("id", "3"), ("for", "forever")]), "not a time"),
             (with("POST", "/api/share/extend", &[("id", "3"), ("for", "400d")]), "longer than a year"),
         ] {
             assert_eq!(handle(&r, ip, &s).await.status, 400, "{why}");
         }
+    }
+
+    /// A link as a QR code to show: an SVG of dark squares on white, its
+    /// quiet zone of four modules round it; the same link, the same picture.
+    #[test]
+    fn a_link_becomes_a_qr_picture() {
+        let link = "https://laptop.example.ts.net:7681/s/x7Qm2RvLp0aZq9fQ2xKcTw";
+        let svg = qr_svg(link).unwrap();
+        let code = qrcode::QrCode::new(link.as_bytes()).unwrap();
+        let side = code.width() + 8;
+        assert!(
+            svg.starts_with(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {side} {side}\"")),
+            "{svg}"
+        );
+        assert!(svg.contains("fill=\"#fff\"") && svg.contains("<path fill=\"#000\" d=\"M"), "{svg}");
+        let dark = code.to_colors().iter().filter(|c| **c == qrcode::Color::Dark).count();
+        assert_eq!(svg.matches("h1v1h-1z").count(), dark, "a square for each dark module");
+        assert!(svg.contains("M4 4h1v1h-1z"), "the finder's corner, inside the quiet zone");
+        assert_eq!(qr_svg(link).unwrap(), svg, "the same each time");
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { ArrowLeft, AtSign, Hash, MessagesSquare, PanelLeftClose, PanelLeftOpen,
 import { FileChip, GroupFiles } from "./Files";
 import { MicButton, joinSaid } from "./Voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Divider, useColumnWidth, widthStyle } from "./Divider";
 import { getJson, post, q } from "../api";
 import { swipeToReply, useStored, useVisible } from "../hooks";
 import { t } from "../i18n";
@@ -182,6 +183,10 @@ export function useChatUnread(enabled: boolean) {
  *  keeps it now (`chat-pick`), the same for every board and page. */
 const OLD_KEPT = "keepane-chat-channel";
 
+/** The columns of a wide page that can be dragged wider: the channels (left), the members (right). */
+const CHANNELS_COLUMN = { name: "channels", width: 300, min: 220, max: 560 };
+const MEMBERS_COLUMN = { name: "members", width: 250, min: 200, max: 480 };
+
 export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly: boolean; onClose?: () => void }) {
   const { channels: listed, error, reload } = useChannels(true);
   // As a chat app lists them: the one last said in first, those where
@@ -237,6 +242,7 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
   // on this device, as the panes' list is).
   const [foldedStored, setFolded] = useStored<boolean>("keepane-chat-rail", false);
   const folded = wide && foldedStored;
+  const [listWidth, setListWidth] = useColumnWidth(CHANNELS_COLUMN);
   if (showList && folded) {
     return (
       <div className="flex min-h-0 flex-1">
@@ -278,6 +284,7 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
             "thin-scroll flex min-h-0 flex-col overflow-y-auto " +
             (wide ? "w-[300px] shrink-0 border-r border-separator" : "flex-1")
           }
+          style={wide ? widthStyle(listWidth) : undefined}
           aria-label={t("Channels", "频道")}
         >
           <div className="flex items-center gap-1.5 px-4 pt-3 pb-2">
@@ -304,6 +311,9 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
             ))}
           </ul>
         </aside>
+      ) : null}
+      {showList && wide ? (
+        <Divider column={CHANNELS_COLUMN} side="left" width={listWidth} set={setListWidth} label={t("Width of the channels", "频道栏宽度")} />
       ) : null}
       {picked ? (
         <Conversation
@@ -758,12 +768,16 @@ function MemberList({ members, wide, onClose }: { members: Member[]; wide: boole
   // Online first, then offline, then those that left.
   const rank = (m: Member) => (m.left ? 2 : m.online === false ? 1 : 0);
   const sorted = [...members].sort((a, b) => rank(a) - rank(b));
+  const [width, setWidth] = useColumnWidth(MEMBERS_COLUMN);
   return (
+    <>
+    {wide ? <Divider column={MEMBERS_COLUMN} side="right" width={width} set={setWidth} label={t("Width of the members", "成员栏宽度")} /> : null}
     <aside
       className={
         "thin-scroll min-h-0 overflow-y-auto border-l border-separator bg-background " +
         (wide ? "w-[250px] shrink-0" : "absolute inset-x-0 bottom-0 top-auto z-20 max-h-[60%] rounded-t-3xl border-t shadow-2xl")
       }
+      style={wide ? widthStyle(width) : undefined}
       aria-label={t("Members", "成员")}
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
@@ -813,6 +827,7 @@ function MemberList({ members, wide, onClose }: { members: Member[]; wide: boole
         })}
       </ul>
     </aside>
+    </>
   );
 }
 

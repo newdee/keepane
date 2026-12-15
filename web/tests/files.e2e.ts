@@ -15,7 +15,7 @@ import { dialog, test } from "../e2e/fixtures.ts";
 import { EXE, SOCKET, keyOn, kp, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 
 type GroupFile = { file: string; name: string; size: number; seq: number; missing?: string };
-type Share = { id: number; state: string; name: string; path: string; until: number | null; links: string[]; sent: number };
+type Share = { id: number; state: string; name: string; path: string; until: number | null; links: string[]; sent: number; size?: number | null };
 
 let tok = "";
 let chan = "";
@@ -81,6 +81,36 @@ test("a channel's group files are listed newest first, shown by what they are, a
   await talk.getByRole("button", "群文件").click();
   const panel = screen.getByRole("complementary", "群文件");
   for (const f of listed) await expect(panel.getByRole("button", `查看 ${f.name}`)).toBeVisible();
+  // Its border (it is on the right): Left widens it, Right narrows it,
+  // Enter gives its own width back; the channels' border (on the left)
+  // the other way round.
+  const widthOf = (name: string) =>
+    browser.evaluate((n) => {
+      const d = document.querySelector(`[data-divider="${n}"]`)!;
+      const col = (n === "channels" ? d.previousElementSibling : d.nextElementSibling)!;
+      return Math.round(col.getBoundingClientRect().width);
+    }, name);
+  try {
+    expect(await widthOf("group-files")).toBe(300);
+    await browser.locator('[data-divider="group-files"]').focus();
+    await browser.keyboard.press("ArrowLeft");
+    await expect.poll(() => widthOf("group-files")).toBe(316);
+    await browser.keyboard.press("ArrowRight");
+    await browser.keyboard.press("ArrowRight");
+    await expect.poll(() => widthOf("group-files")).toBe(284);
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => widthOf("group-files")).toBe(300);
+    expect(await widthOf("channels")).toBe(300);
+    await browser.locator('[data-divider="channels"]').focus();
+    await browser.keyboard.press("ArrowRight");
+    await expect.poll(() => widthOf("channels")).toBe(316);
+    await browser.keyboard.press("End");
+    await expect.poll(() => widthOf("channels")).toBe(560);
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => widthOf("channels")).toBe(300);
+  } finally {
+    await browser.evaluate(() => (["group-files", "channels"].forEach((n) => localStorage.removeItem(`keepane-w-${n}`)), null));
+  }
   const order = await browser.evaluate(() =>
     [...document.querySelectorAll('aside[aria-label="群文件"] button[aria-label^="查看 "]')].map((b) => b.getAttribute("aria-label")!.slice(3)),
   );
@@ -217,6 +247,25 @@ test("what this machine shares is listed newest first, shown, given more time an
   await expect(shown).toBeHidden();
   expect(shares().find((s) => s.id === once.id)!.state).toBe("active");
 
+  // A row of the table says what it is and how big, as the server says it.
+  const listed = shares().find((s) => s.id === share.id)!;
+  expect(listed.size).toBe(Buffer.byteLength(body));
+  await expect(row).toContainText(`#${share.id} · TXT · ${listed.size} B`);
+  // Its link as a QR code: one of its own links only; any other is refused.
+  await row.getByRole("button", `#${share.id} 的二维码`).click();
+  const qr = dialog(screen, `${share.name} 的二维码`);
+  await expect(qr).toBeVisible();
+  await expect(qr.getByRole("img", /的二维码$/)).toBeVisible();
+  const shownLink = (await qr.getByText(/\/s\//).textContent())!.trim();
+  expect(listed.links).toContain(shownLink);
+  const headers = { "X-Keepane-Key": keyOn(portOf(app.baseUrl)) };
+  const svg = await fetch(`${base}/api/share/qr?id=${share.id}&link=${encodeURIComponent(shownLink)}`, { headers });
+  expect(svg.status).toBe(200);
+  expect(svg.headers.get("content-type")).toBe("image/svg+xml");
+  expect((await fetch(`${base}/api/share/qr?id=${share.id}&link=${encodeURIComponent("https://elsewhere.example/")}`, { headers })).status).toBe(404);
+  await qr.getByRole("button", "关闭").click();
+  await expect(qr).toBeHidden();
+
   // More time: no end, on the server.
   await row.getByRole("button", `延长 #${share.id}`).click();
   await screen.getByRole("menuitem", "不限时").click();
@@ -229,7 +278,19 @@ test("what this machine shares is listed newest first, shown, given more time an
   await expect.poll(() => shares().find((s) => s.id === share.id)!.state, { message: "stopped on the server" }).toBe("stopped");
   await expect(row).toBeHidden();
   await list.getByRole("button", /^已结束/).click();
-  await expect(list.getByRole("listitem", `#${share.id} ${share.name}`).getByText("已停止")).toBeVisible();
+  const stoppedRow = list.getByRole("listitem", `#${share.id} ${share.name}`);
+  await expect(stoppedRow.getByText("已停止")).toBeVisible();
+  // Shared again from the page: a new share of the same file, on a new
+  // link, as long as it had; the old link stays ended.
+  await stoppedRow.getByRole("button", `再分享 #${share.id}`).click();
+  await expect.poll(() => shares().filter((s) => s.path === file && s.state === "active").length, { message: "shared again" }).toBe(1);
+  const again = shares().find((s) => s.path === file && s.state === "active")!;
+  shared.push(again.id);
+  expect(again.id).not.toBe(share.id);
+  expect(again.links[0]).not.toBe(share.links[0]);
+  expect(again.until).toBeNull();
+  expect(shares().find((s) => s.id === share.id)!.state).toBe("stopped");
+  await expect(list.getByRole("listitem", `#${again.id} ${again.name}`).getByText("分享中")).toBeVisible();
   await browser.locator("#nav-panes").click();
 
   // A phone: the tabs along the bottom open it.

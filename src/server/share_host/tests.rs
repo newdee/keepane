@@ -318,6 +318,31 @@ async fn shares_are_kept_and_come_back_on_their_links() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `share -l -J` says how big each is now: a file's bytes, a folder's
+/// entries (its top); none when it is not there; and where it was shared
+/// from (none: not from a pane).
+#[tokio::test]
+async fn the_list_says_how_big_each_is() {
+    let d = temp("size");
+    std::fs::write(d.join("folder").join("a.txt"), "a").unwrap();
+    std::fs::create_dir_all(d.join("folder").join("sub")).unwrap();
+    let mut s = server();
+    add(&mut s, &d.join("report.pdf"), None, false);
+    add(&mut s, &d.join("folder"), None, false);
+    let one = |s: &Server, id: u32| {
+        let v: serde_json::Value = serde_json::from_str(&s.shares_json()).unwrap();
+        v["shares"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap()
+    };
+    let (file, folder) = (one(&s, 1), one(&s, 2));
+    assert_eq!((&file["size"], &file["items"]), (&serde_json::json!(2048), &serde_json::Value::Null), "{file}");
+    assert_eq!((&folder["size"], &folder["items"]), (&serde_json::Value::Null, &serde_json::json!(2)), "{folder}");
+    assert_eq!((&file["from"], &file["from_name"]), (&serde_json::Value::Null, &serde_json::Value::Null));
+    // Gone: no size, not a guess.
+    std::fs::remove_file(d.join("report.pdf")).unwrap();
+    assert_eq!(one(&s, 1)["size"], serde_json::Value::Null);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A group file's link for another machine: on this machine's address on
 /// the same kind of network as that machine (Tailscale's 100.64.0.0/10 for
 /// Tailscale, however its second part differs; that LAN for a LAN), the

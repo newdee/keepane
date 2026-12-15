@@ -211,6 +211,90 @@ test("desktop: send, menus, themes, rename, switch, fold, history, inbox, done",
   });
 });
 
+test("desktop: the list's border drags it wider or narrower, kept on reload, double-click gives its width back", async ({ app, browser, screen }) => {
+  await browser.setViewport({ width: 1440, height: 900 });
+  await app.open(page(portOf(app.baseUrl), paneNumber("work:0.1")));
+  await expect(browser.locator("pre.term")).toContainText("PS ");
+  const divider = browser.locator('[data-divider="list"]');
+  const width = () => browser.evaluate(() => Math.round(document.querySelector('[data-divider="list"]')!.previousElementSibling!.getBoundingClientRect().width));
+  const termLeft = () => browser.evaluate(() => Math.round(document.querySelector("pre.term")!.getBoundingClientRect().left));
+  const kept = () => browser.evaluate(() => localStorage.getItem("keepane-w-list"));
+  try {
+    // Its own width at this size (xl: 380 px), nothing kept; the separator says so.
+    expect(await width()).toBe(380);
+    const said = () => browser.evaluate(() => document.querySelector('[data-divider="list"]')!.getAttribute("aria-valuenow"));
+    await expect.poll(said).toBe("380");
+    expect(await kept()).toBeNull();
+    const left0 = await termLeft();
+    // Dragged 120 px right: the list is 120 px wider, the terminal 120 px
+    // further right, and the width kept.
+    const b = (await divider.boundingBox())!;
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await browser.mouse.move(x, y);
+    await browser.mouse.down();
+    for (const dx of [30, 60, 90, 120]) await browser.mouse.move(x + dx, y);
+    await browser.mouse.up();
+    await expect.poll(width).toBe(500);
+    await expect.poll(termLeft).toBe(left0 + 120);
+    await expect.poll(said).toBe("500");
+    expect(await kept()).toBe("500");
+    // Kept across a reload.
+    await browser.reload();
+    await expect(browser.locator("pre.term")).toContainText("PS ");
+    await expect.poll(width).toBe(500);
+    // The keys: an arrow is 16 px, with Shift 64.
+    await divider.focus();
+    await browser.keyboard.press("ArrowLeft");
+    await expect.poll(width).toBe(484);
+    await browser.keyboard.press("Shift+ArrowLeft");
+    await expect.poll(width).toBe(420);
+    // Never narrower than its least (240 px), however far it is dragged.
+    const c = (await divider.boundingBox())!;
+    await browser.mouse.move(c.x + c.width / 2, y);
+    await browser.mouse.down();
+    for (const dx of [100, 300, 600]) await browser.mouse.move(c.x - dx, y);
+    await browser.mouse.up();
+    await expect.poll(width).toBe(240);
+    // A double click: its own width back, nothing kept.
+    await divider.doubleTap();
+    await expect.poll(width).toBe(380);
+    expect(await kept()).toBeNull();
+    await expect.poll(termLeft).toBe(left0);
+    // A width kept wrong (written by hand, an old page): not a number or
+    // not more than 0 is no width; too wide is held to its widest.
+    for (const [stored, drawn] of [["abc", 380], ["-5", 380], ["99999", 640]] as const) {
+      await browser.evaluate((v) => (localStorage.setItem("keepane-w-list", v), null), stored);
+      await browser.reload();
+      await expect(browser.locator("pre.term")).toContainText("PS ");
+      await expect.poll(width, { message: `kept ${stored}` }).toBe(drawn);
+    }
+    await browser.evaluate(() => (localStorage.removeItem("keepane-w-list"), null));
+    await browser.reload();
+    await expect(browser.locator("pre.term")).toContainText("PS ");
+    // Fitted to this screen, the pane follows the room it has: the list
+    // made wider, the pane has fewer columns on the server; its own width
+    // back, the columns it had; fit off, its own size again.
+    const cols = () => Number(kp("display-message", "-p", "-t", B(), "#{pane_width}").trim());
+    const own = cols();
+    await browser.locator("#view").click();
+    await entry(screen, "适配这块屏幕").click();
+    await expect.poll(cols, { message: "fitted" }).not.toBe(own);
+    const fitted = cols();
+    await divider.focus();
+    await browser.keyboard.press("Shift+ArrowRight");
+    await browser.keyboard.press("Shift+ArrowRight");
+    await expect.poll(cols, { message: "fewer columns, the list wider" }).toBeLessThan(fitted);
+    await browser.keyboard.press("Enter");
+    await expect.poll(cols, { message: "the columns it had" }).toBe(fitted);
+    await browser.locator("#view").click();
+    await entry(screen, "适配这块屏幕").click();
+    await expect.poll(cols, { message: "its own size again" }).toBe(own);
+  } finally {
+    await browser.evaluate(() => (localStorage.removeItem("keepane-w-list"), null));
+  }
+});
+
 test("read-only: nothing to type into, nothing to change", async ({ app, browser }) => {
   const port = portOf(app.baseUrl);
   kp("web", "stop");

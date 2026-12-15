@@ -460,10 +460,20 @@ impl Server {
                 _ => Vec::new(),
             };
             let moved = web.is_some_and(|w| s.port != 0 && w.port() != s.port);
+            // How big it is now: a file's bytes, a folder's entries (its top
+            // only: a count, not a walk); none when it is not there.
+            let (size, items) = if s.dir {
+                (None, std::fs::read_dir(&s.path).ok().map(|d| d.count()))
+            } else {
+                (std::fs::metadata(&s.path).ok().filter(|m| m.is_file()).map(|m| m.len()), None)
+            };
             serde_json::json!({
                 "id": s.id, "state": s.state(), "kind": s.what(), "name": s.name, "path": s.path.to_string_lossy(),
                 "created": s.created, "until": s.until, "once": s.once, "sent": s.sent, "seen": s.seen,
-                "from": s.by.map(|p| format!("%{p}")), "links": links, "port": s.port, "port_moved": moved,
+                "from": s.by.map(|p| format!("%{p}")),
+                "from_name": s.by.and_then(|p| self.pane_ref(p)).and_then(|p| p.actor.name.clone()),
+                "size": size, "items": items,
+                "links": links, "port": s.port, "port_moved": moved,
                 "ended": s.ended.map(|(_, at)| at), "events": s.events, "origin": s.origin,
             })
         };

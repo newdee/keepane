@@ -7992,3 +7992,35 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | R4 | 代码正确性 | 读 `illegible`：恢复原样式、移除冻结样式；读不出的颜色按黑算（偏向报错）；半透明字先叠底；全量网页 | 64/66 | 干净 |
 
 两轮全量的 2 个失败是已知的本机那对（"copying under a prompt…" 两个变体），report 里都是 capture-pane 里 `Write-Output kpW3` 和 `kpW3` 在同一行，页面还没打开就失败，未改代码时也失败（7841 行）；不是代码问题，照常计数。R2 里 tokyo-day 有一次 10 s 内没换上（换成 15 s 通过），是页面取主题慢，和这次改动无关，记下未追。
+## 281. 分享页重做、分享列表改表格、分割线可拖（2026-12-15）
+
+用户："keepane share页面是否可以重新设计一下"；看过本地 demo 后"刚刚设计的html的demo，我都接受"；分享列表"用表格方案，改吧"；"web端的左侧边栏和右边的显示预览窗是否可以通过拖动边界调整比例"；"全部做完了一起发版吧"。
+
+改动：
+- 分享页（`share_page.rs`）：按 demo 换成浮起的码头（类型徽章、名字、种类·大小·剩余、Page/Source、ⓘ、Download / Download zip），Markdown 纸张、文字编辑器样式、图片棋盘格舞台铺满、文件夹带图标/类型/大小和表头、一次性/没内容/声音/失效是居中卡片；`prefers-color-scheme: light` 用 keepane 纸色；仍然无脚本，图标是内联 SVG。
+- 服务器：`share -l -J` 多给 `size`、`items`、`from_name`；`GET /api/share/qr`（SVG，只画这个分享自己的链接）；`POST /api/share/again`（`share again`，读写页面才行）；`/api/share/file` 和 qr 共用 `one_share`。
+- 网页分享列表：宽屏 6 列表格（CSS subgrid，表头对齐），手机卡片；缩略图（4 MiB 以内、分享中的图片）、二维码窗口（多个地址可选）、再分享；已结束的行只淡化信息列，操作照常。
+- 分割线：`Divider.tsx` 一个组件用在 pane 列表、频道栏（左）、成员栏、群文件栏（右）；拖动、方向键（Shift ×4）、Home/End、双击/Enter 恢复；每个浏览器 `keepane-w-NAME` 记住，读回时夹到上下限；`aria-valuenow` 取实际宽度。
+- "适配这块屏幕"：原来只听窗口 resize，拖分割线时终端不重新适配——改为 ResizeObserver 看 `#main` 的外框（border-box，滚动条出现不算尺寸变化，避免来回适配）。
+
+定性：
+- 失效页把"This link has ended"说两遍：`ENDED` 原因和标题同一句，旧页面就有。所有"没有内容"页共用 `nothing_page`，在那里统一判断（原因和标题相同就不重复），不在调用处各补。个性问题，边界遗漏。
+- 适配模式只听窗口：共性问题（所有让 `#main` 变宽变窄而窗口不变的情况都漏，分割线只是第一个），结构缺陷，改成看元素自身尺寸。
+
+开发中 review 发现并已修（验收开始前）：适配模式的观察对象原是内容盒（滚动条增减会触发重新适配）；`aria-valuenow` 原取默认宽度（xl 下实际 380 却报 340）。两处都加了测试。
+
+会不会引入新 bug：分享页标记变了（`footer class=strip`、`View it now`），Rust 单测和 e2e 里旧断言全仓搜出 6 处一并改；表格行仍是 `listitem` 带原 aria-label，原有网页测试的定位不变；窄屏（<960）没有分割线，布局和原来一样；未存宽度时列宽仍由原 class 决定。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 机制通路（变异） | 6 处变异各跑对应测试，再恢复、重建（哈希回到 919983757F2E）：M1 适配改回只听窗口；M2 分割线方向写死；M3 qr 不查链接归属；M4 失效页不去重；M5 列表不给 size；M6 二维码静区 3 | 6/6 被抓到（M1 "fewer columns" 超时，M2 群文件宽度超时，M3 `expected 200 to be 404`，M4–M6 各 1 个单测失败）；测试：fmt、clippy 0；Windows lib 947；e2e 分享 6/6；网页全量 65/67；Linux lib 45、e2e 6/6 | 干净（1/3） |
+| R2 | 边界与退化输入 | 存了坏宽度 `abc`、`-5`、`99999`；960 px 下表格截图；空文件夹、无扩展名、图片徽章的单测 | 380/380/640（夹到上限）；960 px 无溢出（一次性标签换行）；lib 150、网页 ui+files+chat 13/13 | 干净（2/3） |
+| R3 | 可复现 + 静态一致 | 网页连建两次；ui+files 连跑两次；Rust e2e 分享连跑两次；clippy；文档写的按键、60vw、4 MiB 对照代码 | 两次哈希都是 919983757F2E；7/7、7/7；6/6、6/6；文档与代码一致。这一轮写了"tsc 0 处"，其实只看了 tsconfig 开着 noUnused，没跑类型检查——作废 | 不计 |
+| R4 | 发版前照 CI 跑 `npm run check` | 它连测试文件一起类型检查（tsconfig.e2e.json），跑测试不查 | 6 处错，都在新写的测试里：`evaluate` 回调返回 `void`（`localStorage.setItem/removeItem`，要返回 JSON 值）4 处；`mouse.move` 传了 `{ steps }`（e2e 的 mouse 只收 x、y）2 处——CI 会挂。改：回调写成 `(…, null)`，拖动改成几个点逐个 move。`npm run check` 0 | 发现问题，重新计 |
+| R5 | 代码正确性（改后全量） | fmt、clippy、Windows lib 全量、网页全量 | 0、0；947；65/67（已知那对，kpW3 同行 2 处） | 干净（1/3） |
+| R6 | 文档对代码 | 发版说明、手册每条说法对代码：`share again` 时长取 `until - created`、保留一次性；手机只显示下载图标（560px 下 `.btn b{display:none}`）；缩略图条件（分享中、图片、≤4 MiB）；行号 `counter-reset`、棋盘 `conic-gradient`；新函数、新测试的文档注释位置 | 说法全对得上；发现新测试插进了 `the_address_nearest_the_machine_it_is_for` 的文档注释和函数之间（注释挂到了新测试上）——挪回（只是注释，照常计数）。share_host 10/10；Linux fmt、clippy 0，lib 45、e2e 6/6 | 干净（2/3） |
+| R7 | 可复现 | `npm run check` + 建两次；ui+files+chat 连跑两次；Rust e2e 分享连跑两次 | check 0/0，哈希都是 919983757F2E；13/13、13/13；6/6、6/6 | 干净（3/3），验收通过 |
+
+网页全量的 2 个失败是已知的本机那对（"copying under a prompt…" 两个变体），report 里 `Write-Output kpW3 … kpW3` 在同一行 2 处；该测试不用适配、分割线和分享（`grep 适配|api/fit` 0 处），未改代码时也失败（7841 行）；不是代码问题，照常计数。
+
+验收后：demo 页 `docs/design/share-redesign-demo.html` 入库前把本机名、Tailscale 名和一个真实分享链接的前缀换成 `laptop` 和假值；开发时加的 QR 单测里原用了一个真实分享的令牌，换成假值（测试数据，单跑通过）。

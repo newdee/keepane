@@ -212,14 +212,24 @@ export function PaneView(props: Props) {
       return;
     }
     fitNow(false);
+    // Its own box resized (the window, or a column beside it dragged
+    // wider): fitted again once it settles. The first call is for the
+    // size just fitted.
     let timer: number | undefined;
-    const onResize = () => {
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) {
+        first = false;
+        return;
+      }
       clearTimeout(timer);
       timer = window.setTimeout(() => fitNow(false), 400);
-    };
-    window.addEventListener("resize", onResize);
+    });
+    // Its outer box: a scrollbar coming or going is not a resize (fitted
+    // again for that, it could come and go again).
+    if (mainRef.current) ro.observe(mainRef.current, { box: "border-box" });
     return () => {
-      window.removeEventListener("resize", onResize);
+      ro.disconnect();
       clearTimeout(timer);
       post(`/api/fit?pane=${q(id)}&off=1`).catch(() => {});
     };

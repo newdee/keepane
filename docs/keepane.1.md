@@ -544,10 +544,22 @@ The page's chat shows a file sent with a line, and its 📎 button the
 channel's group files (`GET /api/chat/group-files?c=ID`, as
 `chat-group-files -J`), each seen, saved or deleted (`POST
 /api/chat/group-file-rm?c=ID&f=FILE`). Its Shares place lists `share -l -J` (`GET
-/api/shares`), live ones first, each group newest first; Show opens a
+/api/shares`), live ones first, each group newest first: on a wide page a
+table (file with its kind and size, state, time left with a bar, downloads,
+the pane it was shared from, what to do), on a phone a card each. Show opens a
 live share's link (its preview page), and one for once or ended is seen
-here (`GET /api/share/file?id=N`, only one `share -l` lists), a share stopped or given more time (`POST
-/api/share/stop?id=N`, `/api/share/extend?id=N&for=TIME`). What a file
+here (`GET /api/share/file?id=N`, only one `share -l` lists; a live picture
+of 4 MiB at most is drawn small in its row from it), a link as a QR code
+(`GET /api/share/qr?id=N&link=URL`, an SVG; only a link of that share), a
+share stopped, given more time or shared again on a new link (`POST
+/api/share/stop?id=N`, `/api/share/extend?id=N&for=TIME`,
+`/api/share/again?id=N`). `share -l -J` gives each share's `size` (a
+file's bytes), `items` (a folder's entries) and `from_name` (its pane's
+name) as they are now. On a wide page the border of the pane list, of
+the channels and of a channel's members and group files is dragged (or
+moved with the arrow keys, Home and End when focused) to make the column
+wider or narrower; a double click or Enter gives its own width back. Each
+browser keeps its widths (`keepane-w-NAME` in its storage). What a file
 is comes from its first bytes (`view=1` on `/api/chat/file`): PNG, JPEG,
 GIF, WebP, PDF, sounds (WAV, MP3, AAC, Ogg, FLAC, M4A) and videos (MP4,
 QuickTime, WebM) whole (up to 50 MiB; a bigger one is saved, not shown), UTF-8 text its first 256 KiB (`X-Keepane-Cut`
@@ -575,8 +587,10 @@ left out (a file that stops reading part of the way, cut there). Every
 download is `application/octet-stream` with `Content-Disposition:
 attachment` and `Content-Security-Policy: sandbox`. A browser (its
 `Accept` naming `text/html`) gets a page first: what the link shares,
-shown by its first bytes, and under it a thin bar with its name and a
-Download button (`?dl=1`); a program gets
+shown by its first bytes, and under it a raised dock with a badge of
+its kind, its name, its kind, size and time left, an ⓘ and a Download
+button (`?dl=1`; Download zip for a folder), its colours keepane's
+paper, light when the browser asks for light; a program gets
 the download as before. The page has no script and loads nothing from
 elsewhere; Markdown is rendered with its HTML shown as text (`?view=source`
 its source), text shown up to 256 KiB, a picture or a PDF sent inline by

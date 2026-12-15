@@ -3,6 +3,7 @@ import { Download, ExternalLink, FileText, Image as Picture, Paperclip, Trash2, 
 import { useCallback, useEffect, useState } from "react";
 import { api, getJson, post, q, saveFile } from "../api";
 import { t } from "../i18n";
+import { Divider, useColumnWidth, widthStyle } from "./Divider";
 import { useFocusInside } from "./Sheets";
 
 // A file shown on the page: a group file of a channel (docs/design/chat.md
@@ -158,6 +159,9 @@ export type GroupFile = {
 
 const isPicture = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
+/** The group files' column on a wide page, its border dragged. */
+const FILES_COLUMN = { name: "group-files", width: 300, min: 220, max: 560 };
+
 /** Beside a channel: its group files, the newest first; one opened shows
  *  over the page, saved from there or its row, deleted from its row. `last` is the
  *  channel's last line: a new one may have brought a file. */
@@ -175,6 +179,7 @@ export function GroupFiles({
   onClose: () => void;
 }) {
   const [files, setFiles] = useState<GroupFile[] | null>(null);
+  const [width, setWidth] = useColumnWidth(FILES_COLUMN);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<GroupFile | null>(null);
   const [dropping, setDropping] = useState<GroupFile | null>(null);
@@ -206,11 +211,14 @@ export function GroupFiles({
     load();
   };
   return (
+    <>
+    {wide ? <Divider column={FILES_COLUMN} side="right" width={width} set={setWidth} label={t("Width of the group files", "群文件栏宽度")} /> : null}
     <aside
       className={
         "thin-scroll min-h-0 overflow-y-auto border-l border-separator bg-background " +
         (wide ? "w-[300px] shrink-0" : "absolute inset-x-0 bottom-0 top-auto z-20 max-h-[60%] rounded-t-3xl border-t shadow-2xl")
       }
+      style={wide ? widthStyle(width) : undefined}
       aria-label={t("Group files", "群文件")}
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
@@ -277,6 +285,7 @@ export function GroupFiles({
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </aside>
+    </>
   );
 }
 
