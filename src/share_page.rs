@@ -132,16 +132,90 @@ pub fn size_text(n: u64) -> String {
     format!("{v:.1} {}", UNITS[unit])
 }
 
-/// The page for a share.
+/// The page's icons (Lucide's, MIT), drawn in the text's colour.
+const ICON_DOWNLOAD: &str =
+    "<path d=\"M12 15V3\"/><path d=\"m7 10 5 5 5-5\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/>";
+const ICON_INFO: &str = "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>";
+const ICON_FOLDER: &str = "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>";
+const ICON_FILE: &str =
+    "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/>";
+const ICON_PICTURE: &str = "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21\"/>";
+const ICON_CODE: &str = "<path d=\"m16 18 6-6-6-6\"/><path d=\"m8 6-6 6 6 6\"/>";
+const ICON_EYE: &str = "<path d=\"M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>";
+const ICON_ONCE: &str =
+    "<path d=\"M12 22c4.4 0 7-3 7-7 0-3-2-6-4-8-.5 2.5-2 4-3.5 4.5C12 9 11 5 8 3c0 4-3 6-3 11 0 4.4 2.6 8 7 8Z\"/>";
+const ICON_UNLINK: &str = "<path d=\"m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71\"/>\
+<path d=\"m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71\"/><path d=\"M8 2v3\"/><path d=\"M2 8h3\"/>\
+<path d=\"M16 22v-3\"/><path d=\"M22 16h-3\"/>";
+const ICON_SOUND: &str =
+    "<path d=\"M9 18V5l12-2v13\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><circle cx=\"18\" cy=\"16\" r=\"3\"/>";
+
+/// An icon, as inline SVG (nothing loaded for it).
+fn icon(paths: &str) -> String {
+    format!(
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" \
+         stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">{paths}</svg>"
+    )
+}
+
+/// A name's extension, in capitals, when it is short enough for a badge
+/// (`MD`, `PDF`, `HTML`); none otherwise.
+fn badge_text(name: &str) -> Option<String> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e)?;
+    (!ext.is_empty() && ext.len() <= 4 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| ext.to_ascii_uppercase())
+}
+
+/// Extensions of program text: a folder's row shows them with the code icon.
+const CODE_EXTS: [&str; 16] =
+    ["rs", "py", "js", "ts", "tsx", "jsx", "go", "c", "h", "cpp", "java", "sh", "ps1", "rb", "toml", "json"];
+/// Extensions of pictures: a folder's row shows them with the picture icon.
+const PICTURE_EXTS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"];
+
+/// A folder entry's kind as a person reads it, by its name: `Markdown`,
+/// `PNG picture`, `ZIP file`; the icon its row has.
+fn entry_kind(e: &Entry) -> (String, &'static str) {
+    if e.dir {
+        return ("Folder".into(), ICON_FOLDER);
+    }
+    let ext = e.name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+    let ext = ext.as_str();
+    let said = match ext {
+        "md" | "markdown" => "Markdown".to_string(),
+        "txt" | "log" => "Text".into(),
+        "html" | "htm" => "Web page".into(),
+        "pdf" => "PDF".into(),
+        "mp3" => "MP3 sound".into(),
+        "wav" => "WAV sound".into(),
+        "mp4" => "MP4 video".into(),
+        "mov" => "QuickTime video".into(),
+        "webm" => "WebM video".into(),
+        _ if PICTURE_EXTS.contains(&ext) => format!("{} picture", ext.to_ascii_uppercase()),
+        _ if !ext.is_empty() && ext.len() <= 5 => format!("{} file", ext.to_ascii_uppercase()),
+        _ => "File".into(),
+    };
+    let mark = if PICTURE_EXTS.contains(&ext) {
+        ICON_PICTURE
+    } else if CODE_EXTS.contains(&ext) {
+        ICON_CODE
+    } else {
+        ICON_FILE
+    };
+    (said, mark)
+}
+
+/// The page for a share: the preview takes the room; what it is, its tabs
+/// and its download sit in one raised dock under it.
 pub fn page(meta: &Meta, preview: &Preview) -> String {
-    let mut sub = vec![esc(&meta.kind), esc(&meta.size)];
+    let mut sub =
+        vec![format!("<span class=first>{}</span>", esc(&meta.kind)), format!("<span>{}</span>", esc(&meta.size))];
     if !meta.left.is_empty() {
-        sub.push(esc(&meta.left));
+        sub.push(format!("<span>{}</span>", esc(&meta.left)));
     }
     if meta.once {
         sub.push("<span class=once>works once</span>".into());
     }
-    let sub: String = sub.iter().map(|s| format!("<span>{s}</span>")).collect();
+    let sub: String = sub.concat();
     let tabs: String = meta
         .tabs
         .iter()
@@ -155,50 +229,78 @@ pub fn page(meta: &Meta, preview: &Preview) -> String {
         })
         .collect();
     let tabs = if tabs.is_empty() { String::new() } else { format!("<nav class=tabs>{tabs}</nav>") };
+    // What it is at a glance: a folder, a picture, else its extension.
+    let folder = meta.kind == "Folder";
+    let badge = if folder {
+        icon(ICON_FOLDER)
+    } else if meta.kind.ends_with("picture") {
+        icon(ICON_PICTURE)
+    } else {
+        badge_text(&meta.name).map(|b| esc(&b)).unwrap_or_else(|| icon(ICON_FILE))
+    };
     // What is good to know but not to look at all the time: behind the ⓘ.
     let banner = meta.banner.as_ref().map(|b| format!("<p class=banner>{}</p>", esc(b))).unwrap_or_default();
     let body = preview_html(preview);
-    // A page, a PDF or a video takes all the room there is, edge to edge.
-    let fill = matches!(preview, Preview::Html { .. } | Preview::Pdf { .. } | Preview::Video { .. });
-    // The preview first and largest; what it is and its download in one
-    // thin bar under it.
+    // A page, a PDF, a video or a picture takes all the room there is; a
+    // card (a link for once, nothing to show, a sound) sits in the middle.
+    let main_class = match preview {
+        Preview::Html { .. } | Preview::Pdf { .. } | Preview::Video { .. } | Preview::Picture { .. } => " class=fill",
+        Preview::Once { .. } | Preview::None { .. } | Preview::Audio { .. } => " class=center",
+        Preview::Folder { entries } if entries.is_empty() => " class=center",
+        _ => "",
+    };
     format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-         <meta name=referrer content=no-referrer><title>{name}</title><style>{STYLE}</style>\
+         <meta name=referrer content=no-referrer><meta name=color-scheme content=\"dark light\"><title>{name}</title><style>{STYLE}</style>\
          <main{main_class}>{body}</main>\
-         <footer class=bar>{tabs}<div class=meta><h1 title=\"{name}\">{name}</h1><p class=sub>{sub}</p></div>\
-         <details class=info><summary aria-label=\"About this link\" title=\"About this link\">i</summary>\
-         <div class=pop>{banner}<p>Shared from keepane · this link shows only what was shared</p></div></details>\
-         <a class=btn href=\"{download}\" download>Download</a></footer></html>",
+         <footer class=strip><div class=dock><span class=badge aria-hidden=true>{badge}</span>\
+         <div class=meta><h1 title=\"{name}\">{name}</h1><p class=sub>{sub}</p></div>{tabs}\
+         <details class=info><summary aria-label=\"About this link\" title=\"About this link\">{info}</summary>\
+         <div class=pop><p class=mark><i>k_</i> Shared from keepane</p>{banner}<p>This link shows only what was shared.</p></div></details>\
+         <a class=btn href=\"{download}\" download aria-label=\"{label}\">{dl}<b>{label}</b></a></div></footer></html>",
         name = esc(&meta.name),
         download = esc(&meta.download),
-        main_class = if fill { " class=fill" } else { "" },
+        info = icon(ICON_INFO),
+        dl = icon(ICON_DOWNLOAD),
+        label = if folder { "Download zip" } else { "Download" },
     )
 }
 
 /// The page for a link that no longer shares anything.
 pub fn ended_page(why: &str) -> String {
-    nothing_page("Share ended", "This link has ended", why, "Ask whoever shared it for a new link.")
+    nothing_page("Share ended", ICON_UNLINK, "This link has ended", why, "Ask whoever shared it for a new link.")
 }
 
 /// The page for a live link whose file is not there now (moved, a drive
 /// not there): it comes back with it.
 pub fn away_page(why: &str) -> String {
-    nothing_page("Not here now", "Not here right now", why, "It comes back when the file does: try again later.")
+    nothing_page(
+        "Not here now",
+        ICON_FILE,
+        "Not here right now",
+        why,
+        "It comes back when the file does: try again later.",
+    )
 }
 
 /// The page for a file or folder not in what a live link shares (`?f=`).
 pub fn missing_page(why: &str) -> String {
-    nothing_page("No such file", "No such file here", why, "Go back to the list of what is shared.")
+    nothing_page("No such file", ICON_FILE, "No such file here", why, "Go back to the list of what is shared.")
 }
 
-fn nothing_page(title: &str, heading: &str, why: &str, then: &str) -> String {
+/// A page with nothing to show: a card in the middle that says why and what
+/// to do, and where the link came from.
+fn nothing_page(title: &str, mark: &str, heading: &str, why: &str, then: &str) -> String {
+    // The reason, unless it says what the heading says (`this link has ended`).
+    let why = if why.trim().eq_ignore_ascii_case(heading) { String::new() } else { format!("<p>{}</p>", esc(why)) };
     format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-         <title>{}</title><style>{STYLE}</style><main class=ended><h1>{}</h1><p>{}</p><p>{}</p></main></html>",
+         <meta name=color-scheme content=\"dark light\"><title>{}</title><style>{STYLE}</style>\
+         <main class=center><div class=\"card ended\"><div class=\"ico gone\">{}</div><h1>{}</h1>{why}<p>{}</p>\
+         <div class=by><i>k_</i> Shared with keepane</div></div></main></html>",
         esc(title),
+        icon(mark),
         esc(heading),
-        esc(why),
         esc(then)
     )
 }
@@ -221,106 +323,183 @@ fn preview_html(p: &Preview) -> String {
             let lines: String = text.lines().map(|l| format!("<span>{}</span>", esc(l))).collect();
             format!("<pre class=text>{lines}</pre>{}", cut_note(*cut))
         }
-        Preview::Picture { src } => format!("<div class=picture><img src=\"{}\" alt=\"\"></div>", esc(src)),
+        Preview::Picture { src } => format!("<div class=stage><img src=\"{}\" alt=\"\" class=pic></div>", esc(src)),
         Preview::Pdf { src } => format!("<iframe class=pdf src=\"{}\" title=PDF></iframe>", esc(src)),
-        Preview::Audio { src } => format!("<audio class=audio controls preload=metadata src=\"{}\"></audio>", esc(src)),
+        Preview::Audio { src } => format!(
+            "<div class=card><div class=ico>{}</div><audio class=audio controls preload=metadata src=\"{}\"></audio></div>",
+            icon(ICON_SOUND),
+            esc(src)
+        ),
         Preview::Video { src } => {
             format!("<video class=video controls preload=metadata playsinline src=\"{}\"></video>", esc(src))
         }
         Preview::Html { src } => {
             format!("<iframe class=html sandbox=allow-scripts src=\"{}\" title=\"The shared page\"></iframe>", esc(src))
         }
+        Preview::Folder { entries } if entries.is_empty() => {
+            format!(
+                "<div class=card><div class=ico>{}</div><p class=none>This folder is empty.</p></div>",
+                icon(ICON_FOLDER)
+            )
+        }
         Preview::Folder { entries } => {
             let rows: String = entries
                 .iter()
                 .map(|e| {
+                    let (kind, mark) = entry_kind(e);
                     let size = if e.dir { String::new() } else { size_text(e.size) };
                     format!(
-                        "<li><a href=\"{}\"><span class=n>{}{}</span><span class=s>{}</span></a></li>",
+                        "<a href=\"{}\"{}>{}<span class=n>{}{}</span><span class=k>{}</span><span class=s>{}</span></a>",
                         esc(&e.href),
+                        if e.dir { " class=dir" } else { "" },
+                        icon(mark),
                         esc(&e.name),
                         if e.dir { "/" } else { "" },
+                        esc(&kind),
                         size
                     )
                 })
                 .collect();
-            if rows.is_empty() {
-                "<p class=none>This folder is empty.</p>".into()
-            } else {
-                format!("<ul class=folder>{rows}</ul><p class=note>Open a file to see it here.</p>")
-            }
+            let total: u64 = entries.iter().filter(|e| !e.dir).map(|e| e.size).sum();
+            let n = entries.len();
+            format!(
+                "<nav class=folder aria-label=\"What the folder holds\"><header><span>{n} item{}</span><span>{}</span></header>{rows}</nav>",
+                if n == 1 { "" } else { "s" },
+                size_text(total)
+            )
         }
-        Preview::None { why } => format!("<p class=none>{}</p>", esc(why)),
+        Preview::None { why } => {
+            format!("<div class=card><div class=ico>{}</div><p class=none>{}</p></div>", icon(ICON_FILE), esc(why))
+        }
         Preview::Once { view, can_view } => {
             let ask = if *can_view {
-                format!("<p><a class=btn2 href=\"{}\">View</a></p>", esc(view))
+                format!(
+                    "<a class=go href=\"{}\">{}View it now</a><p class=small>Not ready? Leave this page; nothing is used up yet.</p>",
+                    esc(view),
+                    icon(ICON_EYE)
+                )
             } else {
                 "<p>This kind of file is not shown on a link for once: download it to open it.</p>".into()
             };
             format!(
-                "<div class=none><p><b>This link works once.</b></p>\
-                 <p>Viewing or downloading it ends the link for everyone.</p>{ask}</div>"
+                "<div class=card><div class=\"ico warn\">{}</div><h1>This link works once</h1>\
+                 <p>Viewing or downloading it ends the link for everyone.</p>{ask}</div>",
+                icon(ICON_ONCE)
             )
         }
     }
 }
 
-/// The page's look: keepane's paper-dark colours; the preview takes the
-/// screen, what it is and its download a thin bar under it.
+/// The page's look: keepane's paper colours (dark; a light paper when the
+/// browser asks for light); the preview takes the screen, a sheet for what
+/// is read, a stage for a picture; what it is and its download a raised
+/// dock under it.
 const STYLE: &str = "\
-:root{--paper:#1c1b19;--bar:#262420;--line:#3a3732;--ink:#cecabe;--faint:#8a857a;--pick:#3f2624;--accent:#dd625e;--warn:#d9a441}\
+:root{--paper:#1c1b19;--sheet:#242320;--raise:#2c2a27;--line:#3a3732;--hair:rgba(255,255,255,.07);\
+--ink:#e6e1d5;--soft:#b5ae9f;--faint:#858073;--accent:#dd625e;--accent-ink:#1c1b19;--tint:rgba(221,98,94,.14);\
+--warn:#e0ae4f;--warn-tint:rgba(224,174,79,.13);--shadow:0 14px 34px -14px rgba(0,0,0,.7),0 2px 8px rgba(0,0,0,.28);\
+--serif:'Iowan Old Style','Palatino Linotype','Songti SC','STSong','Noto Serif SC',Georgia,serif;\
+--mono:ui-monospace,'Cascadia Code','SF Mono',Consolas,'Liberation Mono',monospace}\
+@media (prefers-color-scheme:light){:root{--paper:#f2ebdc;--sheet:#fbf8f0;--raise:#fffdf8;--line:#e1d6be;--hair:rgba(60,40,10,.09);\
+--ink:#2a2622;--soft:#5f584d;--faint:#8d8576;--accent:#a53736;--accent-ink:#fff;--tint:rgba(165,55,54,.1);\
+--warn:#94620c;--warn-tint:rgba(148,98,12,.1);--shadow:0 14px 30px -16px rgba(80,55,20,.35),0 1px 3px rgba(80,55,20,.12)}}\
 *{box-sizing:border-box}\
-html{background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}\
+html{background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}\
 body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh}\
-main{flex:1;min-height:0;overflow:auto;padding:16px 20px 28px}\
+main{flex:1;min-height:0;overflow:auto;padding:36px 28px 18px}\
 main.fill{padding:0;overflow:hidden}\
-.bar{flex:none;position:relative;display:flex;align-items:center;gap:10px;padding:5px 10px 5px 14px;padding-bottom:calc(5px + env(safe-area-inset-bottom));background:var(--bar);border-top:1px solid var(--line)}\
-.meta{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px}\
-h1{font-size:13px;font-weight:600;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
-.sub{margin:0;color:var(--faint);font-size:12px;display:flex;gap:8px;white-space:nowrap}\
-@media (max-width:560px){.sub>span:not(:has(.once)){display:none}}\
-.once{color:var(--warn)}\
-.btn,.btn2{display:inline-block;border-radius:8px;padding:8px 16px;font-weight:600;text-decoration:none}\
-.btn{flex:none;background:var(--accent);color:#1c1b19;padding:4px 12px;border-radius:6px;font-size:12.5px}\
-.btn2{border:1px solid var(--accent);color:var(--ink)}\
-.btn:focus-visible,.btn2:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}\
-.tabs{flex:none;display:flex;gap:2px;padding:2px;border-radius:7px;background:var(--paper)}\
-.tabs a{color:var(--faint);text-decoration:none;padding:2px 9px;border-radius:5px;font-size:12px}\
-.tabs a.on{color:var(--ink);background:var(--line)}\
+main.center{display:grid;place-items:center}\
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}\
+svg{display:block}\
+.strip{flex:none;display:flex;justify-content:center;padding:8px 12px 12px;padding-bottom:calc(12px + env(safe-area-inset-bottom))}\
+.dock{position:relative;width:min(780px,100%);display:flex;align-items:center;gap:10px;padding:6px 6px 6px 7px;border-radius:14px;background:var(--raise);border:1px solid var(--hair);box-shadow:var(--shadow)}\
+.badge{flex:none;width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--tint);color:var(--accent);font:700 9.5px/1 var(--mono);letter-spacing:.04em}\
+.badge svg{width:17px;height:17px}\
+.meta{flex:1;min-width:0;line-height:1.25}\
+.meta h1{margin:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
+.sub{margin:2px 0 0;font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
+.sub span+span::before{content:'\\00b7';margin:0 6px;opacity:.7}\
+.once{color:var(--warn);font-weight:600}\
+.tabs{flex:none;display:flex;padding:3px;gap:2px;border-radius:10px;background:var(--paper);border:1px solid var(--hair)}\
+.tabs a{padding:3px 11px;border-radius:7px;font-size:12px;color:var(--faint);text-decoration:none}\
+.tabs a.on{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.25)}\
 .info{flex:none}\
-.info summary{list-style:none;cursor:pointer;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);color:var(--faint);display:grid;place-items:center;font:italic 600 12px/1 Georgia,serif}\
+.info summary{list-style:none;width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--faint);cursor:pointer}\
 .info summary::-webkit-details-marker{display:none}\
-.info[open] summary{color:var(--ink);border-color:var(--faint)}\
-.pop{position:absolute;right:10px;bottom:calc(100% + 6px);z-index:2;max-width:min(420px,calc(100vw - 20px));padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bar);color:var(--faint);font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.45)}\
-.pop p{margin:0}.pop p+p{margin-top:6px}\
+.info summary:hover,.info[open] summary{background:var(--tint);color:var(--accent)}\
+.info summary svg{width:17px;height:17px}\
+.pop{position:absolute;right:0;bottom:calc(100% + 10px);z-index:2;width:min(380px,100%);padding:14px 16px;border-radius:12px;background:var(--raise);border:1px solid var(--hair);box-shadow:var(--shadow);font-size:12.5px;color:var(--soft)}\
+.pop p{margin:0}.pop p+p{margin-top:8px}\
+.pop .mark{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:600}\
+.mark i,.by i{font:700 10.5px/1 var(--mono);font-style:normal;color:var(--accent-ink);background:var(--accent);border-radius:5px;padding:3px 4px}\
 .banner{color:var(--ink)}\
-.md{max-width:780px;margin:0 auto;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:20px 28px;overflow-wrap:anywhere}\
-.md a{color:var(--accent)}\
-.md code{font-family:ui-monospace,Consolas,monospace;background:var(--paper);padding:1px 5px;border-radius:4px}\
-.md pre{background:var(--paper);padding:12px;border-radius:8px;overflow:auto}\
-.md pre code{padding:0}\
-.md table{border-collapse:collapse}.md td,.md th{border:1px solid var(--line);padding:4px 10px}\
-.md blockquote{margin:0;padding-left:12px;border-left:3px solid var(--accent);color:var(--faint)}\
+.btn{flex:none;display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px 0 11px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:600;text-decoration:none}\
+.btn svg{width:16px;height:16px}\
+.btn:hover{filter:brightness(1.07)}\
+.md{max-width:760px;margin:0 auto;padding:46px 60px 50px;border-radius:16px;background:var(--sheet);border:1px solid var(--hair);box-shadow:var(--shadow);overflow-wrap:anywhere}\
+.md h1,.md h2,.md h3{font-family:var(--serif);font-weight:600;letter-spacing:-.01em;line-height:1.2}\
+.md h1{font-size:34px;margin:0 0 14px}\
+.md h2{font-size:21px;margin:30px 0 8px;padding-top:18px;border-top:1px solid var(--line)}\
+.md h3{font-size:17px;margin:22px 0 6px}\
+.md p,.md ul,.md ol{margin:0 0 12px;color:var(--soft)}\
+.md h1+p{font-size:17px;color:var(--ink)}\
+.md a{color:var(--accent);text-underline-offset:3px}\
+.md code{font:13px var(--mono);background:var(--paper);padding:2px 6px;border-radius:5px;color:var(--ink)}\
+.md pre{background:var(--paper);border:1px solid var(--hair);padding:14px 16px;border-radius:10px;font:13px/1.6 var(--mono);margin:0 0 14px;overflow:auto}\
+.md pre code{padding:0;background:none}\
+.md blockquote{margin:16px 0;padding:6px 16px;border-left:3px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0}\
+.md blockquote p{margin:6px 0}\
+.md table{border-collapse:collapse;width:100%;font-size:13.5px;margin:6px 0 14px}\
+.md th{text-align:left;color:var(--faint);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.05em}\
+.md th,.md td{padding:8px 10px;border-bottom:1px solid var(--line)}\
 .md img{max-width:100%}\
-pre.text{font:12.5px/1.55 ui-monospace,Consolas,monospace;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:12px 0;margin:0;overflow:auto;counter-reset:ln}\
-pre.text span{display:block;padding-right:14px;white-space:pre}\
-pre.text span::before{counter-increment:ln;content:counter(ln);display:inline-block;width:48px;padding-right:12px;text-align:right;color:var(--faint);user-select:none}\
-.picture{display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;padding:12px;background:repeating-conic-gradient(#222 0 25%,#2a2a2a 0 50%) 50%/20px 20px}\
-.picture img{max-width:100%;height:auto}\
+.md hr{border:0;border-top:1px solid var(--line);margin:24px 0}\
+pre.text{max-width:1040px;margin:0 auto;border-radius:14px;background:var(--sheet);border:1px solid var(--hair);box-shadow:var(--shadow);font:13px/1.65 var(--mono);padding:14px 0;overflow:auto;counter-reset:ln}\
+pre.text span{display:block;white-space:pre;padding-right:20px}\
+pre.text span::before{counter-increment:ln;content:counter(ln);display:inline-block;width:56px;padding-right:18px;text-align:right;color:var(--faint);opacity:.6;user-select:none}\
+pre.text span:hover{background:var(--tint)}\
+.stage{height:100%;display:grid;place-items:center;padding:28px;overflow:auto;background:var(--paper) repeating-conic-gradient(var(--hair) 0 25%,transparent 0 50%) 50%/22px 22px}\
+.stage .pic{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 30px 70px -30px rgba(0,0,0,.8),0 0 0 1px var(--hair)}\
 iframe{display:block;width:100%;height:100%;border:0}\
 iframe.html{background:#fff}\
-audio.audio{display:block;width:100%}\
+audio.audio{display:block;width:100%;margin-top:4px}\
 video.video{display:block;width:100%;height:100%;object-fit:contain;background:#000}\
-.folder{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}\
-.folder li+li{border-top:1px solid var(--line)}\
-.folder a{display:flex;justify-content:space-between;gap:12px;padding:9px 14px;color:var(--ink);text-decoration:none}\
-.folder a:hover{background:var(--pick)}\
-.folder .s{color:var(--faint);font-variant-numeric:tabular-nums}\
-.note{color:var(--faint);font-size:12.5px}\
-.none{text-align:center;padding:60px 20px;border:1px dashed var(--line);border-radius:10px;color:var(--faint)}\
-.none b{color:var(--ink)}\
-.ended{max-width:480px;margin:80px auto;text-align:center;color:var(--faint)}\
-.ended h1{color:var(--ink);white-space:normal}\
+.folder{display:block;max-width:860px;margin:0 auto;border-radius:14px;background:var(--sheet);border:1px solid var(--hair);box-shadow:var(--shadow);overflow:hidden}\
+.folder header{display:flex;justify-content:space-between;padding:12px 18px;font-size:12px;color:var(--faint);border-bottom:1px solid var(--line);letter-spacing:.05em;text-transform:uppercase}\
+.folder a{display:grid;grid-template-columns:22px minmax(0,1fr) 140px 80px;gap:12px;align-items:center;padding:10px 18px;color:var(--ink);text-decoration:none;font-size:14px}\
+.folder a+a{border-top:1px solid var(--hair)}\
+.folder a:hover{background:var(--tint)}\
+.folder svg{width:18px;height:18px;color:var(--faint)}\
+.folder .dir svg{color:var(--accent)}\
+.folder .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
+.folder .k,.folder .s{font-size:12.5px;color:var(--faint)}\
+.folder .s{text-align:right;font-variant-numeric:tabular-nums}\
+.note{max-width:760px;margin:12px auto 0;text-align:center;color:var(--faint);font-size:12.5px}\
+.card{width:min(440px,100%);text-align:center;padding:40px 34px 34px;border-radius:18px;background:var(--sheet);border:1px solid var(--hair);box-shadow:var(--shadow)}\
+.card .ico{width:56px;height:56px;margin:0 auto 18px;border-radius:16px;display:grid;place-items:center;background:var(--tint);color:var(--accent)}\
+.card .ico.warn{background:var(--warn-tint);color:var(--warn)}\
+.card .ico svg{width:26px;height:26px}\
+.card h1{margin:0 0 8px;font:600 22px/1.25 var(--serif)}\
+.card p{margin:0 0 8px;color:var(--soft);font-size:14px}\
+.card .go{margin-top:20px;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 20px;border-radius:11px;background:var(--accent);color:var(--accent-ink);font-weight:600;text-decoration:none;font-size:14px}\
+.card .go svg{width:17px;height:17px}\
+.card .small{margin-top:12px;font-size:12px;color:var(--faint)}\
+.card .by{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--faint);display:flex;justify-content:center;align-items:center;gap:7px}\
+@media (max-width:560px){\
+main{padding:14px 12px 8px}\
+.strip{padding:6px 8px 10px;padding-bottom:calc(10px + env(safe-area-inset-bottom))}\
+.dock{gap:7px;padding:5px;border-radius:13px}\
+.sub span:not(.first):not(.once){display:none}\
+.btn{width:34px;padding:0;justify-content:center}\
+.btn b{display:none}\
+.tabs a{padding:3px 7px}\
+.md{padding:26px 20px;border-radius:12px}\
+.md h1{font-size:26px}\
+.folder a{grid-template-columns:20px minmax(0,1fr) 64px}\
+.folder .k{display:none}\
+pre.text span::before{width:34px;padding-right:10px}\
+.card{padding:30px 22px 26px}\
+}\
 ";
 
 #[cfg(test)]
@@ -341,7 +520,7 @@ mod tests {
     }
 
     /// The preview first, from the top; what it is, its tabs and its
-    /// download in one bar under it; what is good to know behind the ⓘ. A
+    /// download in one dock under it; what is good to know behind the ⓘ. A
     /// page fills the room edge to edge, a text does not.
     #[test]
     fn the_preview_comes_first_and_the_rest_is_a_bar_under_it() {
@@ -349,11 +528,14 @@ mod tests {
         m.banner = Some("Shown in a sandbox".into());
         let html = page(&m, &Preview::Html { src: "?raw=1".into() });
         let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("no {s} in {html}"));
-        assert!(at("<main class=fill>") < at("<footer class=bar>"), "{html}");
-        for in_bar in
-            ["<nav class=tabs>", "<h1 title=\"a&lt;b&gt;&quot;c&quot;.md\">", "<details class=info>", ">Download</a>"]
-        {
-            assert!(at(in_bar) > at("<footer class=bar>"), "{in_bar} in the bar");
+        assert!(at("<main class=fill>") < at("<footer class=strip>"), "{html}");
+        for in_bar in [
+            "<nav class=tabs>",
+            "<h1 title=\"a&lt;b&gt;&quot;c&quot;.md\">",
+            "<details class=info>",
+            "<b>Download</b></a>",
+        ] {
+            assert!(at(in_bar) > at("<footer class=strip>"), "{in_bar} in the dock");
         }
         assert!(at("<p class=banner>Shown in a sandbox</p>") > at("<details class=info>"), "the banner behind the ⓘ");
         assert_eq!(html.matches("<header").count(), 0, "nothing above the preview");
@@ -421,9 +603,74 @@ mod tests {
     fn a_link_for_once_asks_first() {
         let m = Meta { once: true, ..meta() };
         let asks = page(&m, &Preview::Once { view: "?view=1".into(), can_view: true });
-        assert!(asks.contains("works once") && asks.contains("href=\"?view=1\">View</a>"), "{asks}");
+        assert!(
+            asks.contains("works once") && asks.contains("href=\"?view=1\">") && asks.contains("View it now</a>"),
+            "{asks}"
+        );
         let cannot = page(&m, &Preview::Once { view: "?view=1".into(), can_view: false });
-        assert!(!cannot.contains(">View</a>") && cannot.contains("download it to open it"), "{cannot}");
+        assert!(!cannot.contains("View it now") && cannot.contains("download it to open it"), "{cannot}");
+    }
+
+    /// A folder: a header with how many and how big, then a row each with
+    /// its icon and kind; folders marked as such; its download is a zip.
+    #[test]
+    fn a_folder_lists_its_entries_with_their_kinds() {
+        let e = |name: &str, dir: bool, size: u64| Entry { name: name.into(), dir, size, href: format!("?f={name}") };
+        let entries =
+            vec![e("shots", true, 0), e("README.md", false, 4_200), e("a.png", false, 1_000), e("x.rs", false, 800)];
+        let m =
+            Meta { name: "release".into(), kind: "Folder".into(), size: "4 items".into(), tabs: Vec::new(), ..meta() };
+        let html = page(&m, &Preview::Folder { entries });
+        assert!(html.contains("<header><span>4 items</span><span>6.0 KB</span></header>"), "{html}");
+        assert!(
+            html.contains("<a href=\"?f=shots\" class=dir>")
+                && html.contains("shots/</span><span class=k>Folder</span>"),
+            "{html}"
+        );
+        for kind in
+            ["<span class=k>Markdown</span>", "<span class=k>PNG picture</span>", "<span class=k>RS file</span>"]
+        {
+            assert!(html.contains(kind), "{kind}: {html}");
+        }
+        assert!(html.contains("<b>Download zip</b>"), "{html}");
+        let empty = page(&m, &Preview::Folder { entries: Vec::new() });
+        assert!(empty.contains("<main class=center>") && empty.contains("This folder is empty."), "{empty}");
+    }
+
+    /// The badge says what it is: a short extension in capitals, a picture's
+    /// or a folder's icon, a file's icon when the name says nothing.
+    #[test]
+    fn the_badge_says_what_it_is() {
+        assert_eq!(badge_text("notes.md"), Some("MD".into()));
+        assert_eq!(badge_text("page.html"), Some("HTML".into()));
+        assert_eq!(badge_text("archive.tar.gz"), Some("GZ".into()));
+        assert_eq!((badge_text("Makefile"), badge_text("a.markdown"), badge_text("a.<b>")), (None, None, None));
+        let badge = |m: &Meta| {
+            let html = page(m, &Preview::None { why: "x".into() });
+            let at = html.find("<span class=badge").unwrap();
+            html[at..at + html[at..].find("</span>").unwrap()].to_string()
+        };
+        assert!(badge(&meta()).ends_with(">MD"), "{}", badge(&meta()));
+        let pic = Meta { name: "a.png".into(), kind: "PNG picture".into(), ..meta() };
+        assert!(badge(&pic).contains("<svg") && badge(&pic).contains("<rect"), "a picture's icon");
+        let bare = Meta { name: "Makefile".into(), kind: "Text".into(), ..meta() };
+        assert!(badge(&bare).contains("<svg"), "a file's icon");
+    }
+
+    /// A link with nothing to show is a card: why, what to do, and that it
+    /// came from keepane; no dock, nothing to download. The page has a light
+    /// paper for a browser that asks for light.
+    #[test]
+    fn an_ended_link_is_a_card_with_no_download() {
+        for html in [ended_page("It was stopped."), away_page("Moved."), missing_page("No f.")] {
+            assert!(html.contains("<main class=center><div class=\"card ended\">"), "{html}");
+            assert!(html.contains("Shared with keepane") && !html.contains("download"), "{html}");
+        }
+        assert!(ended_page("<x>").contains("<p>&lt;x&gt;</p>"), "escaped");
+        // The reason that says what the heading says is not said twice.
+        let ended = ended_page(crate::share::ENDED);
+        assert_eq!(ended.to_lowercase().matches("this link has ended").count(), 1, "the heading only");
+        assert!(STYLE.contains("@media (prefers-color-scheme:light)") && STYLE.contains("@media (max-width:560px)"));
     }
 
     #[test]

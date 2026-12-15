@@ -1073,7 +1073,7 @@ async fn a_shared_sound_or_video_plays_in_its_page() {
     // For once: no player (it would end the link as it plays); said so.
     let once = share(&["once.mp3", "--once"]).await;
     let (_, _, gate) = page(&once).await;
-    assert!(!gate.contains("<audio") && !gate.contains("?view=1\">View</a>"), "nothing to view: {gate}");
+    assert!(!gate.contains("<audio") && !gate.contains("View it now"), "nothing to view: {gate}");
     let (_, _, viewed) = page(&format!("{once}?view=1")).await;
     assert!(!viewed.contains("<audio"), "{viewed}");
     h.cli(&["kill-server"]).await;
@@ -7076,7 +7076,10 @@ async fn a_browser_sees_what_is_shared_and_chooses_to_download() {
     // Once: asks first; its one view shows it and ends it.
     let once = share(&["secret.txt", "--once"]).await;
     let (_, _, gate) = page(&once).await;
-    assert!(gate.contains("works once") && gate.contains("href=\"?view=1\">View</a>"), "{gate}");
+    assert!(
+        gate.contains("works once") && gate.contains("href=\"?view=1\">") && gate.contains("View it now</a>"),
+        "{gate}"
+    );
     assert!(!gate.contains("the once text"), "nothing of it before the view: {gate}");
     assert_eq!(page(&once).await.0, 200, "asking is not using it");
     assert_eq!(fetch(&format!("{once}?raw=1"), "GET", "").await.0, 404, "no picture or frame of its own");

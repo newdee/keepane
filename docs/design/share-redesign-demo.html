@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keepane share 页面 · 重设计 demo</title>
+<style>
+/* ── Demo chrome (not part of the share page) ─────────────────────────── */
+* { box-sizing: border-box; }
+html { background: #111110; color: #e9e5da; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+body { margin: 0; padding: 40px 32px 80px; }
+.demo-head { max-width: 1310px; margin: 0 auto 28px; }
+.demo-head h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.01em; }
+.demo-head p { margin: 4px 0; color: #a8a293; }
+.demo-head ul { margin: 12px 0 0; padding-left: 20px; color: #cfc9bb; }
+.demo-head li { margin: 3px 0; }
+.demo-head b { color: #fff; }
+.modes { display: flex; gap: 8px; margin: 18px 0 0; }
+.modes input { position: absolute; opacity: 0; pointer-events: none; }
+.modes label { padding: 6px 14px; border-radius: 999px; border: 1px solid #3a3732; color: #a8a293; cursor: pointer; font-size: 13px; }
+body:has(#m-dark:checked) label[for=m-dark], body:has(#m-light:checked) label[for=m-light] { background: #dd625e; border-color: #dd625e; color: #1c1b19; font-weight: 600; }
+.state { max-width: 1310px; margin: 0 auto 34px; }
+.state > h2 { font-size: 15px; margin: 0 0 4px; color: #fff; }
+.state > h2 small { font-weight: 400; color: #8f897c; margin-left: 8px; font-size: 13px; }
+.state p.why { margin: 0 0 12px; color: #a8a293; font-size: 13.5px; }
+.row { display: flex; gap: 22px; align-items: flex-start; flex-wrap: wrap; }
+.frame { flex: none; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px #33312c, 0 24px 60px -30px #000; background: #000; }
+.frame.desk { width: 640px; height: 390px; }
+.frame.phone { width: 195px; height: 390px; border-radius: 22px; }
+.screen { transform: scale(.5); transform-origin: 0 0; container-type: inline-size; }
+.desk .screen { width: 1280px; height: 780px; }
+.phone .screen { width: 390px; height: 780px; }
+.cap { font-size: 12px; color: #8f897c; margin: 6px 2px 0; }
+.versus { display: flex; gap: 22px; flex-wrap: wrap; }
+.versus > div { flex: none; }
+
+/* ── The share page, new (scoped to .kp; on the real page this is <body>) ── */
+.kp {
+  --paper: #1c1b19; --sheet: #242320; --raise: #2c2a27; --line: #3a3732; --hair: rgba(255,255,255,.07);
+  --ink: #e6e1d5; --soft: #b5ae9f; --faint: #858073; --accent: #dd625e; --accent-ink: #1c1b19;
+  --tint: rgba(221,98,94,.14); --warn: #e0ae4f; --warn-tint: rgba(224,174,79,.13);
+  --shadow: 0 14px 34px -14px rgba(0,0,0,.7), 0 2px 8px rgba(0,0,0,.28);
+  --serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, "Liberation Mono", monospace;
+  height: 100%; display: flex; flex-direction: column; background: var(--paper); color: var(--ink);
+  font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#m-light:checked ~ .state .kp {
+  --paper: #f2ebdc; --sheet: #fbf8f0; --raise: #fffdf8; --line: #e1d6be; --hair: rgba(60,40,10,.09);
+  --ink: #2a2622; --soft: #5f584d; --faint: #8d8576; --accent: #a53736; --accent-ink: #fff;
+  --tint: rgba(165,55,54,.1); --warn: #94620c; --warn-tint: rgba(148,98,12,.1);
+  --shadow: 0 14px 30px -16px rgba(80,55,20,.35), 0 1px 3px rgba(80,55,20,.12);
+}
+.kp main { flex: 1; min-height: 0; overflow: auto; padding: 36px 28px 18px; }
+.kp main.fill { padding: 0; overflow: hidden; }
+.kp main.center { display: grid; place-items: center; }
+
+/* The dock: what it is, and its download, in one raised strip under it. */
+.kp .strip { flex: none; display: flex; justify-content: center; padding: 8px 12px 12px; background: var(--paper); }
+.kp .dock { width: min(780px, 100%); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 7px;
+  border-radius: 14px; background: var(--raise); border: 1px solid var(--hair); box-shadow: var(--shadow); position: relative; }
+.kp .badge { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--tint); color: var(--accent); font: 700 9.5px/1 var(--mono); letter-spacing: .04em; }
+.kp .badge svg { width: 17px; height: 17px; }
+.kp .meta { flex: 1; min-width: 0; line-height: 1.25; }
+.kp .meta h1 { margin: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kp .sub { margin: 2px 0 0; font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kp .sub span + span::before { content: "·"; margin: 0 6px; opacity: .7; }
+.kp .once { color: var(--warn); font-weight: 600; }
+.kp .tabs { flex: none; display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--paper); border: 1px solid var(--hair); }
+.kp .tabs a { padding: 3px 11px; border-radius: 7px; font-size: 12px; color: var(--faint); text-decoration: none; }
+.kp .tabs a.on { background: var(--raise); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.kp .info { flex: none; }
+.kp .info summary { list-style: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--faint); cursor: pointer; }
+.kp .info summary::-webkit-details-marker { display: none; }
+.kp .info summary:hover, .kp .info[open] summary { background: var(--tint); color: var(--accent); }
+.kp .info summary svg { width: 17px; height: 17px; }
+.kp .pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: min(380px, 100%); padding: 14px 16px; border-radius: 12px;
+  background: var(--raise); border: 1px solid var(--hair); box-shadow: var(--shadow); font-size: 12.5px; color: var(--soft); }
+.kp .pop p { margin: 0; } .kp .pop p + p { margin-top: 8px; }
+.kp .pop .mark { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }
+.kp .pop .mark i { font: 700 11px/1 var(--mono); color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 3px 4px; font-style: normal; }
+.kp .btn { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px 0 11px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; text-decoration: none; }
+.kp .btn svg { width: 16px; height: 16px; }
+.kp .btn:hover { filter: brightness(1.07); }
+
+/* Markdown: a sheet to read. */
+.kp .md { max-width: 760px; margin: 0 auto; padding: 46px 60px 50px; border-radius: 16px; background: var(--sheet); border: 1px solid var(--hair); box-shadow: var(--shadow); }
+.kp .md h1, .kp .md h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -.01em; }
+.kp .md h1 { font-size: 34px; line-height: 1.15; margin: 0 0 14px; }
+.kp .md h2 { font-size: 21px; margin: 30px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.kp .md p { margin: 0 0 12px; color: var(--soft); }
+.kp .md p.lead { font-size: 17px; color: var(--ink); }
+.kp .md a { color: var(--accent); text-underline-offset: 3px; }
+.kp .md code { font: 13px var(--mono); background: var(--paper); padding: 2px 6px; border-radius: 5px; color: var(--ink); }
+.kp .md pre { background: var(--paper); border: 1px solid var(--hair); padding: 14px 16px; border-radius: 10px; font: 13px/1.6 var(--mono); margin: 0 0 14px; overflow: auto; }
+.kp .md blockquote { margin: 16px 0; padding: 6px 16px; border-left: 3px solid var(--accent); color: var(--soft); background: var(--tint); border-radius: 0 8px 8px 0; }
+.kp .md ul { margin: 0 0 12px; padding-left: 22px; color: var(--soft); }
+.kp .md table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin: 6px 0 14px; }
+.kp .md th { text-align: left; color: var(--faint); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.kp .md th, .kp .md td { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+
+/* Text and code: an editor's sheet, lines numbered. */
+.kp .code { max-width: 1040px; margin: 0 auto; border-radius: 14px; background: var(--sheet); border: 1px solid var(--hair); box-shadow: var(--shadow);
+  font: 13px/1.65 var(--mono); padding: 14px 0; overflow: auto; counter-reset: ln; }
+.kp .code span { display: block; white-space: pre; padding-right: 20px; }
+.kp .code span::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 56px; padding-right: 18px; text-align: right; color: var(--faint); opacity: .6; }
+.kp .code span:hover { background: var(--tint); }
+.kp .code i { font-style: normal; } .kp .code .k { color: var(--accent); } .kp .code .s { color: #8fb573; } .kp .code .c { color: var(--faint); font-style: italic; }
+#m-light:checked ~ .state .kp .code .s { color: #4d7a2a; }
+
+/* A picture, on a stage. */
+.kp .stage { height: 100%; display: grid; place-items: center; padding: 28px;
+  background: var(--paper) repeating-conic-gradient(var(--hair) 0 25%, transparent 0 50%) 50% / 22px 22px; }
+.kp .stage .pic { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 30px 70px -30px rgba(0,0,0,.8), 0 0 0 1px var(--hair); }
+
+/* A folder: a list of files with their kinds. */
+.kp .folder { max-width: 860px; margin: 0 auto; border-radius: 14px; background: var(--sheet); border: 1px solid var(--hair); box-shadow: var(--shadow); overflow: hidden; }
+.kp .folder header { display: flex; justify-content: space-between; padding: 12px 18px; font-size: 12px; color: var(--faint); border-bottom: 1px solid var(--line); letter-spacing: .03em; }
+.kp .folder a { display: grid; grid-template-columns: 22px 1fr 140px 80px; gap: 12px; align-items: center; padding: 10px 18px; color: var(--ink); text-decoration: none; font-size: 14px; }
+.kp .folder a + a { border-top: 1px solid var(--hair); }
+.kp .folder a:hover { background: var(--tint); }
+.kp .folder svg { width: 18px; height: 18px; color: var(--faint); }
+.kp .folder .dir svg { color: var(--accent); }
+.kp .folder .k, .kp .folder .s { font-size: 12.5px; color: var(--faint); }
+.kp .folder .s { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* A web page: the page itself, edge to edge. */
+.kp .web { height: 100%; background: #fff; color: #1d1d1f; font-family: Georgia, serif; padding: 56px 80px; overflow: hidden; }
+.kp .web .nav { display: flex; gap: 22px; font: 13px system-ui; color: #666; margin-bottom: 40px; }
+.kp .web .nav b { color: #111; margin-right: auto; }
+.kp .web h1 { font-size: 46px; margin: 0 0 12px; letter-spacing: -.02em; }
+.kp .web p { font-size: 18px; color: #444; max-width: 640px; }
+.kp .web .bars { display: flex; gap: 14px; align-items: flex-end; height: 150px; margin-top: 30px; }
+.kp .web .bars i { width: 54px; background: linear-gradient(#5b8def, #3a64c9); border-radius: 6px 6px 0 0; }
+
+/* A link for once, and the pages for no file: a card in the middle. */
+.kp .card { width: min(440px, 100%); text-align: center; padding: 40px 34px 34px; border-radius: 18px; background: var(--sheet); border: 1px solid var(--hair); box-shadow: var(--shadow); }
+.kp .card .ico { width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 16px; display: grid; place-items: center; background: var(--warn-tint); color: var(--warn); }
+.kp .card .ico.gone { background: var(--tint); color: var(--accent); }
+.kp .card .ico svg { width: 26px; height: 26px; }
+.kp .card h1 { margin: 0 0 8px; font: 600 22px/1.25 var(--serif); }
+.kp .card p { margin: 0 0 8px; color: var(--soft); font-size: 14px; }
+.kp .card .go { margin-top: 20px; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: 11px; background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; font-size: 14px; }
+.kp .card .small { margin-top: 12px; font-size: 12px; color: var(--faint); }
+.kp .card .by { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); display: flex; justify-content: center; align-items: center; gap: 7px; }
+.kp .card .by i { font: 700 10px/1 var(--mono); color: var(--accent-ink); background: var(--accent); border-radius: 4px; padding: 3px 4px; font-style: normal; }
+
+/* A phone: the sub line keeps only what matters, Download is its icon. */
+@container (max-width: 560px) {
+  .kp main { padding: 14px 12px 8px; }
+  .kp .strip { padding: 6px 8px 10px; }
+  .kp .dock { gap: 7px; padding: 5px; border-radius: 13px; }
+  .kp .sub span:not(.first):not(:has(.once)) { display: none; }
+  .kp .btn { width: 34px; padding: 0; justify-content: center; }
+  .kp .btn b { display: none; }
+  .kp .tabs a { padding: 3px 7px; }
+  .kp .md { padding: 26px 20px; border-radius: 12px; }
+  .kp .md h1 { font-size: 26px; }
+  .kp .folder a { grid-template-columns: 20px 1fr 64px; }
+  .kp .folder .k { display: none; }
+  .kp .web { padding: 28px 22px; } .kp .web h1 { font-size: 30px; } .kp .web .nav span { display: none; }
+  .kp .code span::before { width: 34px; padding-right: 10px; }
+  .kp .card { padding: 30px 22px 24px; }
+}
+
+/* ── The web page's 分享 list, new (scoped to .sl) ─────────────────────── */
+.sl { --bg: #171716; --surface: #201f1d; --raise: #282624; --line: #33312d; --hair: rgba(255,255,255,.06);
+  --ink: #e6e1d5; --soft: #b0aa9c; --faint: #7f7a6e; --accent: #dd625e; --accent-ink: #1c1b19; --tint: rgba(221,98,94,.13);
+  --ok: #7fb069; --ok-tint: rgba(127,176,105,.14); --warn: #e0ae4f; --warn-tint: rgba(224,174,79,.14);
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  height: 100%; display: flex; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+#m-light:checked ~ .state .sl { --bg: #f2ebdc; --surface: #fbf8f0; --raise: #fffdf8; --line: #e3d9c3; --hair: rgba(60,40,10,.08);
+  --ink: #2a2622; --soft: #5f584d; --faint: #8d8576; --accent: #a53736; --accent-ink: #fff; --tint: rgba(165,55,54,.09);
+  --ok: #3f7a2a; --ok-tint: rgba(63,122,42,.1); --warn: #94620c; --warn-tint: rgba(148,98,12,.1); }
+.sl .rail { flex: none; width: 72px; border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 14px; }
+.sl .rail span { width: 44px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--faint); font-size: 11px; }
+.sl .rail span.on { background: var(--tint); color: var(--accent); font-weight: 600; }
+.sl .body { flex: 1; min-width: 0; overflow: hidden; padding: 22px 30px; }
+.sl .top { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.sl .top h2 { margin: 0; font-size: 18px; }
+.sl .top .n { color: var(--faint); font-size: 13px; }
+.sl .chips { margin-left: auto; display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--surface); border: 1px solid var(--hair); }
+.sl .chips span { padding: 3px 12px; border-radius: 7px; font-size: 12.5px; color: var(--faint); }
+.sl .chips span.on { background: var(--raise); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+/* The table: six columns on a computer. */
+.sl table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--hair); border-radius: 14px; overflow: hidden; }
+.sl th { text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; color: var(--faint); padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.sl td { padding: 11px 14px; border-bottom: 1px solid var(--hair); vertical-align: middle; font-size: 13px; }
+.sl tr:last-child td { border-bottom: 0; }
+.sl tr.ended td { opacity: .55; }
+.sl tbody tr:hover td { background: var(--tint); }
+.sl .file { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.sl .thumb { flex: none; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--tint); color: var(--accent); font: 700 9.5px/1 var(--mono); overflow: hidden; }
+.sl .thumb svg { width: 17px; height: 17px; }
+.sl .thumb.pic { background: linear-gradient(160deg, #f6c38b, #e58a6e 55%, #7d4a6a); }
+.sl .fname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl .fsub { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.sl .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sl .chip.live { background: var(--ok-tint); color: var(--ok); }
+.sl .chip.once { background: var(--warn-tint); color: var(--warn); }
+.sl .chip.away { background: var(--warn-tint); color: var(--warn); }
+.sl .chip.over { background: var(--raise); color: var(--faint); }
+.sl .left { min-width: 120px; }
+.sl .left b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sl .left small { color: var(--faint); margin-left: 4px; font-size: 11.5px; }
+.sl .meter { margin-top: 5px; height: 4px; border-radius: 4px; background: var(--raise); overflow: hidden; }
+.sl .meter i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.sl .num { font-variant-numeric: tabular-nums; color: var(--soft); }
+.sl .from { font: 12px var(--mono); color: var(--soft); }
+.sl .acts { display: flex; gap: 2px; justify-content: flex-end; }
+.sl .acts span { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--faint); }
+.sl .acts span:hover { background: var(--raise); color: var(--ink); }
+.sl .acts span.copy { width: auto; padding: 0 10px; gap: 6px; display: inline-flex; align-items: center; background: var(--raise); color: var(--ink); font-size: 12px; font-weight: 600; }
+.sl .acts span.stop { color: var(--accent); }
+.sl .acts svg { width: 15px; height: 15px; }
+.sl .group { margin: 18px 0 8px; font-size: 12px; color: var(--faint); letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+.sl .group::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* A phone: cards of three lines, the places at the bottom. */
+.sl.phone-ui { flex-direction: column; }
+.sl.phone-ui .body { padding: 14px 12px; overflow: hidden; }
+.sl .tabsbar { flex: none; display: flex; justify-content: space-around; padding: 8px 0 14px; border-top: 1px solid var(--line); background: var(--bg); }
+.sl .tabsbar span { font-size: 11px; color: var(--faint); padding: 4px 14px; border-radius: 999px; }
+.sl .tabsbar span.on { background: var(--tint); color: var(--accent); font-weight: 600; }
+.sl .card { background: var(--surface); border: 1px solid var(--hair); border-radius: 14px; padding: 12px; margin-bottom: 8px; }
+.sl .card.ended { opacity: .55; }
+.sl .card .r1 { display: flex; align-items: center; gap: 10px; }
+.sl .card .r1 .fname { flex: 1; min-width: 0; }
+.sl .card .r2 { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--faint); }
+.sl .card .r2 .meter { flex: 1; margin: 0; }
+.sl .card .r3 { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.sl .card .link { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 9px; background: var(--bg); font: 11.5px var(--mono); color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl .card .acts span { width: 32px; height: 32px; background: var(--raise); }
+/* The list as it is now, for the comparison. */
+.sl-old { height: 100%; display: flex; background: #171716; color: #cecabe; font: 14px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+.sl-old .rail { flex: none; width: 72px; border-right: 1px solid #2e2c29; }
+.sl-old .body { flex: 1; padding: 12px 16px; }
+.sl-old .wrap { max-width: 768px; margin: 0 auto; }
+.sl-old h2 { font-size: 15px; margin: 0 0 8px; }
+.sl-old .g { font-size: 12px; color: #8a857a; margin: 10px 8px 4px; }
+.sl-old .c { border: 1px solid #2e2c29; border-radius: 16px; padding: 10px 12px; margin-bottom: 4px; }
+.sl-old .c .a { display: flex; gap: 8px; align-items: center; align-items: center; font-size: 14px; font-weight: 500; }
+.sl-old .c .a em { margin-left: auto; font-style: normal; font-size: 11px; color: #7fb069; border: 1px solid #3a4a33; border-radius: 999px; padding: 0 8px; }
+.sl-old .c .m { font-size: 12px; color: #8a857a; display: flex; gap: 12px; margin-top: 4px; }
+.sl-old .c .l { font: 12px Consolas, monospace; color: #8a857a; margin-top: 4px; }
+.sl-old .c .b { display: flex; gap: 4px; margin-top: 6px; }
+.sl-old .c .b span { font-size: 12px; color: #cecabe; padding: 3px 8px; border-radius: 8px; display: inline-flex; align-items: center; gap: 4px; }
+
+/* A larger look, for the section being decided. */
+.big .frame.desk { width: 960px; height: 585px; }
+.big .frame.phone { width: 292px; height: 585px; border-radius: 30px; }
+.big .screen { transform: scale(.75); }
+/* Option B: a grid of cards, the preview on top. */
+.sl .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.sl .tile { background: var(--surface); border: 1px solid var(--hair); border-radius: 14px; overflow: hidden; }
+.sl .tile .pv { height: 120px; display: grid; place-items: center; background: var(--raise); color: var(--accent); font: 700 20px/1 var(--mono); position: relative; }
+.sl .tile .pv.pic { background: linear-gradient(160deg, #f6c38b, #e58a6e 55%, #7d4a6a); }
+.sl .tile .pv .chip { position: absolute; top: 10px; left: 10px; }
+.sl .tile .pv.doc { font: 11px/1.5 Georgia, serif; color: var(--soft); text-align: left; padding: 14px 16px; place-items: start; }
+.sl .tile .pv.doc b { font-size: 14px; color: var(--ink); display: block; margin-bottom: 4px; }
+.sl .tile .info { padding: 10px 12px 12px; }
+.sl .tile .info .r2 { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11.5px; color: var(--faint); }
+.sl .tile .info .r2 .meter { flex: 1; margin: 0; }
+.sl .tile .acts { margin-top: 10px; justify-content: space-between; }
+/* ── The share page as it is now (1.15.0), for the comparison ─────────── */
+.old { --paper:#1c1b19;--bar:#262420;--line:#3a3732;--ink:#cecabe;--faint:#8a857a;--accent:#dd625e;
+  height: 100%; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+.old main { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 28px; }
+.old .md { max-width: 780px; margin: 0 auto; background: var(--bar); border: 1px solid var(--line); border-radius: 10px; padding: 20px 28px; }
+.old .md h1 { font-size: 2em; margin: .4em 0; } .old .md h2 { font-size: 1.5em; margin: .8em 0 .4em; } .old .md p { margin: 1em 0; }
+.old .md code { font-family: Consolas, monospace; background: var(--paper); padding: 1px 5px; border-radius: 4px; }
+.old .md blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--accent); color: var(--faint); }
+.old footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 10px 5px 14px; background: var(--bar); border-top: 1px solid var(--line); }
+.old .meta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.old h1.n { font-size: 13px; font-weight: 600; margin: 0; white-space: nowrap; }
+.old .sub { color: var(--faint); font-size: 12px; display: flex; gap: 8px; white-space: nowrap; }
+.old .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--paper); }
+.old .tabs a { color: var(--faint); padding: 2px 9px; border-radius: 5px; font-size: 12px; }
+.old .tabs a.on { color: var(--ink); background: var(--line); }
+.old .i { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); color: var(--faint); display: grid; place-items: center; font: italic 600 12px/1 Georgia, serif; }
+.old .btn { background: var(--accent); color: #1c1b19; padding: 4px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600; }
+</style>
+
+<body>
+<!-- The icons, once (lucide shapes). -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-dl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-once" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c4.4 0 7-3 7-7 0-3-2-6-4-8-.5 2.5-2 4-3.5 4.5C12 9 11 5 8 3c0 4-3 6-3 11 0 4.4 2.6 8 7 8Z"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 22v-3"/><path d="M22 16h-3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+</svg>
+<input type="radio" name="mode" id="m-dark" checked>
+<input type="radio" name="mode" id="m-light">
+
+<header class="demo-head">
+  <h1>keepane share 分享页 · 重设计</h1>
+  <p>本地 demo，左侧电脑（1280×780 缩小一半），右侧手机（390×780）。正式页面仍然<b>没有脚本、不从别处加载任何东西</b>；这里的切换只是 demo 自己的。</p>
+  <ul>
+    <li><b>预览仍然最大</b>（1.15.0 你定的）：底下一条浮起的圆角“码头”，比现在的细条高 14 px（约 52 px）。</li>
+    <li><b>码头</b>：文件类型徽章（MD / PNG / RS / 文件夹）、名字和信息两行、Page/Source、ⓘ、带图标的 Download；手机上 Download 只剩图标。</li>
+    <li><b>每种文件有自己的样子</b>：Markdown 是纸张式阅读版面（衬线标题）；代码是编辑器式（行号、悬停高亮行）；图片放在棋盘格舞台上；文件夹是带图标和类型的列表。</li>
+    <li><b>“只能看一次”和“链接已失效”</b>：中间一张卡片，图标、标题、原因、下一步；底部写明来自 keepane。</li>
+    <li><b>日间配色</b>：跟随访问者的系统（现在只有夜间）。颜色取 keepane 自己的 paper / paper-dark。</li>
+  </ul>
+  <div class="modes"><label for="m-dark">夜间</label><label for="m-light">日间</label></div>
+</header>
+
+<!-- ── The web page's 分享 list ── -->
+<section class="state">
+  <h2>网页里的「分享」列表 · A 方案：表格 <small>电脑上一张 6 列的表，手机上每个分享一张 3 行卡片</small></h2>
+  <p class="why">列：<b>文件</b>（缩略图或类型徽章 + 名字 + 类型·大小）｜<b>状态</b>（分享中 / 只能一次 / 文件不在 / 已到期…，带颜色的小标签）｜<b>剩余</b>（还剩多久 + 一根真实的剩余时间条：从 created 到 until 还剩几分之几；不限期就不画条）｜<b>下载</b>（已下载几次）｜<b>来自</b>（哪个 pane 分享的；新：服务器要把 <code>by</code> 交给网页）｜<b>操作</b>（复制链接最显眼，其次 查看 / 二维码（新）/ 延长 / 停止）。分享中的在上；已结束的折到下面一组，变淡，操作换成「再分享」（新：网页还没有，命令行有 <code>share again</code>）。上方两个筛选：进行中 / 全部。</p>
+  <div class="row big">
+    <div class="frame desk"><div class="screen"><div class="sl">
+      <nav class="rail"><span>现在</span><span>Pane</span><span>群聊</span><span class="on">分享</span></nav>
+      <div class="body">
+        <div class="top"><h2>分享</h2><span class="n">4 个分享中 · 2 个已结束</span><div class="chips"><span class="on">进行中</span><span>全部</span></div></div>
+        <table>
+          <thead><tr><th style="width:34%">文件</th><th>状态</th><th>剩余</th><th>下载</th><th>来自</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody>
+            <tr><td><div class="file"><span class="thumb pic"></span><div style="min-width:0"><div class="fname">dusk.png</div><div class="fsub">PNG 图片 · 1.8 MB</div></div></div></td>
+              <td><span class="chip live">分享中</span></td>
+              <td class="left"><b>21 h</b><small>共 24 h</small><div class="meter"><i style="width:88%"></i></div></td>
+              <td class="num">3 次</td><td class="from">%12 build</td>
+              <td><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span title="查看"><svg><use href="#i-eye"/></svg></span><span title="二维码"><svg><use href="#i-qr"/></svg></span><span title="延长"><svg><use href="#i-clock"/></svg></span><span class="stop" title="停止"><svg><use href="#i-stop"/></svg></span></div></td></tr>
+            <tr><td><div class="file"><span class="thumb">MD</span><div style="min-width:0"><div class="fname">release-checklist.md</div><div class="fsub">Markdown · 4.2 KB</div></div></div></td>
+              <td><span class="chip live">分享中</span></td>
+              <td class="left"><b>5 h</b><small>共 24 h</small><div class="meter"><i style="width:21%"></i></div></td>
+              <td class="num">0 次</td><td class="from">%7 claude</td>
+              <td><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></td></tr>
+            <tr><td><div class="file"><span class="thumb">PDF</span><div style="min-width:0"><div class="fname">contract-draft.pdf</div><div class="fsub">PDF · 412 KB</div></div></div></td>
+              <td><span class="chip once">只能一次</span></td>
+              <td class="left"><b>6 d</b><small>共 7 d</small><div class="meter"><i style="width:86%"></i></div></td>
+              <td class="num">0 次</td><td class="from">本机</td>
+              <td><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></td></tr>
+            <tr><td><div class="file"><span class="thumb"><svg><use href="#i-folder"/></svg></span><div style="min-width:0"><div class="fname">release-1.15</div><div class="fsub">文件夹 · 7 项 · 18.4 MB</div></div></div></td>
+              <td><span class="chip away">文件不在</span></td>
+              <td class="left"><b>不限期</b></td>
+              <td class="num">12 次</td><td class="from">mac/%3</td>
+              <td><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></td></tr>
+          </tbody>
+        </table>
+        <div class="group">已结束 · 2</div>
+        <table><tbody>
+          <tr class="ended"><td style="width:34%"><div class="file"><span class="thumb">HTML</span><div style="min-width:0"><div class="fname">q4-review.html</div><div class="fsub">网页 · 86 KB</div></div></div></td>
+            <td><span class="chip over">已到期</span></td><td class="left">昨天 18:02</td><td class="num">9 次</td><td class="from">%7 claude</td>
+            <td><div class="acts"><span class="copy"><svg><use href="#i-again"/></svg>再分享</span></div></td></tr>
+          <tr class="ended"><td><div class="file"><span class="thumb">ZIP</span><div style="min-width:0"><div class="fname">logs.zip</div><div class="fsub">ZIP · 2.3 MB</div></div></div></td>
+            <td><span class="chip over">已用过</span></td><td class="left">12-14 09:40</td><td class="num">1 次</td><td class="from">本机</td>
+            <td><div class="acts"><span class="copy"><svg><use href="#i-again"/></svg>再分享</span></div></td></tr>
+        </tbody></table>
+      </div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="sl phone-ui">
+      <div class="body">
+        <div class="top"><h2>分享</h2><div class="chips"><span class="on">进行中</span><span>全部</span></div></div>
+        <div class="card"><div class="r1"><span class="thumb pic"></span><div class="fname">dusk.png<div class="fsub">PNG · 1.8 MB · 下载 3 次</div></div><span class="chip live">分享中</span></div>
+          <div class="r2"><span>还剩 21 h</span><div class="meter"><i style="width:88%"></i></div></div>
+          <div class="r3"><span class="link">laptop.ts.net:7681/s/x7Qm2R…</span><div class="acts"><span><svg><use href="#i-copy"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span></div></div></div>
+        <div class="card"><div class="r1"><span class="thumb">MD</span><div class="fname">release-checklist.md<div class="fsub">Markdown · 4.2 KB · 0 次</div></div><span class="chip live">分享中</span></div>
+          <div class="r2"><span>还剩 5 h</span><div class="meter"><i style="width:21%"></i></div></div>
+          <div class="r3"><span class="link">laptop.ts.net:7681/s/9fQ2xL…</span><div class="acts"><span><svg><use href="#i-copy"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span></div></div></div>
+        <div class="card"><div class="r1"><span class="thumb">PDF</span><div class="fname">contract-draft.pdf<div class="fsub">PDF · 412 KB · 0 次</div></div><span class="chip once">一次</span></div>
+          <div class="r2"><span>还剩 6 d</span><div class="meter"><i style="width:86%"></i></div></div>
+          <div class="r3"><span class="link">laptop.ts.net:7681/s/Kp0aZq…</span><div class="acts"><span><svg><use href="#i-copy"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span></div></div></div>
+      </div>
+      <nav class="tabsbar"><span>现在</span><span>Pane</span><span>群聊</span><span class="on">分享</span></nav>
+    </div></div></div>
+  </div>
+  <p class="cap" style="margin-top:14px">对照：现在的列表（1.15.0，按代码画的示意：一列卡片，每张 4 行；没有缩略图、剩余时间条、二维码，看不出是哪个 pane 分享的）</p>
+  <div class="row"><div class="frame desk"><div class="screen"><div class="sl-old">
+    <div class="rail"></div>
+    <div class="body"><div class="wrap">
+      <h2>分享</h2>
+      <div class="g">分享中（3）</div>
+      <div class="c"><div class="a"><svg width="16" height="16" style="color:#8a857a"><use href="#i-file"/></svg>dusk.png<em>分享中</em></div><div class="m"><span>#58</span><span>还剩 21 小时</span><span>下载 3 次</span></div><div class="l">https://laptop.example.ts.net:7681/s/x7Qm2RJZO4nFq6NUWY4YtQ</div><div class="b"><span><svg width="14" height="14"><use href="#i-eye"/></svg> 查看</span><span><svg width="14" height="14"><use href="#i-copy"/></svg> 复制链接</span><span><svg width="14" height="14"><use href="#i-clock"/></svg> 延长</span><span style="color:#dd625e"><svg width="14" height="14"><use href="#i-stop"/></svg> 停止</span></div></div>
+      <div class="c"><div class="a"><svg width="16" height="16" style="color:#8a857a"><use href="#i-file"/></svg>release-checklist.md<em>分享中</em></div><div class="m"><span>#59</span><span>还剩 5 小时</span><span>下载 0 次</span></div><div class="l">https://laptop.example.ts.net:7681/s/9fQ2xLm0aZq7TQe1x</div><div class="b"><span><svg width="14" height="14"><use href="#i-eye"/></svg> 查看</span><span><svg width="14" height="14"><use href="#i-copy"/></svg> 复制链接</span><span><svg width="14" height="14"><use href="#i-clock"/></svg> 延长</span><span style="color:#dd625e"><svg width="14" height="14"><use href="#i-stop"/></svg> 停止</span></div></div>
+      <div class="c"><div class="a"><svg width="16" height="16" style="color:#8a857a"><use href="#i-folder"/></svg>release-1.15<em>分享中</em></div><div class="m"><span>#57</span><span>不限时</span><span>下载 12 次</span></div><div class="l">https://laptop.example.ts.net:7681/s/Kp0aZq7TQe1x9fQ2xL</div><div class="b"><span><svg width="14" height="14"><use href="#i-eye"/></svg> 查看</span><span><svg width="14" height="14"><use href="#i-copy"/></svg> 复制链接</span><span><svg width="14" height="14"><use href="#i-clock"/></svg> 延长</span><span style="color:#dd625e"><svg width="14" height="14"><use href="#i-stop"/></svg> 停止</span></div></div>
+    </div></div>
+  </div></div></div></div>
+</section>
+
+<section class="state">
+  <h2>网页里的「分享」列表 · B 方案：卡片网格 <small>电脑上一行 3 张，手机上一列</small></h2>
+  <p class="why">每张卡片上半是内容的预览（图片直接显示，文档显示开头几行，其他显示类型徽章），下半是名字、剩余时间条和操作。适合分享图片多的人；一屏能看的分享数比表格少（3×2 = 6 个 vs 表格约 10 个），也不方便按次数、来源对比。</p>
+  <div class="row big"><div class="frame desk"><div class="screen"><div class="sl">
+    <nav class="rail"><span>现在</span><span>Pane</span><span>群聊</span><span class="on">分享</span></nav>
+    <div class="body">
+      <div class="top"><h2>分享</h2><span class="n">4 个分享中 · 2 个已结束</span><div class="chips"><span class="on">进行中</span><span>全部</span></div></div>
+      <div class="grid">
+        <div class="tile"><div class="pv pic"><span class="chip live">分享中</span></div><div class="info"><div class="fname">dusk.png</div><div class="fsub">PNG 图片 · 1.8 MB · 下载 3 次 · %12 build</div><div class="r2"><span>还剩 21 h</span><div class="meter"><i style="width:88%"></i></div></div><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></div></div>
+        <div class="tile"><div class="pv doc"><span class="chip live" style="position:static;margin-bottom:8px">分享中</span><b>Release checklist</b>What to do before a version goes out, in order. Each step says how…</div><div class="info"><div class="fname">release-checklist.md</div><div class="fsub">Markdown · 4.2 KB · 下载 0 次 · %7 claude</div><div class="r2"><span>还剩 5 h</span><div class="meter"><i style="width:21%"></i></div></div><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></div></div>
+        <div class="tile"><div class="pv">PDF<span class="chip once">只能一次</span></div><div class="info"><div class="fname">contract-draft.pdf</div><div class="fsub">PDF · 412 KB · 下载 0 次 · 本机</div><div class="r2"><span>还剩 6 d</span><div class="meter"><i style="width:86%"></i></div></div><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></div></div>
+        <div class="tile"><div class="pv"><svg width="34" height="34"><use href="#i-folder"/></svg><span class="chip away">文件不在</span></div><div class="info"><div class="fname">release-1.15</div><div class="fsub">文件夹 · 7 项 · 下载 12 次 · mac/%3</div><div class="r2"><span>不限期</span></div><div class="acts"><span class="copy"><svg><use href="#i-copy"/></svg>复制链接</span><span><svg><use href="#i-eye"/></svg></span><span><svg><use href="#i-qr"/></svg></span><span><svg><use href="#i-clock"/></svg></span><span class="stop"><svg><use href="#i-stop"/></svg></span></div></div></div>
+      </div>
+    </div>
+  </div></div></div></div>
+</section>
+<!-- ── Now vs new ── -->
+<section class="state">
+  <h2>现在 vs 新 <small>同一个 Markdown 文件</small></h2>
+  <p class="why">现在：正文是一个普通的框，底栏一条细线。新：正文是一页纸，底下是浮起的码头。</p>
+  <div class="versus">
+    <div><div class="frame desk"><div class="screen">
+      <div class="old">
+        <main><article class="md">
+          <h1>Release checklist</h1>
+          <p>What to do before a version goes out, in order. Each step says how to check it.</p>
+          <h2>Before the tag</h2>
+          <p>Run <code>cargo fmt --check</code> and clippy with warnings as errors.</p>
+          <blockquote>Push once per release: one CI run, one tag.</blockquote>
+        </article></main>
+        <footer><nav class="tabs"><a class="on">Rendered</a><a>Source</a></nav><div class="meta"><h1 class="n">release-checklist.md</h1><span class="sub"><span>Markdown</span><span>4.2 KB</span><span>23 h left</span></span></div><span class="i">i</span><span class="btn">Download</span></footer>
+      </div>
+    </div></div><p class="cap">现在（1.15.0）</p></div>
+    <div><div class="frame desk"><div class="screen">
+      <div class="kp">
+        <main><article class="md">
+          <h1>Release checklist</h1>
+          <p class="lead">What to do before a version goes out, in order. Each step says how to check it.</p>
+          <h2>Before the tag</h2>
+          <p>Run <code>cargo fmt --check</code> and clippy with warnings as errors.</p>
+          <blockquote>Push once per release: one CI run, one tag.</blockquote>
+        </article></main>
+        <div class="strip"><div class="dock">
+          <span class="badge">MD</span>
+          <div class="meta"><h1>release-checklist.md</h1><p class="sub"><span class="first">Markdown</span><span>4.2 KB</span><span>23 h left</span></p></div>
+          <nav class="tabs"><a class="on">Page</a><a>Source</a></nav>
+          <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+          <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+        </div></div>
+      </div>
+    </div></div><p class="cap">新</p></div>
+  </div>
+</section>
+
+<!-- ── Markdown ── -->
+<section class="state">
+  <h2>Markdown <small>纸张式阅读版面；ⓘ 打开时的样子</small></h2>
+  <p class="why">标题用系统衬线字（不加载字体）；首段稍大；表格、引用、代码块各有样子。ⓘ 里写明来源。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main><article class="md">
+        <h1>Release checklist</h1>
+        <p class="lead">What to do before a version goes out, in order. Each step says how to check it.</p>
+        <h2>Before the tag</h2>
+        <ul><li>Run <code>cargo fmt --check</code> and clippy with warnings as errors.</li><li>Write <code>docs/releases/vX.md</code>: what changed, for people.</li></ul>
+        <blockquote>Push once per release: one CI run, one tag.</blockquote>
+        <h2>After the release</h2>
+        <table><tr><th>Where</th><th>Check</th></tr><tr><td>Homebrew</td><td>each sha256 matches the asset</td></tr><tr><td>winget</td><td>a new PR per version</td></tr></table>
+      </article></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">MD</span>
+        <div class="meta"><h1>release-checklist.md</h1><p class="sub"><span class="first">Markdown</span><span>4.2 KB</span><span>23 h left</span></p></div>
+        <nav class="tabs"><a class="on">Page</a><a>Source</a></nav>
+        <details class="info" open><summary><svg><use href="#i-info"/></svg></summary>
+          <div class="pop"><p class="mark"><i>k_</i> Shared from keepane</p><p>This link shows only what was shared. It ends in 23 hours.</p></div></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main><article class="md">
+        <h1>Release checklist</h1>
+        <p class="lead">What to do before a version goes out, in order.</p>
+        <h2>Before the tag</h2>
+        <ul><li>Run <code>cargo fmt --check</code>.</li><li>Write the release notes.</li></ul>
+        <blockquote>Push once per release.</blockquote>
+      </article></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">MD</span>
+        <div class="meta"><h1>release-checklist.md</h1><p class="sub"><span class="first">Markdown</span><span>4.2 KB</span></p></div>
+        <nav class="tabs"><a class="on">Page</a><a>Source</a></nav>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Code ── -->
+<section class="state">
+  <h2>代码和文本 <small>编辑器式</small></h2>
+  <p class="why">行号淡一些；指到哪一行，那一行有底色。（关键字着色是 demo 示意，正式页面先不做语法高亮。）</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main><pre class="code"><span><i class="c">/// A size as people read it: `312 B`, `4.2 KB`, `1.8 MB`.</i></span><span><i class="k">pub fn</i> size_text(n: u64) -&gt; String {</span><span>    <i class="k">const</i> UNITS: [&amp;str; 4] = [<i class="s">"KB"</i>, <i class="s">"MB"</i>, <i class="s">"GB"</i>, <i class="s">"TB"</i>];</span><span>    <i class="k">if</i> n &lt; 1000 {</span><span>        <i class="k">return</i> format!(<i class="s">"{n} B"</i>);</span><span>    }</span><span>    <i class="k">let mut</i> v = n <i class="k">as</i> f64 / 1000.0;</span><span>    <i class="k">let mut</i> unit = 0;</span><span>    <i class="k">while</i> v &gt;= 1000.0 &amp;&amp; unit + 1 &lt; UNITS.len() {</span><span>        v /= 1000.0;</span><span>        unit += 1;</span><span>    }</span><span>    format!(<i class="s">"{v:.1} {}"</i>, UNITS[unit])</span><span>}</span></pre></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">RS</span>
+        <div class="meta"><h1>share_page.rs</h1><p class="sub"><span class="first">Rust</span><span>14.6 KB</span><span>2 h left</span></p></div>
+        <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main><pre class="code"><span><i class="k">pub fn</i> size_text(n: u64)</span><span>  -&gt; String {</span><span>  <i class="k">if</i> n &lt; 1000 {</span><span>    <i class="k">return</i> format!(<i class="s">"{n} B"</i>);</span><span>  }</span><span>  <i class="k">let mut</i> v = n <i class="k">as</i> f64;</span><span>  v /= 1000.0;</span><span>  …</span><span>}</span></pre></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">RS</span>
+        <div class="meta"><h1>share_page.rs</h1><p class="sub"><span class="first">Rust</span><span>14.6 KB</span></p></div>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Picture ── -->
+<section class="state">
+  <h2>图片 <small>棋盘格舞台</small></h2>
+  <p class="why">图片在中间、带一点投影；透明的地方看得出是透明。图片铺满码头以上的空间。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main class="fill"><div class="stage">
+        <svg class="pic" viewBox="0 0 640 400" width="760" height="475"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6c38b"/><stop offset=".55" stop-color="#e58a6e"/><stop offset="1" stop-color="#7d4a6a"/></linearGradient></defs><rect width="640" height="400" fill="url(#sky)"/><circle cx="430" cy="210" r="62" fill="#fde3b2" opacity=".9"/><path d="M0 300 L120 220 L210 280 L330 190 L450 270 L560 210 L640 250 V400 H0Z" fill="#4b3050"/><path d="M0 340 L140 290 L260 330 L380 280 L520 330 L640 300 V400 H0Z" fill="#2c1d33"/></svg>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge"><svg><use href="#i-img"/></svg></span>
+        <div class="meta"><h1>dusk.png</h1><p class="sub"><span class="first">PNG picture</span><span>1.8 MB</span><span>23 h left</span></p></div>
+        <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main class="fill"><div class="stage">
+        <svg class="pic" viewBox="0 0 640 400" width="340" height="212"><rect width="640" height="400" fill="url(#sky)"/><circle cx="430" cy="210" r="62" fill="#fde3b2" opacity=".9"/><path d="M0 300 L120 220 L210 280 L330 190 L450 270 L560 210 L640 250 V400 H0Z" fill="#4b3050"/><path d="M0 340 L140 290 L260 330 L380 280 L520 330 L640 300 V400 H0Z" fill="#2c1d33"/></svg>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge"><svg><use href="#i-img"/></svg></span>
+        <div class="meta"><h1>dusk.png</h1><p class="sub"><span class="first">PNG picture</span><span>1.8 MB</span></p></div>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Folder ── -->
+<section class="state">
+  <h2>文件夹 <small>带图标和类型的列表</small></h2>
+  <p class="why">先文件夹后文件；每行有图标、类型、大小；点一行就在同一页看那个文件。下载是整个文件夹的 zip。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main><nav class="folder">
+        <header><span>7 ITEMS</span><span>18.4 MB</span></header>
+        <a class="dir"><svg><use href="#i-folder"/></svg><span>screenshots/</span><span class="k">Folder</span><span class="s"></span></a>
+        <a class="dir"><svg><use href="#i-folder"/></svg><span>notes/</span><span class="k">Folder</span><span class="s"></span></a>
+        <a><svg><use href="#i-file"/></svg><span>README.md</span><span class="k">Markdown</span><span class="s">4.2 KB</span></a>
+        <a><svg><use href="#i-img"/></svg><span>dashboard.png</span><span class="k">PNG picture</span><span class="s">612.0 KB</span></a>
+        <a><svg><use href="#i-code"/></svg><span>build.ps1</span><span class="k">PowerShell</span><span class="s">2.1 KB</span></a>
+        <a><svg><use href="#i-file"/></svg><span>report.pdf</span><span class="k">PDF</span><span class="s">3.4 MB</span></a>
+        <a><svg><use href="#i-file"/></svg><span>demo.mp4</span><span class="k">MP4 video</span><span class="s">14.2 MB</span></a>
+      </nav></main>
+      <div class="strip"><div class="dock">
+        <span class="badge"><svg><use href="#i-folder"/></svg></span>
+        <div class="meta"><h1>release-1.15</h1><p class="sub"><span class="first">Folder</span><span>7 items</span><span>23 h left</span></p></div>
+        <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download zip</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main><nav class="folder">
+        <header><span>7 ITEMS</span><span>18.4 MB</span></header>
+        <a class="dir"><svg><use href="#i-folder"/></svg><span>screenshots/</span><span class="s"></span></a>
+        <a class="dir"><svg><use href="#i-folder"/></svg><span>notes/</span><span class="s"></span></a>
+        <a><svg><use href="#i-file"/></svg><span>README.md</span><span class="s">4.2 KB</span></a>
+        <a><svg><use href="#i-img"/></svg><span>dashboard.png</span><span class="s">612 KB</span></a>
+        <a><svg><use href="#i-code"/></svg><span>build.ps1</span><span class="s">2.1 KB</span></a>
+        <a><svg><use href="#i-file"/></svg><span>report.pdf</span><span class="s">3.4 MB</span></a>
+      </nav></main>
+      <div class="strip"><div class="dock">
+        <span class="badge"><svg><use href="#i-folder"/></svg></span>
+        <div class="meta"><h1>release-1.15</h1><p class="sub"><span class="first">Folder</span><span>7 items</span></p></div>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download zip</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Web page ── -->
+<section class="state">
+  <h2>网页（HTML） <small>页面本身铺满</small></h2>
+  <p class="why">和现在一样在沙箱里运行、铺满码头以上；“在沙箱里”的说明放在 ⓘ 里。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main class="fill"><div class="web">
+        <div class="nav"><b>Q4 Review</b><span>Overview</span><span>Numbers</span><span>Next</span></div>
+        <h1>A quarter in four charts</h1>
+        <p>Usage grew every month; the phone page now carries a third of the sessions.</p>
+        <div class="bars"><i style="height:40%"></i><i style="height:58%"></i><i style="height:71%"></i><i style="height:96%"></i></div>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">HTML</span>
+        <div class="meta"><h1>q4-review.html</h1><p class="sub"><span class="first">Web page</span><span>86.0 KB</span><span>23 h left</span></p></div>
+        <nav class="tabs"><a class="on">Page</a><a>Source</a></nav>
+        <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main class="fill"><div class="web">
+        <div class="nav"><b>Q4 Review</b><span>Overview</span></div>
+        <h1>A quarter in four charts</h1>
+        <p>Usage grew every month.</p>
+        <div class="bars"><i style="height:40%"></i><i style="height:58%"></i><i style="height:71%"></i><i style="height:96%"></i></div>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">HTML</span>
+        <div class="meta"><h1>q4-review.html</h1><p class="sub"><span class="first">Web page</span><span>86 KB</span></p></div>
+        <nav class="tabs"><a class="on">Page</a><a>Source</a></nav>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Once ── -->
+<section class="state">
+  <h2>只能看一次的链接 <small>看之前</small></h2>
+  <p class="why">先说清楚“看了就没了”，再给按钮；码头里的“works once”用醒目色。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main class="center"><div class="card">
+        <div class="ico"><svg><use href="#i-once"/></svg></div>
+        <h1>This link works once</h1>
+        <p>Viewing or downloading it ends the link for everyone.</p>
+        <a class="go"><svg width="17" height="17"><use href="#i-eye"/></svg>View it now</a>
+        <p class="small">Not ready? Leave this page; nothing is used up yet.</p>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">PDF</span>
+        <div class="meta"><h1>contract-draft.pdf</h1><p class="sub"><span class="first">PDF</span><span>412.0 KB</span><span class="once">works once</span></p></div>
+        <details class="info"><summary><svg><use href="#i-info"/></svg></summary></details>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main class="center"><div class="card">
+        <div class="ico"><svg><use href="#i-once"/></svg></div>
+        <h1>This link works once</h1>
+        <p>Viewing or downloading it ends the link for everyone.</p>
+        <a class="go"><svg width="17" height="17"><use href="#i-eye"/></svg>View it now</a>
+      </div></main>
+      <div class="strip"><div class="dock">
+        <span class="badge">PDF</span>
+        <div class="meta"><h1>contract-draft.pdf</h1><p class="sub"><span class="first">PDF</span><span><span class="once">works once</span></span></p></div>
+        <a class="btn"><svg><use href="#i-dl"/></svg><b>Download</b></a>
+      </div></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- ── Ended ── -->
+<section class="state">
+  <h2>链接已失效 <small>也用于“文件暂时不在”和“没有这个文件”</small></h2>
+  <p class="why">没有码头（没有东西可下载）；卡片说原因和下一步，底部写明来自 keepane，访问者知道该去找谁。</p>
+  <div class="row">
+    <div class="frame desk"><div class="screen"><div class="kp">
+      <main class="center"><div class="card">
+        <div class="ico gone"><svg><use href="#i-unlink"/></svg></div>
+        <h1>This link has ended</h1>
+        <p>It was shared for 24 hours, and that time is over.</p>
+        <p>Ask whoever shared it for a new link.</p>
+        <div class="by"><i>k_</i> Shared with keepane</div>
+      </div></main>
+    </div></div></div>
+    <div class="frame phone"><div class="screen"><div class="kp">
+      <main class="center"><div class="card">
+        <div class="ico gone"><svg><use href="#i-unlink"/></svg></div>
+        <h1>This link has ended</h1>
+        <p>It was shared for 24 hours, and that time is over.</p>
+        <p>Ask whoever shared it for a new link.</p>
+        <div class="by"><i>k_</i> Shared with keepane</div>
+      </div></main>
+    </div></div></div>
+  </div>
+</section>
+</body>
+</html>
