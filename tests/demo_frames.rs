@@ -1162,10 +1162,8 @@ fn promo_dir() -> std::path::PathBuf {
 }
 
 fn promo_start(socket: &str, out_dir: &str, conf: &str, cols: u16, rows: u16) -> Demo {
-    unsafe {
-        std::env::set_var("COMPUTERNAME", "laptop");
-        std::env::set_var("DEMO_AGENT_ECHO", "1");
-    }
+    // (The machine is "laptop" for every recording: Demo::start_sized.)
+    unsafe { std::env::set_var("DEMO_AGENT_ECHO", "1") };
     Demo::start_sized(socket, out_dir, conf, cols, rows)
 }
 
@@ -2034,6 +2032,9 @@ impl Demo {
 
     fn start_sized(socket: &str, out_dir: &str, extra_conf: &str, cols: u16, rows: u16) -> Demo {
         let exe = env!("CARGO_BIN_EXE_keepane").to_string();
+        // The pictures are public: the machine is "laptop" on screen (`#H`,
+        // a person's `you@...` in a channel), never this one's name.
+        unsafe { std::env::set_var("COMPUTERNAME", "laptop") };
         std::fs::create_dir_all(out_dir).expect("create out dir");
         // A recording that failed half way leaves its server behind; start
         // from nothing so the take is the same every time.

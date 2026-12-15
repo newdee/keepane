@@ -4,7 +4,7 @@
       "handle": "unifyterm",
       "role": "UnifyTerm 维护者",
       "ident": {
-        "machine": "DFINE",
+        "machine": "laptop",
         "place": "Dfine:5.0",
         "address": "$8:@427.%426",
         "pane": 426,
@@ -21,7 +21,7 @@
       "handle": "keepane",
       "role": "keepane 维护者",
       "ident": {
-        "machine": "DFINE",
+        "machine": "laptop",
         "place": "Dfine:6.0",
         "address": "$8:@446.%445",
         "pane": 445,
@@ -47,7 +47,7 @@
   "by": {
     "handle": "pane-426",
     "ident": {
-      "machine": "DFINE",
+      "machine": "laptop",
       "place": "Dfine:5.0",
       "address": "$8:@427.%426",
       "pane": 426,

@@ -54,6 +54,13 @@ async function run(c) {
       await settle(300);
       return;
     case "tap": {
+      // The page opens on its first place ("now"): the panes are a place of
+      // their own since 1.9.
+      if (!(await page.$("[data-pane]")) && (await page.$("#nav-panes"))) {
+        await page.click("#nav-panes");
+        await page.waitForSelector("[data-pane]", { timeout: 15000 });
+        await settle(300);
+      }
       const hit = await page.evaluate((name) => {
         const b = document.querySelector(`[data-pane][data-name="${name}"]`);
         if (!b) return false;
@@ -83,7 +90,8 @@ async function run(c) {
       await page.waitForFunction(() => document.querySelectorAll("[data-pane]").length > 0, { timeout: 15000 });
       return;
     case "chat":
-      await page.click("#chat-toggle");
+      // Its own place on the bottom bar since 1.9 (the list's button before).
+      await page.click((await page.$("#chat-toggle")) ? "#chat-toggle" : "#nav-chat");
       await page.waitForSelector('aside button[aria-label^="#"]', { timeout: 15000 });
       await settle(400);
       return;

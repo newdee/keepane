@@ -7971,3 +7971,5 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 6 | 文档对代码 | 菜单 9 项 = `STYLES` 9 项同序；CSS 有 8 个非默认样式的块；`SPLASH` 是 `STYLES` 的子集；README 两份、手册、设计文档的分享页说法还是"旁边有 Download 按钮"，设计文档写约 34 px（实测 38）——改文档（只是文档，按用户 12-09 定，照常计数）。测试：fmt、clippy 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（3/3），验收通过 |
 
 网页每轮失败的 2 个都是 `copying under a prompt and a command wider than the pane`（两个变体），失败处在打开页面之前，`capture-pane` 读到 `Write-Output kpW3` 和输出 `kpW3` 在同一行，四轮数据相同；1.11.2（第 7841 行）把网页改动 stash 掉重建后同样失败。判为这台机器上 PowerShell 的问题，不是这次的代码（依据：失败步骤只用服务器；推断部分：原因是 PSReadLine 的换行）。
+
+图片重拍（验收后，只动录制工具和数据）：`make-demos` 深浅两套 24 个录制全部重录（旧图停在 0.78）。途中两处问题：(1) 巡览的手机部分在 1.9 改版后没重录过，驱动还按旧页面点（打开就是 pane 列表、`#chat-toggle`）——`tools/phone-driver.mjs` 改为先进"Pane"、群聊走 `#nav-chat`。(2) 逐帧查绘出的文字，聊天和巡览里有 `you@` 加本机名：一处来自群聊夹具 `tests/fixtures/chat-unifyterm`（23 处，换成 `laptop`），一处是录制时现场说的话（服务器取本机名）——根源是只有宣传片的录制设了 `COMPUTERNAME=laptop`，改到所有录制共用的 `Demo::start_sized`。重录后四套帧（聊天、巡览，深浅）绘出的文字里本机名、用户目录 0 处；巡览 8 张手机截图逐张看过，没有本机名。浅色巡览第一次在开头超时一次，单独重录通过（以前也偶发，见 memory）。
