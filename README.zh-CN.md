@@ -30,7 +30,7 @@ keepane 管理工作空间和任务流转，不替 Agent 决定怎么思考、�
 - 同一个局域网或 Tailscale 里的两台电脑，像 `ssh-copy-id` 那样配对一次，之后一台上的 pane 就能给另一台上的 pane 发消息、派命令（`keepane link`）。每台电脑自己决定共享哪些 session、窗口或 pane，或者把整台电脑都交给对方。
 - 在手机上，通过 Wi-Fi 或 Tailscale，`keepane web` 可以查看所有窗口和 pane，每个是忙是闲、收件箱里排着什么；在手机上输入的命令在电脑上执行。
 - 支持 tmux 风格的 `C-b` 前缀、分屏、copy mode、命令行、配置写法（`keepane import-config` 可以导入现成的 `.tmux.conf`）、格式串、hook 和插件。
-- 内置 17 套主题，从纸上写字到 2008 年的网吧，手机网页跟着用同一套配色；网页自己另有 9 种样式（见[主题](#主题)，或在网站上[逐个翻看](https://dfine.tech/keepane/#themes)）。
+- 内置 17 套主题，从纸上写字到 2008 年的网吧，手机网页跟着用同一套配色；网页自己另有 9 种样式（见[主题](#主题)）。
 
 支持 Windows（ConPTY），pane 里可运行 PowerShell、WSL 和 cmd；也支持 Linux 和 macOS，pane 里可运行 bash 和 zsh。
 
@@ -1036,11 +1036,16 @@ source-file ~/.keepane/themes/plain.conf   # 换回 tmux 的样子
 ```
 
 <p align="center">
-  <img src="docs/img/themes.png" width="900"
+  <img src="docs/img/themes.webp" width="900"
        alt="17 套内置主题，每套都是同样的两个窗口、三个 pane：paper-dark、paper、terminal；tokyo-night、tokyo-day、nord、gruvbox-dark、catppuccin-mocha、dracula；prism、citrus、aurora、synth-day；y2k-sky、y2k-candy、y2k-goth、y2k-netcafe">
 </p>
 
-一套一套地看，以及手机网页的 9 种样式：[dfine.tech/keepane/#themes](https://dfine.tech/keepane/#themes)。
+手机网页在配色之外，还有自己的 9 种样式：
+
+<p align="center">
+  <img src="docs/img/styles-zh.webp" width="800"
+       alt="手机网页的聊天在 9 种样式下的样子：默认、清爽、紧凑、活泼、液态玻璃、强交互、手绘、终端、柔光浮雕">
+</p>
 
 内置十七套主题，一个选项就能切换（手机页面上也能切）：默认的 `paper-dark` 和它的浅色版 `paper`（白纸，像 dfine.tech 白天的代码块）；`terminal`，所有颜色都用终端自己的（文字、背景和 16 色都跟着终端，终端的半透明、背景图和主题都会透出来，换终端主题时 keepane 跟着变）；0.37 及以前的默认 `tokyo-night` 和它的浅色版 `tokyo-day`；四套带两种强调色的浅色主题，手机页面把它们画成从一种渐变到另一种：`prism`（电光紫到青绿）、`citrus`（血橙到品红）、`aurora`（青绿到靛蓝）、`synth-day`（亮粉到海蓝）；还有 `nord`、`gruvbox-dark`、`catppuccin-mocha`、`dracula`；以及四套 Y2K 主题，取 2008 年网吧和聊天软件的气质，状态栏像聊天软件显示好友那样写当前 pane 的 agent（`[在线]`、`[忙碌中]`、`[等你回话]`）：浅色的 `y2k-sky`（白底天蓝栏）、`y2k-candy`（糖果粉），深色的 `y2k-goth`（黑底玫红紫，状态字用火星文）、`y2k-netcafe`（CRT 青绿）。Y2K 主题还有自己的形状：每个 pane 顶上一条标题栏（编号、标题和 agent 的在线状态），线型和窗口列表的位置也各不相同：`y2k-sky` 双线、窗口画成按钮；`y2k-candy` 细线、小花、窗口列表居中；`y2k-goth` 粗线、匕首、窗口列表靠右；`y2k-netcafe` ASCII 线、窗口列表正中。你自己设的形状（`pane-border-lines`、`pane-border-status`、`pane-border-format`、`status-justify`）换主题时会保留，`set -u` 还给主题。除了 `terminal`，别的主题都给 pane 画自己的背景色，终端会把它画成不透明的。
 
