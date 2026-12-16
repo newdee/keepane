@@ -944,7 +944,8 @@ fn launch(
 }
 
 /// After a program exits, how long its console must stay quiet before the
-/// exit is told, and the most that is waited for that.
+/// exit is told (where the console does not end with it), and the most that
+/// is waited for that.
 const EXIT_QUIET: std::time::Duration = std::time::Duration::from_millis(50);
 const EXIT_DRAIN_MOST: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -979,14 +980,20 @@ impl Drain {
         self.ended.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Wait until the console has ended or stayed quiet for `EXIT_QUIET`,
-    /// at most `EXIT_DRAIN_MOST`: what the program printed last is then
-    /// passed on before its exit.
-    fn settle(&self) {
+    /// Called when the program has exited: wait until what it printed last
+    /// has been read, at most `EXIT_DRAIN_MOST`, so that it is passed on
+    /// before the exit. A console that ends with its program (`ends`, a
+    /// Unix pty) says so by its end; one that does not (ConPTY) only by
+    /// staying quiet for `EXIT_QUIET`, counted from the exit or the last
+    /// read after it. Counted from the last read alone, a program that had
+    /// been quiet a while was told gone at once, its last words still on
+    /// their way (an `ssh` that could not connect, on a busy machine).
+    fn settle(&self, ends: bool) {
+        let exited = self.since.elapsed();
         let started = std::time::Instant::now();
         while !self.ended.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() < EXIT_DRAIN_MOST {
             let last = std::time::Duration::from_millis(self.last_ms.load(std::sync::atomic::Ordering::SeqCst));
-            if self.since.elapsed().saturating_sub(last) >= EXIT_QUIET {
+            if !ends && self.since.elapsed().saturating_sub(last.max(exited)) >= EXIT_QUIET {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1007,7 +1014,7 @@ fn watch(
         .name(format!("pane-{id}-wait"))
         .spawn(move || {
             let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
-            drain.settle();
+            drain.settle(crate::platform::console::PTY_ENDS_WITH_PROGRAM);
             let _ = tx.send(PaneEvent::Exit(id, generation, code));
         })
         .context("spawn waiter thread")?;
@@ -1337,6 +1344,9 @@ impl Pane {
 
     /// The size a pane of another machine is there.
     pub fn set_remote_size(&mut self, cols: u16, rows: u16) {
+        // At least 1 by 1, as the model is (what another machine says is
+        // not trusted to be).
+        let (cols, rows) = (cols.max(1), rows.max(1));
         (self.cols, self.rows) = (cols, rows);
         self.parser.screen_mut().set_size(rows, cols);
         if let Some(c) = &mut self.copy {
@@ -2666,17 +2676,64 @@ mod tests {
         p.press(&rec(0x4C, 'l' as u16, true, 0), true);
         assert_eq!(next(), [], "its program ended: nothing goes");
     }
-    /// The exit waits for the output: quiet for `EXIT_QUIET`, or the console
-    /// ended, at most `EXIT_DRAIN_MOST`.
+    /// The exit waits for the output: the console ended, or (a console that
+    /// does not end with its program) quiet for `EXIT_QUIET` from the exit
+    /// or the last read after it; at most `EXIT_DRAIN_MOST`.
     #[test]
     fn an_exit_waits_until_the_output_is_read() {
         use std::time::{Duration, Instant};
-        // Nothing read lately: about the quiet time.
+        // Nothing read for a while before the exit: the quiet is counted from
+        // the exit, so it still waits it (before, it returned at once and an
+        // `ssh`'s last words, still on their way, were lost).
         let d = Drain::new();
         std::thread::sleep(Duration::from_millis(60));
         let t = Instant::now();
-        d.settle();
-        assert!(t.elapsed() < EXIT_QUIET, "quiet already: {:?}", t.elapsed());
+        d.settle(false);
+        let took = t.elapsed();
+        assert!(took >= EXIT_QUIET && took < EXIT_DRAIN_MOST, "{took:?}");
+        // The last words read 30 ms after the exit: the quiet counts from them.
+        let d = Drain::new();
+        std::thread::sleep(Duration::from_millis(60));
+        let reader = d.clone();
+        let t = Instant::now();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            reader.read();
+            t.elapsed()
+        });
+        d.settle(false);
+        let took = t.elapsed();
+        let read_at = late.join().unwrap();
+        assert!(took >= EXIT_QUIET, "{took:?}");
+        if read_at < took {
+            // `read` stores whole milliseconds and settle looks every 10 ms.
+            assert!(took + Duration::from_millis(3) >= read_at + EXIT_QUIET, "returned {took:?}, read at {read_at:?}");
+        }
+        // A console that ends with its program waits for its end, quiet or
+        // not: here it ends 40 ms after the exit.
+        let d = Drain::new();
+        std::thread::sleep(Duration::from_millis(60));
+        let ender = d.clone();
+        let t = Instant::now();
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            let at = t.elapsed();
+            ender.end();
+            at
+        });
+        d.settle(true);
+        let took = t.elapsed();
+        let ended_at = end.join().unwrap();
+        assert!(
+            took >= ended_at.min(EXIT_DRAIN_MOST) && took < EXIT_DRAIN_MOST + Duration::from_millis(150),
+            "returned {took:?}, ended at {ended_at:?}"
+        );
+        // Never ending: the most, however quiet.
+        let d = Drain::new();
+        let t = Instant::now();
+        d.settle(true);
+        let took = t.elapsed();
+        assert!(took >= EXIT_DRAIN_MOST && took < EXIT_DRAIN_MOST + Duration::from_millis(200), "{took:?}");
         // Still reading (15 reads, about 10 ms apart): it returns only once
         // the reads have been quiet for `EXIT_QUIET` (or at the most), never
         // while they come. Checked against when each read really came: a
@@ -2696,7 +2753,7 @@ mod tests {
             at
         });
         std::thread::sleep(Duration::from_millis(5));
-        d.settle();
+        d.settle(false);
         let took = t.elapsed();
         let reads = feed.join().unwrap();
         let last_before = reads.iter().copied().filter(|r| *r <= took).max().unwrap_or_default();
@@ -2721,7 +2778,7 @@ mod tests {
         });
         d.end();
         let t = Instant::now();
-        d.settle();
+        d.settle(false);
         let took = t.elapsed();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         feed.join().unwrap();
@@ -2738,7 +2795,7 @@ mod tests {
             }
         });
         let t = Instant::now();
-        d.settle();
+        d.settle(false);
         let took = t.elapsed();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         feed.join().unwrap();
@@ -3236,6 +3293,69 @@ mod tests {
         pane.resize(50, 5);
         pane.parser.process(b"\x1b[1;50H\x1b[K");
         assert_eq!(pane.screen().size(), (5, 50));
+    }
+
+    /// A wide character fits in no row of a screen one column wide: it is
+    /// left out and the narrow ones around it are kept. A
+    /// screen one row high scrolls the row it wraps off the top. Neither
+    /// panics (the vendored vt100 counted on both, `KEEPANE-PATCH.md`).
+    #[test]
+    fn a_narrow_or_low_screen_takes_wide_characters_without_panicking() {
+        let mut p = vt100::Parser::new(3, 1, 10);
+        p.process("中a中\r\nb".as_bytes());
+        assert_eq!(p.screen().contents(), "a\nb");
+        // One row: each character past the edge wraps by scrolling.
+        for cols in [1, 2, 3] {
+            let mut p = vt100::Parser::new(1, cols, 10);
+            p.process("ab中cd中中".as_bytes());
+            let shown = p.screen().contents();
+            let want = if cols == 1 { "d" } else { "中" };
+            assert_eq!(shown, want, "{cols} columns");
+        }
+        // Shrunk to one column with wide characters already on the screen.
+        let mut p = vt100::Parser::new(2, 10, 0);
+        p.process("中中".as_bytes());
+        p.screen_mut().set_size(2, 1);
+        p.process("中x".as_bytes());
+        assert_eq!(p.screen().size(), (2, 1));
+    }
+
+    /// A line feed sent ends its row's line: a row wrapped by text that was
+    /// then overwritten with spaces (PSReadLine clearing its grey guess, as
+    /// recorded from ConPTY) is not joined to the next. A real wrap stays.
+    #[test]
+    fn a_line_feed_sent_ends_a_wrapped_row() {
+        // 10 columns. The command `cmd` and a guess after it that wraps,
+        // the guess cleared with spaces, then Enter: CR LF, the output.
+        let mut p = vt100::Parser::new(5, 10, 0);
+        p.process(b"PS> cmd\x1b[2;3mGUESS-GUESS\x1b[0m");
+        assert!(p.screen().row_wrapped(0), "the guess wrapped the row");
+        p.process(b"\x1b[1;8H   \x1b[2;1H        \x1b[1;8H\r\nout\r\n");
+        assert!(!p.screen().row_wrapped(0), "Enter ended the command's row");
+        let lines: Vec<String> = p.screen().contents().lines().map(|l| l.trim_end().to_string()).collect();
+        assert_eq!(lines, ["PS> cmd", "out"]);
+        // Text that runs past the edge stays one line, the line feed sent
+        // from the row it ran onto.
+        let mut p = vt100::Parser::new(5, 10, 0);
+        p.process(b"abcdefghijKLM\r\nnext");
+        assert!(p.screen().row_wrapped(0) && !p.screen().row_wrapped(1));
+        assert_eq!(p.screen().contents(), "abcdefghijKLM\nnext");
+    }
+
+    /// A size of 0 (another machine's word for one, a model made before its
+    /// size is known) is taken as 1: every `rows - 1` in vt100 counts on it.
+    #[test]
+    fn a_screen_is_one_by_one_at_least() {
+        let mut p = vt100::Parser::new(0, 0, 0);
+        assert_eq!(p.screen().size(), (1, 1));
+        p.process("hello\r\n中".as_bytes());
+        p.screen_mut().set_size(0, 5);
+        assert_eq!(p.screen().size(), (1, 5));
+        p.process(b"ab");
+        let mut pane = quiet_pane(20, 5, 10);
+        pane.set_remote_size(0, 0);
+        assert_eq!(pane.screen().size(), (1, 1));
+        assert_eq!((pane.cols, pane.rows), (1, 1));
     }
 
     /// A pane fed by hand: its own program exits at once and its output is

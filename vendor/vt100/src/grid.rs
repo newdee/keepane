@@ -21,6 +21,7 @@ pub struct Grid {
 
 impl Grid {
     pub fn new(size: Size, scrollback_len: usize) -> Self {
+        let size = size.at_least_one();
         Self {
             size,
             pos: Pos::default(),
@@ -79,6 +80,7 @@ impl Grid {
     }
 
     pub fn set_size(&mut self, size: Size) {
+        let size = size.at_least_one();
         if size.cols != self.size.cols {
             for row in &mut self.rows {
                 row.wrap(false);
@@ -725,7 +727,12 @@ impl Grid {
             let mut prev_pos = self.pos;
             self.pos.col = 0;
             let scrolled = self.row_inc_scroll(1);
-            prev_pos.row -= scrolled;
+            // (keepane) On a screen one row high the row written scrolls off
+            // the top: there is no row left on screen to mark as wrapped.
+            let Some(row) = prev_pos.row.checked_sub(scrolled) else {
+                return;
+            };
+            prev_pos.row = row;
             let new_pos = self.pos;
             self.drawing_row_mut(prev_pos.row)
                 // we assume self.pos.row is always valid, and so prev_pos.row
@@ -778,6 +785,15 @@ impl Grid {
 pub struct Size {
     pub rows: u16,
     pub cols: u16,
+}
+
+impl Size {
+    /// (keepane) The grid's size: one row and one column at least. Every
+    /// `rows - 1` and `cols - 1` here counts on it, and a size can come from
+    /// another machine as 0.
+    fn at_least_one(self) -> Self {
+        Self { rows: self.rows.max(1), cols: self.cols.max(1) }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]

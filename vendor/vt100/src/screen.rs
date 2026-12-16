@@ -746,6 +746,12 @@ impl Screen {
             .try_into()
             // width() can only return 0, 1, or 2
             .unwrap();
+        // (keepane) A wide character in a screen one column wide fits
+        // nowhere: it is left out. Everything below counts on the character
+        // fitting in a row.
+        if width > size.cols {
+            return;
+        }
 
         // it doesn't make any sense to wrap if the last column in a row
         // didn't already have contents. don't try to handle the case where a
@@ -981,6 +987,15 @@ impl Screen {
     }
 
     pub(crate) fn lf(&mut self) {
+        // (keepane) A line feed sent ends the line of the row it leaves: that
+        // row is no longer wrapped, as the Windows console (ConPTY's own
+        // screen) and Windows Terminal have it. A row once wrapped by text
+        // later overwritten with spaces (PSReadLine clearing its grey
+        // prediction) otherwise joined a command to its output.
+        let row = self.grid().pos().row;
+        if let Some(r) = self.grid_mut().drawing_row_mut(row) {
+            r.wrap(false);
+        }
         self.grid_mut().row_inc_scroll(1);
     }
 

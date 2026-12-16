@@ -14,7 +14,27 @@ character and then erasing near the right edge panics with
 `index out of bounds: the len is N but the index is N` (`row.rs:89`).
 Regression test: `server::pane::tests::shrink_through_wide_char_then_erase_does_not_panic`.
 
-keepane also adds, beside that fix (each marked `(keepane)` in the source):
+Two more fixes of the same kind (upstream counted on a screen being big
+enough), each marked `(keepane)`:
+
+- `Grid::new` / `Grid::set_size` take a size of 0 as 1 (`Size::at_least_one`):
+  every `rows - 1` and `cols - 1` counts on it, and a size can come from
+  another machine. `Screen::text` leaves out a wide character on a screen
+  one column wide (it fits in no row), and
+  `Grid::col_wrap` marks no row as wrapped when the row it wrapped scrolled
+  off a screen one row high. Before, each underflowed and panicked.
+  Regression tests: `server::pane::tests::a_narrow_or_low_screen_takes_wide_characters_without_panicking`,
+  `server::pane::tests::a_screen_is_one_by_one_at_least`.
+
+- `Screen::lf`: a line feed sent ends the line of the row it leaves (its
+  wrapped flag cleared), as the Windows console that ConPTY renders from and
+  Windows Terminal do; upstream (and tmux) keep the flag. A row wrapped by
+  text later overwritten with spaces (PSReadLine clearing its grey
+  prediction) was otherwise joined to the command's output in
+  `capture-pane -J` and the web page's copies. Regression test:
+  `server::pane::tests::a_line_feed_sent_ends_a_wrapped_row`.
+
+keepane also adds, beside those fixes (each marked `(keepane)` in the source):
 
 - `Grid::scrollback_rows` / `Screen::scrollback_rows`: the scrollback's
   length without moving through it.

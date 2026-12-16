@@ -2245,9 +2245,25 @@ pub fn draw_chart(g: &mut Grid, area: Rect, nodes: &[ChartNode], sel: usize, all
         let (sx, s) = if x < 0 { (0, skip_cols(s, (-x) as usize)) } else { (x, s.to_string()) };
         g.put_str(area.x + sx as u16, y as u16, &s, style, (aw - sx) as u16);
     };
-    // Up and down in the middle too, when it fits; else from the top.
-    let (top, bottom) = (area.y as usize, area.y as usize + body_h);
-    let mut y = top + body_h.saturating_sub(need(level, root_h, links)) / 2;
+    // Each row's height, and where it starts below the chart's top.
+    let height_of = |r: usize| match (level, r) {
+        (ChartLevel::Box(_), 0) => root_h,
+        (ChartLevel::Box(_), _) => 4,
+        _ => 1,
+    };
+    let row_top = |r: usize| (0..r).map(|k| height_of(k) + links).sum::<usize>();
+    // Up and down in the middle too, when it fits; else scrolled so that the
+    // selection's row is in the middle, no blank past either end (as across).
+    let (top, bottom) = (area.y as isize, (area.y as usize + body_h) as isize);
+    let total = need(level, root_h, links);
+    let mut y = if total <= body_h {
+        top + ((body_h - total) / 2) as isize
+    } else {
+        let on = rows.iter().position(|r| r.contains(&sel)).unwrap_or(0);
+        let mid = row_top(on) + height_of(on) / 2;
+        top - mid.saturating_sub(body_h / 2).min(total - body_h) as isize
+    };
+    let shown_at = |y: isize| y >= top && y < bottom;
     for (r, row) in rows.iter().enumerate() {
         // The joins from the row above: down from each parent, then across.
         let shown: Vec<usize> = if r + 1 < rows.len() { rows[r + 1].clone() } else { Vec::new() };
@@ -2257,20 +2273,17 @@ pub fn draw_chart(g: &mut Grid, area: Rect, nodes: &[ChartNode], sel: usize, all
                 if under.is_empty() {
                     continue;
                 }
-                if links == 2 && y < bottom && (0..aw).contains(&mid(p)) {
+                if links == 2 && shown_at(y) && (0..aw).contains(&mid(p)) {
                     g.put_str(area.x + mid(p) as u16, y as u16, "│", line, 1);
                 }
-                if y + links - 1 < bottom {
-                    chart_bar(g, area, (y + links - 1) as u16, mid(p), &under, line);
+                let bar = y + links as isize - 1;
+                if shown_at(bar) {
+                    chart_bar(g, area, bar as u16, mid(p), &under, line);
                 }
             }
-            y += links;
+            y += links as isize;
         }
-        let height = match (level, r) {
-            (ChartLevel::Box(_), 0) => root_h,
-            (ChartLevel::Box(_), _) => 4,
-            _ => 1,
-        };
+        let height = height_of(r);
         for &i in row {
             let (x, w) = (xs[i], ws[i]);
             if x >= aw || x + w as i32 <= 0 {
@@ -2285,10 +2298,14 @@ pub fn draw_chart(g: &mut Grid, area: Rect, nodes: &[ChartNode], sel: usize, all
             };
             let last = lines.len().saturating_sub(1);
             for (dy, s) in lines.iter().enumerate() {
-                let yy = y + dy;
+                let yy = y + dy as isize;
                 if yy >= bottom {
                     break;
                 }
+                if yy < top {
+                    continue;
+                }
+                let yy = yy as usize;
                 let text = text_of(i, dy == 1 || height == 1);
                 // How many characters at each end are the block's edge: a
                 // box's `│ ` and ` │`, a line's `[` and `]`; its top and
@@ -2316,14 +2333,14 @@ pub fn draw_chart(g: &mut Grid, area: Rect, nodes: &[ChartNode], sel: usize, all
         }
         // More of the row than the screen shows: a mark at that end, on
         // the line of the names.
-        let names = y + usize::from(height > 1);
-        if names < bottom && row.iter().any(|&i| xs[i] < 0) {
+        let names = y + isize::from(height > 1);
+        if shown_at(names) && row.iter().any(|&i| xs[i] < 0) {
             g.put_str(area.x, names as u16, "‹", line, 1);
         }
-        if names < bottom && row.iter().any(|&i| xs[i] + ws[i] as i32 > aw) {
+        if shown_at(names) && row.iter().any(|&i| xs[i] + ws[i] as i32 > aw) {
             g.put_str(area.x + area.w - 1, names as u16, "›", line, 1);
         }
-        y += height;
+        y += height as isize;
     }
     draw_chooser_footer(g, area, nodes.len(), sel, "hjkl move", actions, status);
 }
@@ -4531,10 +4548,35 @@ mod tests {
         let root = |t: &[String]| t.iter().position(|r| r.contains("keepane")).unwrap();
         assert_eq!(root(&deep), root(&short), "{}\n----\n{}", deep.join("\n"), short.join("\n"));
         assert!(!short.join("\n").contains("╭ session"), "the bare machine's branch stops at it");
-        // Too tall for the screen: from the top, as before.
+        // Too tall for the screen: scrolled so that the selection is in view
+        // (before, from the top, and a deep one fell off the bottom), with
+        // no blank below the tree; one near the top shows the top.
         let mut g = Grid::new(80, 16);
         draw_chart(&mut g, Rect { x: 0, y: 0, w: 80, h: 16 }, &nodes, 4, false, "", "");
+        let t = chart_text(&g);
+        let y = t
+            .iter()
+            .position(|r| r.contains("4  0:pwsh*"))
+            .unwrap_or_else(|| panic!("the selection is drawn: {}", t.join("\n")));
+        let x = t[y][..t[y].find("4  0:pwsh*").unwrap()].width() as u16;
+        assert!(g.get(x, y as u16).style.bold, "the selection, in the highlight: {}", t.join("\n"));
+        assert!(!t[0].contains("keepane") && !t[14].is_empty(), "scrolled to the bottom: {}", t.join("\n"));
+        let mut g = Grid::new(80, 16);
+        draw_chart(&mut g, Rect { x: 0, y: 0, w: 80, h: 16 }, &nodes, 1, false, "", "");
         assert!(chart_text(&g)[0].contains("keepane"), "{}", chart_text(&g).join("\n"));
+        // The whole tree, deeper than the screen in any size: the selection
+        // at the bottom of a chain of 30 is drawn, and so is the top one's.
+        let mut chain = vec![n("", 0, "keepane", false)];
+        for d in 1..=30 {
+            chain.push(n("window", d, &format!("{d}  w{d}"), false));
+        }
+        for sel in [30, 1] {
+            let mut g = Grid::new(40, 12);
+            draw_chart(&mut g, Rect { x: 0, y: 0, w: 40, h: 12 }, &chain, sel, true, "", "");
+            let t = chart_text(&g);
+            let all = t[..11].join("\n");
+            assert!(all.contains(&sel.to_string()), "selection {sel} drawn: {all}");
+        }
     }
 
     /// A row wider than the screen scrolls to keep the branch's block in

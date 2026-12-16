@@ -12,6 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 /// the pane's only one.
 pub const PTY_HAS_SCREEN: bool = false;
 
+/// A pty's reader comes to its end once the programs in it have all closed
+/// it: when a pane's program exits, the end says everything it printed has
+/// been read.
+pub const PTY_ENDS_WITH_PROGRAM: bool = true;
+
 /// Write `text` to this process's terminal (`/dev/tty`), whatever stdout is:
 /// the helper that prints a resumed pane's saved output (`keepane __replay`).
 pub fn write_to_console(text: &str) -> Result<()> {

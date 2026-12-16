@@ -33,6 +33,10 @@ const WINDOW_BUFFER_SIZE_EVENT: u16 = 0x0004;
 /// process in the console (`keepane __replay`).
 pub const PTY_HAS_SCREEN: bool = true;
 
+/// A pseudo console outlives the program in it (until keepane closes it):
+/// its output has no end to wait for when the program exits, only a quiet.
+pub const PTY_ENDS_WITH_PROGRAM: bool = false;
+
 /// Write `text` to this process's console screen (`CONOUT$`), VT sequences
 /// interpreted, whatever the standard handles are: a process started into
 /// a ConPTY gets no usable stdout, only the console itself. For the helper
