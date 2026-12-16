@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { ArrowLeft, AtSign, Hash, MessagesSquare, PanelLeftClose, PanelLeftOpen, Paperclip, Reply, SendHorizontal, Users, X } from "lucide-react";
+import { ArrowLeft, AtSign, MessagesSquare, PanelLeftClose, PanelLeftOpen, Paperclip, Reply, SendHorizontal, Users, X } from "lucide-react";
 import { FileChip, GroupFiles } from "./Files";
 import { MicButton, joinSaid } from "./Voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -73,14 +73,15 @@ function Quote({ n, line, person }: { n: number; line?: Line; person: boolean })
 }
 
 /** The members' colours, by the order they joined (as the board's): six
- *  that read on a light page and a dark one. */
+ *  that read on a light page and a dark one. `mark` is a channel mark's
+ *  fill, dark enough for white letters on it (4.5:1). */
 const PALETTE = [
-  { dot: "bg-cyan-500", text: "text-cyan-600 dark:text-cyan-400", soft: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300" },
-  { dot: "bg-fuchsia-500", text: "text-fuchsia-600 dark:text-fuchsia-400", soft: "bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300" },
-  { dot: "bg-blue-500", text: "text-blue-600 dark:text-blue-400", soft: "bg-blue-500/12 text-blue-700 dark:text-blue-300" },
-  { dot: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400", soft: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
-  { dot: "bg-amber-500", text: "text-amber-600 dark:text-amber-400", soft: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
-  { dot: "bg-rose-500", text: "text-rose-600 dark:text-rose-400", soft: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
+  { dot: "bg-cyan-500", mark: "bg-cyan-700", text: "text-cyan-600 dark:text-cyan-400", soft: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300" },
+  { dot: "bg-fuchsia-500", mark: "bg-fuchsia-700", text: "text-fuchsia-600 dark:text-fuchsia-400", soft: "bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300" },
+  { dot: "bg-blue-500", mark: "bg-blue-700", text: "text-blue-600 dark:text-blue-400", soft: "bg-blue-500/12 text-blue-700 dark:text-blue-300" },
+  { dot: "bg-emerald-500", mark: "bg-emerald-700", text: "text-emerald-600 dark:text-emerald-400", soft: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
+  { dot: "bg-amber-500", mark: "bg-amber-700", text: "text-amber-600 dark:text-amber-400", soft: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
+  { dot: "bg-rose-500", mark: "bg-rose-700", text: "text-rose-600 dark:text-rose-400", soft: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
 ];
 
 const isPerson = (h: string) => h.startsWith("you@");
@@ -333,11 +334,42 @@ export function ChatView({ wide, readOnly, onClose }: { wide: boolean; readOnly:
   );
 }
 
-/** A channel's mark: `#` on its own colour. */
+/** A character that is as wide as two letters (Chinese, Japanese, Korean):
+ *  one of them fills a mark. */
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** One character in capitals, unless that makes it two (`ß` → `SS`). */
+const capital = (c: string) => {
+  const up = c.toUpperCase();
+  return [...up].length === 1 ? up : c;
+};
+
+/** What a channel's mark says: the first letters of its first two words
+ *  (`unifyterm-keepane` → `UK`, `release` → `R`), or its first character
+ *  when that is a wide one (`发版` → `发`); `#` when it has no word (a name
+ *  is letters, digits, `-` and `_`). */
+function markOf(name: string) {
+  const words = name.split(/[-_]+/).filter(Boolean);
+  if (!words.length) return "#";
+  const first = [...words[0]][0];
+  if (WIDE.test(first)) return first;
+  const second = words.length > 1 ? [...words[1]][0] : "";
+  return capital(first) + (second && !WIDE.test(second) ? capital(second) : "");
+}
+
+/** A channel's mark: the start of its name on its own colour. */
 function ChannelMark({ name, small }: { name: string; small?: boolean }) {
   return (
-    <span className={"grid shrink-0 place-items-center text-white shadow-sm " + (small ? "size-8 rounded-[10px] " : "size-10 rounded-[13px] ") + channelColour(name).dot}>
-      <Hash className={small ? "size-4" : "size-4.5"} />
+    <span
+      aria-hidden="true"
+      data-mark
+      className={
+        "grid shrink-0 place-items-center font-bold leading-none tracking-tight text-white shadow-sm " +
+        (small ? "size-8 rounded-[10px] text-[13px] " : "size-10 rounded-[13px] text-[15px] ") +
+        channelColour(name).mark
+      }
+    >
+      {markOf(name)}
     </span>
   );
 }

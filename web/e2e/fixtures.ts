@@ -79,6 +79,34 @@ export async function showKeys(browser: Browser): Promise<void> {
 }
 
 /**
+ * The contrast of each visible element `css` finds: its text colour against
+ * its own fill (WCAG ratio, rounded to 2 places), with what it says. For text
+ * that `illegible` does not look at (not a button, or hidden from readers).
+ */
+export const contrasts = (browser: Browser, css: string): Promise<{ text: string; ratio: number }[]> =>
+  browser.evaluate((sel) => {
+    const ink = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgb = (c: string): number[] => {
+      ink.clearRect(0, 0, 1, 1);
+      ink.fillStyle = "#000";
+      ink.fillStyle = c;
+      ink.fillRect(0, 0, 1, 1);
+      return [...ink.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    };
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return [...document.querySelectorAll<HTMLElement>(sel as string)]
+      .filter((el) => el.getBoundingClientRect().width > 0)
+      .map((el) => {
+        const st = getComputedStyle(el);
+        const [a, b] = [lum(rgb(st.color)), lum(rgb(st.backgroundColor))].sort((x, y) => y - x);
+        return { text: el.textContent ?? "", ratio: Math.round(((a + 0.05) / (b + 0.05)) * 100) / 100 };
+      });
+  }, css);
+
+/**
  * What cannot be read, in each of the page's styles: every visible button
  * and chat bubble with a fill of its own whose text (or icon) against that
  * fill is under 3:1 (WCAG, for controls). A fill not quite opaque is taken

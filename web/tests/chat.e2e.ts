@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect } from "e2e";
 import { afterEach, beforeEach } from "@e2e-dev/web";
-import { dialog, illegible, test } from "../e2e/fixtures.ts";
+import { contrasts, dialog, illegible, test } from "../e2e/fixtures.ts";
 import { EXE, SOCKET, keyOn, kp, page, paneNumber, portOf, token } from "../e2e/keepane.ts";
 
 type Line = { seq: number; kind: string; text: string; from?: { handle: string }; files?: { name: string; size: number; file: string }[]; re?: number };
@@ -128,6 +128,82 @@ test("the channels fold to a strip of their marks, unread counts kept, and stay 
   await expect(list.getByRole("button", `#${newer}`)).toBeVisible();
   await expect(browser.locator("[data-chat-rail]")).toHaveCount(0);
   await browser.locator("#nav-panes").click();
+});
+
+test("a channel's mark says the start of its name, in the list, on the strip and over the channel", async ({ app, screen, browser }) => {
+  // Names the server takes (letters of any script, digits, - and _); what
+  // each mark must say is the rule's, written out here, not the page's.
+  const wide = `发版${tok}`;
+  const bare = "_-_"; // not "-…": that reads as an option
+  try {
+    kp("chat-delete", bare);
+  } catch {
+    // Not left from an earlier run: nothing to clear.
+  }
+  kp("chat-new", wide);
+  kp("chat-new", bare);
+  try {
+    const names = channels().map((c) => c.name);
+    for (const n of [older, newer, wide, bare]) expect(names).toContain(n);
+    const want: [string, string][] = [
+      [older, "AO"],
+      [newer, "ZN"],
+      [wide, "发"],
+      [bare, "#"],
+    ];
+    const marks = (within: string) =>
+      browser.evaluate(
+        (sel) => Object.fromEntries([...document.querySelectorAll(sel as string)].map((b) => [b.getAttribute("aria-label")!.split(" · ")[0], b.querySelector("[data-mark]")?.textContent ?? null])),
+        within,
+      );
+    await app.open(page(portOf(app.baseUrl)));
+    await browser.locator("#nav-chat").click();
+    const list = screen.getByRole("complementary", "频道");
+    await expect(list.getByRole("button", `#${bare}`)).toBeVisible();
+    const inList = await marks('aside[aria-label="频道"] button[aria-label^="#"]');
+    for (const [n, m] of want) expect(inList[`#${n}`], n).toBe(m);
+    // Over the channel opened: the same mark, smaller.
+    await list.getByRole("button", `#${wide}`).click();
+    await expect(screen.getByRole("region", `#${wide}`)).toBeVisible();
+    await expect(browser.locator(`section[aria-label="#${wide}"] [data-mark]`)).toHaveText("发");
+    // Folded to the strip: the mark is all there is, so it is the same.
+    await browser.locator("#chat-fold").click();
+    await expect(browser.locator("[data-chat-rail]")).toBeVisible();
+    const onStrip = await marks("[data-chat-rail] button");
+    for (const [n, m] of want) expect(onStrip[`#${n}`], n).toBe(m);
+    // Marks read in light and dark: letters on a fill, 4.5:1 at least (WCAG
+    // AA for text under 18.66 px bold). A mark's colour comes from its name
+    // (the page's hash, mod its 6 colours): names are picked so that every
+    // colour is drawn, and the page is checked to draw 6.
+    const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const extras: string[] = [];
+    for (let i = 0, got = new Set(); got.size < 6; i++) {
+      const n = `m${i}${tok}`;
+      if (!got.has(hash(n) % 6)) (got.add(hash(n) % 6), extras.push(n));
+    }
+    for (const n of extras) kp("chat-new", n);
+    try {
+      for (const mode of ["dark", "light"]) {
+        await browser.evaluate((m) => (localStorage.setItem("keepane-mode", m), null), mode);
+        await browser.reload();
+        await browser.locator("#nav-chat").click();
+        for (const n of extras) await expect(browser.locator(`[data-chat-rail] button[aria-label="#${n}"]`)).toBeVisible();
+        await expect.poll(() => browser.evaluate((m) => document.documentElement.classList.contains(m), mode)).toBe(true);
+        const seen = await contrasts(browser, "[data-chat-rail] [data-mark]");
+        const fills = await browser.evaluate(() => new Set([...document.querySelectorAll("[data-chat-rail] [data-mark]")].map((m) => getComputedStyle(m).backgroundColor)).size);
+        expect(fills, `${mode}: every colour drawn`).toBe(6);
+        expect(seen.filter((s) => s.ratio < 4.5), mode).toEqual([]);
+      }
+    } finally {
+      for (const n of extras) kp("chat-delete", n);
+    }
+    await browser.evaluate(() => (localStorage.removeItem("keepane-mode"), localStorage.removeItem("keepane-chat-rail"), null));
+    await browser.reload();
+    await browser.locator("#nav-panes").click();
+  } finally {
+    kp("chat-delete", wide);
+    kp("chat-delete", bare);
+  }
 });
 
 test("a file sent in a channel shows by name and size and saves as it was sent", async ({ app, screen, browser }) => {
