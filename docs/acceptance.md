@@ -8075,3 +8075,30 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | R3 | 边界与退化输入 + 可复现 | 真 server（scratch，`-L r3narrow`）把 pane 缩到 1×7、1×1、2×1、3×2，各送 `中中中x中`，再放大；Linux 32 个忙循环占满 CPU，ssh 失败 e2e 连跑 5 次、退出等待单测连跑 5 次；网页连建两次 | 4 个尺寸 server 都在、放大后 `-J` 读到命令和输出各一行；ssh 5/5、drain 5/5（这说明负载下没变坏；旧代码没在同样负载下对照，修复的证据是 R2 的 M4）；两次哈希都是 41F3BC8FA84A，网页 CR 0 | 干净（3/3），验收通过 |
 
 注：`resize-window` 把窗口夹到至少 10×3，1 列的 pane 只能靠 `split-window` + `resize-pane` 得到。
+## 284. 分享页的 HTML 预览按电脑宽度排版再缩小；网页里的预览窗口加宽（2026-12-17）
+
+用户："keepane在分享页点击预览网页时，为什么只能看到网页中间一块？为什么不是缩放的？"看过根源分析后"A 和 B 都做吧，改吧"，"做完一起发版"。
+
+根源：分享页把 HTML 放进 iframe，iframe 对页面来说就是一个窗口，页面按 iframe 的宽度排版；iframe 不缩放，`meta viewport` 在 iframe 里也不起作用。网页 Shares 的预览窗口最宽 896 px，里面约 850 px；用户的页面（`grid-template-columns: 760px minmax(340px, 500px)` + 间距和边距）至少要 1220 px，又用了 `justify-content: center`，窄了就向两边等量溢出，左边那部分永远滚不到，所以只看到中间。页面本身在 850 px 宽的普通窗口里也会这样。
+
+定性：结构问题——预览把自己当成一个窄窗口，而大部分分享的 HTML 是为电脑窗口做的。全仓搜了其他预览 HTML 的地方：群文件预览只认文本、图片、PDF、音视频（`web::preview::Kind` 没有 HTML），一次性链接把 HTML 当文本显示；只有分享页这一处。
+
+改动：
+- A（根治，`share_page.rs`/`share.rs`）：HTML 预览默认"Fit"：iframe 按 `FIT_WIDTH` = 1280 CSS px 排版，房间不够宽时整体缩小，比例从 0.95 往下每 0.05 一档到 0.2，取放得下的最大一档；房间 ≥ 1280 时按房间宽度排版、不缩放。分享页规定没有脚本，所以比例不是算出来的，是 16 条容器查询（`@container fit (width < Npx)`），后面的规则覆盖前面的。缩小后高度是 `100% / 比例`，缩完正好填满房间（页面里的 `100vh` 等于看得见的高度）。dock 里的标签从"Page / Source"变成"Fit / 100% / Source"；`?view=full`（100%）是原来的样子。
+- B（补丁，`Shares.tsx`）：网页里的预览窗口从 `sm:max-w-4xl`（896 px）改成最宽 1600 px，高从 70dvh 到 75dvh。实际宽度是屏幕减去 HeroUI 容器两边各 40 px 的边距（`sm:p-10`）：1280 宽的屏幕上窗口 1200、页面 1152，里面的分享页正好按 0.9 显示 1280 宽的页面。原先写成 `min(96vw,1600px)`，测出来 96vw 永远到不了（容器边距先挡住），改成只写 1600 上限。
+
+会不会引入新 bug：
+- 窄的、自适应的页面（手机页面）在 Fit 下也按 1280 排版再缩小，手机上字很小（390 px 宽时比例 0.3）——这是取舍，100% 标签就是原来的样子。
+- Markdown、文本、一次性链接、文件夹不变（R3 逐一核对）；原来 `?view=source` 不变。
+- 原来"Page"标签改名"Fit"：旧链接不带 view，照样打开 Fit。
+
+开发中发现并已修（验收开始前）：e2e 第一次量窗口宽度时窗口还在放大动画里（差 2.4 px），改成 poll；然后发现差值是稳定的——是容器边距，不是动画，见上面 B。ego lite 打不开 127.0.0.1、localhost 和 file://（"Not allowed"，两种写法都失败后停下），截图改用无头 Edge：1000 px 下整页都在（0.75）、390 px 下整页都在（0.3）、100% 下仍是原来的两边被切。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| 第一次 | 范围内测试 + 代码正确性 | fmt、clippy、lib share+man、Rust e2e 4 个分享测试、`npm run check`、网页 files 测试；review 全部 diff | 发现 2 处（都在测试代码）：clippy `double_ended_iterator_last`（单测里 `.filter().last()`）；`npm run check` TS2339——`files.e2e.ts` 模块里有个变量叫 `window`，遮住了 evaluate 回调里的浏览器 `window`（运行时回调在浏览器里，所以测试照过）。改 `.rev().find()`、`globalThis.innerWidth` | 不计数 |
+| R1 | 同上 | 重跑 | fmt 0、clippy 0；lib share+man 45 过；Rust e2e 4/4；check 0；网页 files 4/4；网页哈希 8906C596B8CC。review：标签链接都经 `at()`，文件夹里的页面带 `f=`；Fit 的高度 = 房间 / 比例 | 干净（1/3） |
+| R2 | 机制通路（变异） | 5 个变异各跑对应测试，按字节恢复并核对哈希，重建 | 5/5 被抓：M1 没有缩放档（单测）、M2 忽略 100%（Rust e2e，e2e.rs:7040）、M3 不居中（网页 e2e，left = −480）、M4 窗口回到 4xl（网页 e2e）、M5 档位错一格（单测）。恢复后网页哈希仍是 8906C596B8CC，工作区只有本次改动 | 干净（2/3） |
+| R3 | 边界与退化输入 + 可复现 | scratch server：文件夹里名字带空格的 HTML、一次性链接的 HTML、Markdown 加 `?view=full`、HTML 加 `?view=bogus`、同一页取两次 | 文件夹里的页面 Fit、三个标签都带 `f=sub%20dir/a%20b.html`；一次性：文本、无 fit、无标签；Markdown：照常渲染、无 fit、标签 Rendered/Source；bogus：Fit 且 Fit 标签亮；两次逐字节相同（12496 字符）。检查脚本把 `f=` 里的 `/` 期望成 `%2F`，是脚本写错（服务器本来就不转义 `/`，实际 HTML 已核对），照常计数 | 干净（3/3），验收通过 |
+
+范围说明：只跑了改动所及的测试（share、share_page、man、Rust e2e 分享测试、网页 files）；改动不涉及平台差异，Linux 留给 CI。

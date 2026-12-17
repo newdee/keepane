@@ -7031,6 +7031,14 @@ async fn a_browser_sees_what_is_shared_and_chooses_to_download() {
     let (_, _, body) = page(&html).await;
     assert!(body.contains("<iframe class=html sandbox=allow-scripts src=\"?raw=1\""), "{body}");
     assert!(body.contains("Shown in a sandbox"), "{body}");
+    // Fitted first (laid out for a computer, made smaller); `100%` lays it
+    // out as wide as the room, with no fitting.
+    assert!(body.contains("<div class=fit><iframe") && body.contains("@container fit"), "{body}");
+    assert!(body.contains("aria-current=page>Fit</a><a href=\"?view=full\">100%</a>"), "{body}");
+    let (_, _, full) = page(&format!("{html}?view=full")).await;
+    assert!(full.contains("<iframe class=html sandbox=allow-scripts src=\"?raw=1\""), "{full}");
+    assert!(!full.contains("class=fit") && !full.contains("@container"), "{full}");
+    assert!(full.contains("aria-current=page>100%</a>"), "{full}");
     let (status, head, raw) = fetch(&format!("{html}?raw=1"), "GET", "").await;
     assert_eq!(status, 200, "{head}");
     let p = policy(&head);

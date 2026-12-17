@@ -31,8 +31,10 @@ pub enum Preview {
     Audio { src: String },
     /// A video, in the browser's own player.
     Video { src: String },
-    /// An HTML page, in a sandboxed frame.
-    Html { src: String },
+    /// An HTML page, in a sandboxed frame; `fit`: laid out as wide as a
+    /// computer's window (`FIT_WIDTH`) and made smaller to fit the room,
+    /// else laid out as wide as the room.
+    Html { src: String, fit: bool },
     /// A folder: its entries, each a link to its own page.
     Folder { entries: Vec<Entry> },
     /// Nothing to show, and why.
@@ -241,6 +243,7 @@ pub fn page(meta: &Meta, preview: &Preview) -> String {
     // What is good to know but not to look at all the time: behind the ⓘ.
     let banner = meta.banner.as_ref().map(|b| format!("<p class=banner>{}</p>", esc(b))).unwrap_or_default();
     let body = preview_html(preview);
+    let fit = if matches!(preview, Preview::Html { fit: true, .. }) { fit_style() } else { String::new() };
     // A page, a PDF, a video or a picture takes all the room there is; a
     // card (a link for once, nothing to show, a sound) sits in the middle.
     let main_class = match preview {
@@ -251,7 +254,7 @@ pub fn page(meta: &Meta, preview: &Preview) -> String {
     };
     format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-         <meta name=referrer content=no-referrer><meta name=color-scheme content=\"dark light\"><title>{name}</title><style>{STYLE}</style>\
+         <meta name=referrer content=no-referrer><meta name=color-scheme content=\"dark light\"><title>{name}</title><style>{STYLE}{fit}</style>\
          <main{main_class}>{body}</main>\
          <footer class=strip><div class=dock><span class=badge aria-hidden=true>{badge}</span>\
          <div class=meta><h1 title=\"{name}\">{name}</h1><p class=sub>{sub}</p></div>{tabs}\
@@ -333,8 +336,12 @@ fn preview_html(p: &Preview) -> String {
         Preview::Video { src } => {
             format!("<video class=video controls preload=metadata playsinline src=\"{}\"></video>", esc(src))
         }
-        Preview::Html { src } => {
-            format!("<iframe class=html sandbox=allow-scripts src=\"{}\" title=\"The shared page\"></iframe>", esc(src))
+        Preview::Html { src, fit } => {
+            let frame = format!(
+                "<iframe class=html sandbox=allow-scripts src=\"{}\" title=\"The shared page\"></iframe>",
+                esc(src)
+            );
+            if *fit { format!("<div class=fit>{frame}</div>") } else { frame }
         }
         Preview::Folder { entries } if entries.is_empty() => {
             format!(
@@ -388,6 +395,37 @@ fn preview_html(p: &Preview) -> String {
             )
         }
     }
+}
+
+/// The width a fitted HTML page is laid out at, in CSS pixels: a laptop's
+/// window. A page made for a computer (columns of fixed width side by side)
+/// gets the room it was made for, then all of it is made smaller to fit.
+pub const FIT_WIDTH: u32 = 1280;
+/// The scales a fitted page is tried at, in hundredths: every `FIT_STEP`
+/// below 100, down to `FIT_LEAST` (a phone 320 px wide holds 1280 at 25).
+const FIT_STEP: u32 = 5;
+const FIT_LEAST: u32 = 20;
+
+/// The styles of a fitted page. The page has no script, so the scale is not
+/// worked out: each step is a container query on the room's width, and the
+/// smallest step whose room is wider wins (later rules win). A room as wide
+/// as `FIT_WIDTH` or wider lays the page out at its own width, not scaled.
+fn fit_style() -> String {
+    let mut css = String::from(
+        ".fit{position:relative;height:100%;overflow:hidden;container:fit/inline-size}\
+         .fit iframe{position:absolute;top:0;left:50%;transform:translateX(-50%);transform-origin:top center}",
+    );
+    let mut p = 100 - FIT_STEP;
+    while p >= FIT_LEAST {
+        let below = FIT_WIDTH * (p + FIT_STEP) / 100;
+        let scale = format!("{}.{:02}", p / 100, p % 100);
+        css.push_str(&format!(
+            "@container fit (width < {below}px){{.fit iframe{{width:{FIT_WIDTH}px;height:calc(100% / {scale});\
+             transform:translateX(-50%) scale({scale})}}}}"
+        ));
+        p -= FIT_STEP;
+    }
+    css
 }
 
 /// The page's look: keepane's paper colours (dark; a light paper when the
@@ -526,9 +564,10 @@ mod tests {
     fn the_preview_comes_first_and_the_rest_is_a_bar_under_it() {
         let mut m = meta();
         m.banner = Some("Shown in a sandbox".into());
-        let html = page(&m, &Preview::Html { src: "?raw=1".into() });
+        let html = page(&m, &Preview::Html { src: "?raw=1".into(), fit: false });
         let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("no {s} in {html}"));
         assert!(at("<main class=fill>") < at("<footer class=strip>"), "{html}");
+        assert!(!html.contains("@container"), "no fitting asked: {html}");
         for in_bar in [
             "<nav class=tabs>",
             "<h1 title=\"a&lt;b&gt;&quot;c&quot;.md\">",
@@ -586,6 +625,37 @@ mod tests {
         );
         assert!(page(&meta(), &shown[1]).contains("The first 262.1 KB of 9.0 MB shown"), "said cut");
         assert!(page(&meta(), &shown[0]).contains("aria-current=page>Rendered</a>"), "the tab shown");
+    }
+
+    /// A fitted page is laid out `FIT_WIDTH` wide and shown at the largest
+    /// step that fits the room (what the rules give: the last one whose
+    /// room is wider wins); a room that wide or wider is not scaled.
+    #[test]
+    fn a_fitted_page_is_made_as_small_as_its_room_needs() {
+        let html = page(&meta(), &Preview::Html { src: "?raw=1".into(), fit: true });
+        assert!(html.contains("<main class=fill><div class=fit><iframe class=html"), "{html}");
+        let css = fit_style();
+        assert!(html.contains(&css), "its styles go with it");
+        // (room below which it applies, scale) for every rule, in order.
+        let rules: Vec<(u32, f64)> = css
+            .split("@container fit (width < ")
+            .skip(1)
+            .map(|r| {
+                let below = r[..r.find("px)").unwrap()].parse().unwrap();
+                let s = &r[r.find("scale(").unwrap() + 6..];
+                (below, s[..s.find(')').unwrap()].parse().unwrap())
+            })
+            .collect();
+        assert_eq!(rules.len(), 16, "{css}");
+        let shown = |room: u32| rules.iter().rev().find(|(below, _)| room < *below).map_or(1.0, |r| r.1);
+        for room in [2000, 1280, 1279, 1220, 1216, 1215, 1000, 850, 390, 320] {
+            // The largest step of 0.05 that fits, at least 0.2.
+            let want = if room >= FIT_WIDTH { 1.0 } else { f64::from((room * 20 / FIT_WIDTH).max(4)) / 20.0 };
+            assert!((shown(room) - want).abs() < 1e-9, "room {room}: {} not {want}", shown(room));
+            assert!(f64::from(FIT_WIDTH) * shown(room) <= f64::from(room).max(1280.0 * 0.2), "room {room} holds it");
+        }
+        // Its height is the room's, before it is made smaller.
+        assert!(css.contains("height:calc(100% / 0.75);transform:translateX(-50%) scale(0.75)"), "{css}");
     }
 
     /// Markdown's HTML is text: a tag in it shows as written.

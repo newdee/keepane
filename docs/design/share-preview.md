@@ -12,6 +12,7 @@ User, 2026-11-29: "keepane share的文件，远程是否可以通过浏览器预
   - Picture: `<img src="?raw=1">`.
   - PDF: the browser's own viewer, `<iframe src="?raw=1">`.
   - HTML: `<iframe sandbox="allow-scripts" src="?raw=1">`, the file sent under `HTML_POLICY`. `?view=source`: its source.
+    Fit (the default): the frame is laid out `FIT_WIDTH` (1280) CSS px wide and scaled down to the room, in steps of 0.05 down to 0.2, chosen by container queries (the page has no script); a room 1280 px or wider lays it out at its own width. A page made for a computer (fixed columns side by side) is seen whole instead of as its middle. `?view=full` (100%): laid out as wide as the room, not scaled.
   - Anything else: no preview, the download.
 - A folder: its entries (folders first, links left out, at most 2000), each `?f=PATH` with a page of its own; `?f=PATH&dl=1` downloads that file or that folder as a zip.
 - The status line says the first view from each address (`… is viewing NAME`) apart from the first download.

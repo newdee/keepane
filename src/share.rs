@@ -709,6 +709,9 @@ async fn page_for(
     };
     let cut = (!whole).then_some(size);
     let source = view == Some("source");
+    // An HTML page laid out as wide as the room itself (`?view=full`), not
+    // laid out for a computer and made smaller to fit.
+    let full = view == Some("full");
     let raw = at("raw=1");
     if o.once && !once_view {
         let can_view = match found {
@@ -721,8 +724,12 @@ async fn page_for(
     let preview = match found {
         Some(Kind::Text) if size == 0 => Preview::None { why: "This file is empty.".into() },
         Some(Kind::Text) if (is_md || is_html) && !o.once => {
-            let (first, view_extra) = if is_md { ("Rendered", "") } else { ("Page", "") };
-            meta.tabs = vec![(first.into(), at(view_extra), !source), ("Source".into(), at("view=source"), source)];
+            let shown: Vec<(String, String, bool)> = if is_md {
+                vec![("Rendered".into(), at(""), !source)]
+            } else {
+                vec![("Fit".into(), at(""), !source && !full), ("100%".into(), at("view=full"), !source && full)]
+            };
+            meta.tabs = shown.into_iter().chain([("Source".into(), at("view=source"), source)]).collect();
             match () {
                 _ if source => Preview::Text { text: text(), cut },
                 _ if is_md => Preview::Markdown { html: crate::share_page::markdown(&text()), cut },
@@ -732,7 +739,7 @@ async fn page_for(
                          what it links to (styles, pictures) is not loaded."
                             .into(),
                     );
-                    Preview::Html { src: raw }
+                    Preview::Html { src: raw, fit: !full }
                 }
             }
         }

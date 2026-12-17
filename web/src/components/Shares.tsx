@@ -538,14 +538,16 @@ export const onThisOrigin = (link: string) => {
 };
 
 /** A share's own page in a window over this one. Framed in a sandbox with
- *  no access to this page (it holds the key): its own origin is opaque. */
+ *  no access to this page (it holds the key): its own origin is opaque.
+ *  As wide as the window's margins let it be, up to 1600 px (a page made
+ *  for a computer needs the room; the share's page fits it to what is left). */
 function SharePage({ shown, onClose }: { shown: { name: string; link: string } | null; onClose: () => void }) {
   const inside = useFocusInside(!!shown);
   const src = shown ? onThisOrigin(shown.link) : "";
   return (
     <Modal.Backdrop isOpen={!!shown} onOpenChange={(o) => !o && onClose()} isKeyboardDismissDisabled={false}>
       <Modal.Container size="lg">
-        <Modal.Dialog aria-label={t(`${shown?.name ?? ""}, as its link shows it`, `${shown?.name ?? ""}（链接里看到的样子）`)} className="sm:max-w-4xl">
+        <Modal.Dialog aria-label={t(`${shown?.name ?? ""}, as its link shows it`, `${shown?.name ?? ""}（链接里看到的样子）`)} className="sm:max-w-[1600px]">
           <Modal.Header>
             <Modal.Heading className="truncate">{shown?.name}</Modal.Heading>
           </Modal.Header>
@@ -557,7 +559,7 @@ function SharePage({ shown, onClose }: { shown: { name: string; link: string } |
                   title={shown.name}
                   data-share-frame
                   sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
-                  className="h-[70dvh] w-full rounded-xl border border-separator bg-white"
+                  className="h-[75dvh] w-full rounded-xl border border-separator bg-white"
                 />
               ) : null}
             </div>

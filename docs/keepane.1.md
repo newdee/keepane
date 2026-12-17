@@ -599,7 +599,8 @@ sound or a video in the browser's own player (`media-src 'self'`), `?raw=1`
 sending the parts it asks for (a range each), an
 `.html` page framed and sent under `sandbox allow-scripts` without
 `allow-same-origin` (its scripts run apart from the page's site; nothing it
-links to loads). A folder's page lists its entries (links left out), each
+links to loads), laid out 1280 CSS px wide and made smaller to fit the
+screen (Fit; `?view=full`, 100%, lays it out as wide as the screen). A folder's page lists its entries (links left out), each
 `?f=PATH` under it, `..`, empty, absolute and `\` parts refused. A link for
 `--once` shows nothing until `?view=1`, whose page is all of the view
 (a picture inline, at most 10 MiB; a PDF, a sound, a video, HTML or a

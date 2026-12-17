@@ -304,6 +304,92 @@ test("what this machine shares is listed newest first, shown, given more time an
   }
 });
 
+test("a shared page made for a computer is laid out for one and made smaller to fit its window", async ({ app, screen, browser }) => {
+  // Two columns side by side that need 1220 px, centred: in a narrower
+  // window both of its sides would be cut off.
+  const file = path.join(dir, `wide-${tok}.html`);
+  writeFileSync(
+    file,
+    `<!doctype html><style>body{margin:0}.page{display:grid;grid-template-columns:760px minmax(340px,500px);gap:40px;padding:32px 40px;justify-content:center}</style><div class=page><div>left ${tok}</div><div>right</div></div>`,
+  );
+  kp("share", file, "--for", "1h");
+  const share = shares().find((s) => s.path === file)!;
+  shared.push(share.id);
+  const base = app.baseUrl!.replace(/\/$/, "");
+  const link = `${base}${new URL(share.links[0]).pathname}`;
+  // The width the server lays a fitted page out at, and the step its scale
+  // goes down by (share_page.rs FIT_WIDTH, FIT_STEP, FIT_LEAST).
+  const FIT = 1280;
+  const scaleFor = (room: number) => (room >= FIT ? 1 : Math.max(4, Math.floor((room * 20) / FIT)) / 20);
+  const frameIn = async (width: number, view: string) => {
+    await browser.setViewport({ width, height: 800 });
+    await app.open(`${link}${view}`);
+    await browser.locator("iframe.html").waitFor();
+    return browser.evaluate(() => {
+      const f = document.querySelector<HTMLIFrameElement>("iframe.html")!;
+      const r = f.getBoundingClientRect();
+      return { left: r.left, width: r.width, laid: f.offsetWidth, room: document.documentElement.clientWidth };
+    });
+  };
+  try {
+    for (const width of [1000, 600, 390, 1440]) {
+      const f = await frameIn(width, "");
+      const s = scaleFor(f.room);
+      expect(f.laid, `laid out at ${width}`).toBe(s === 1 ? f.room : FIT);
+      expect(Math.abs(f.width - f.laid * s), `shown at ${s} in ${width}`).toBeLessThan(1);
+      // All of it in the window, in the middle.
+      expect(f.left).toBeGreaterThanOrEqual(-0.5);
+      expect(f.left + f.width).toBeLessThanOrEqual(f.room + 0.5);
+      expect(Math.abs(f.left - (f.room - f.width) / 2)).toBeLessThan(1);
+    }
+    // 100%: laid out as wide as the window, not made smaller.
+    const full = await frameIn(1000, "?view=full");
+    expect(full.laid).toBe(full.room);
+    expect(Math.abs(full.width - full.room)).toBeLessThan(1);
+    await expect(screen.getByRole("link", "100%")).toHaveAttribute("aria-current", "page");
+  } finally {
+    await browser.setViewport({ width: 1280, height: 860 });
+  }
+
+  // Over this page: the window is as wide as the screen lets it be.
+  const measure = () =>
+    browser.evaluate(() => {
+      const frame = document.querySelector("[data-share-frame]")!;
+      return {
+        frame: frame.getBoundingClientRect().width,
+        win: frame.closest('[role="dialog"]')!.getBoundingClientRect().width,
+        // (`window` here is this file's own name of a keepane window.)
+        vw: globalThis.innerWidth,
+      };
+    });
+  try {
+    for (const width of [1280, 1920]) {
+      await browser.setViewport({ width, height: 860 });
+      await app.open(page(portOf(app.baseUrl)));
+      await browser.locator("#nav-shares").click();
+      await screen.getByRole("region", "分享").getByRole("listitem", `#${share.id} ${share.name}`).getByRole("button", `查看 ${share.name}`).click();
+      const win = dialog(screen, `${share.name}（链接里看到的样子）`);
+      await expect(win).toBeVisible();
+      // All of the screen but HeroUI's margins (40 px a side, its
+      // `sm:p-10`), at most 1600 px, once it has grown in; the page all of
+      // its width but the window's own padding.
+      await expect
+        .poll(async () => {
+          const m = await measure();
+          return Math.abs(m.win - Math.min(m.vw - 2 * 40, 1600)) < 1;
+        }, { message: `the window as wide as a screen ${width} px wide lets it be` })
+        .toBe(true);
+      const framed = await measure();
+      expect(framed.frame).toBeGreaterThan(framed.win - 80);
+      await win.getByRole("button", "关闭").click();
+      await expect(win).toBeHidden();
+      await browser.locator("#nav-panes").click();
+    }
+  } finally {
+    await browser.setViewport({ width: 1280, height: 860 });
+  }
+});
+
 test("a read-only page shows group files and shares but deletes, stops and extends nothing", async ({ app, screen, browser }) => {
   const file = path.join(dir, `ro-${tok}.txt`);
   writeFileSync(file, `ro ${tok}\n`);

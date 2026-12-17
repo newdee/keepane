@@ -1841,7 +1841,8 @@ Download button in a thin bar under it: Markdown rendered
 PDF in the browser's own viewer, a sound (MP3, WAV, AAC, Ogg, FLAC, M4A) or a
 video (MP4, WebM, QuickTime) in the browser's own player, seekable, an HTML page in a frame whose sandbox is
 not the phone page's site (its scripts run there, what it links to does not
-load); a folder lists its files, each opened on its own page; anything else
+load), laid out as wide as a laptop's window and made smaller to fit the
+screen (Fit; 100% lays it out as wide as the screen itself); a folder lists its files, each opened on its own page; anything else
 says it has no preview. A program (`curl`, `wget`) gets the download, as
 before; `?dl=1` on the link asks for it too. A link for `--once` shows
 nothing until View is pressed, and viewing it ends it as a download does.
