@@ -571,6 +571,43 @@ in the browser's own player) and text as text,
 so an SVG or a web page is read, never drawn or run. A `--read-only` page
 deletes, stops and extends nothing (403).
 
+The page's Plugins place shows UnifyTerm's plugins, and is there only when
+this computer has them: a UnifyTerm `ut` 0.41.0 or later (looked for as
+`ut md` is, or the one `KEEPANE_UT` names) whose `ut plugin serve` lists at
+least one (`GET /api/ut/plugins?peek=1`, `{"available": …}`; asked again every
+five minutes). keepane starts `ut plugin serve` once, with no window, when a
+page first asks, and every page shares it; it is closed after five minutes
+no page asked. `GET /api/ut/plugins` lists the plugins (`stopped`, `starting`,
+`running`, `failed`, `outdated`), a stopped one is started when picked
+(`POST /api/ut/plugins/start`), and `POST /api/ut/plugins/call` `{plugin, method,
+params}` asks one: only the reading methods (`items/list`, `thread/get`,
+`rows/list`, `row/get`, `stats/get`, `file/get`, …) and the changing ones
+(`action/run`, `sources/*`; 403 from a `--read-only` page), any other 400. A
+path in an answer reaches the page as a token for an hour, its file read by
+`GET /api/ut/plugins/file?t=TOKEN` (`&view=1` to show it, as a chat file is
+shown; 64 MiB at most). A command an action opens (its `tab`) runs only
+when the page asks again with its token (`POST /api/ut/plugins/tab`; once), in a new
+window named after the plugin; a link it opens is given to the page to open
+there, a file it opens is shown there by its token (a folder is said to be
+opened on the computer), and text it gives to copy goes to the browser's
+clipboard (shown to copy by hand when the browser will not take it). A view
+an action opens for something (its `open.of`: a search, a job) is read for
+that one (`of` sent with its rows, items and numbers) until another action
+opens it or it is picked by hand. A plugin's colours are the page's own and
+its look follows the page's style; a log is drawn on the terminal's paper, as
+a pane's screen is. A log (`POST /api/ut/plugins/log/open`, then `GET
+/api/ut/plugins/log?log=N&after=N`) is shared by the pages that look at the
+same one, its last 10000 lines kept, and closed 30 seconds after no page
+read it. The page draws three kinds of view: a table (sorted by a header,
+searched, folded as a tree, a row's details and numbers beside it), an
+inbox (a conversation's messages, Markdown and HTML drawn with only the
+tags UnifyTerm's protocol allows and no picture fetched, a box to write a
+reply), a log (by level, a word, the time, wrapped or not); any other says
+to look at it in UnifyTerm. Everything is a button with its title: the page
+has no keys. An action that asks to be confirmed is confirmed first, in
+the plugin's words. A `--read-only` page shows the plugins and runs and
+writes nothing.
+
 `keepane share PATH [--for TIME] [--once]` (the server command `share`)
 gives out a file or a folder by a link on the phone page's address and port,
 `http://host:port/s/TOKEN`, and prints it with a QR code: one link a
@@ -1422,6 +1459,10 @@ flags are `1` or `0`. `#{?name,yes,no}` chooses, `#{=N:name}` cuts,
 
 `KEEPANE_NO_TOAST`
 : Set, no desktop notification is raised.
+
+`KEEPANE_UT`
+: The UnifyTerm `ut` to use (for `ut md` and the page's plugins), and no
+  other; empty: none (for tests).
 
 `KEEPANE_SCOOP_UPDATE`
 : The command `keepane update` runs for a Scoop install, instead of

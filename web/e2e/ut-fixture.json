@@ -1,0 +1,148 @@
+{
+  "ut": "0.41.0",
+  "plugins": [
+    {
+      "name": "procs",
+      "starts": "stopped",
+      "manifest": {
+        "name": "procs",
+        "title": "Processes",
+        "icon": "P",
+        "views": [
+          {
+            "id": "procs",
+            "title": "All processes",
+            "filters": ["all", "mine", "many"],
+            "columns": [
+              { "id": "name", "title": "Name", "grow": true },
+              { "id": "pid", "title": "PID", "kind": "number" },
+              { "id": "cpu", "title": "CPU", "kind": "share", "rule": "cpu" },
+              { "id": "mem", "title": "Memory", "kind": "bytes" },
+              { "id": "state", "title": "State", "kind": "tag" }
+            ],
+            "components": [{ "type": "stats", "follows": "row" }, { "type": "table", "tree": true }, { "type": "detail" }]
+          },
+          { "id": "plog", "title": "Its log", "kind": "log", "opened": "from-item", "components": [{ "type": "log" }] },
+          {
+            "id": "children",
+            "title": "Children",
+            "columns": [{ "id": "name", "title": "Name", "grow": true }],
+            "components": [{ "type": "stats" }, { "type": "table" }]
+          }
+        ],
+        "actions": [
+          { "id": "kill", "title": "Kill", "on": "item", "many": true, "confirm": "Kill the processes picked?" },
+          { "id": "shell", "title": "Shell here", "on": "item" },
+          { "id": "snapshot", "title": "Snapshot", "on": "view" },
+          { "id": "dump", "title": "Dump", "on": "view" },
+          { "id": "copy", "title": "Copy name", "on": "item", "views": ["procs"] },
+          { "id": "children", "title": "Its children", "on": "item", "views": ["procs"] },
+          { "id": "plog", "title": "Its log", "on": "item", "views": ["procs"] }
+        ],
+        "rules": { "cpu": { "steps": [{ "from": 0.5, "color": "red" }] } }
+      },
+      "rows": {
+        "all": [
+          { "id": "1", "cells": { "name": "init", "pid": 1, "cpu": 0.01, "mem": 4194304, "state": "running" } },
+          { "id": "20", "parent": "1", "cells": { "name": "sshd", "pid": 20, "cpu": 0.02, "mem": 8388608, "state": "sleeping" } },
+          { "id": "21", "parent": "20", "cells": { "name": "bash", "pid": 21, "cpu": 0.75, "mem": 2097152, "state": { "text": "busy", "color": "red" } } },
+          { "id": "30", "parent": "1", "cells": { "name": "cron", "pid": 30, "cpu": 0, "mem": 1048576, "state": "sleeping" } }
+        ],
+        "mine": [
+          { "id": "21", "cells": { "name": "bash", "pid": 21, "cpu": 0.75, "mem": 2097152, "state": "busy" } }
+        ],
+        "many": [
+          { "id": "w1", "cells": { "name": "worker-1", "pid": 10101, "cpu": 0.1, "mem": 1048576, "state": "running" } },
+          { "id": "w2", "cells": { "name": "worker-2", "pid": 102, "cpu": 0.1, "mem": 1048576, "state": "running" } },
+          { "id": "w3", "cells": { "name": "worker-3", "pid": 103, "cpu": 0.1, "mem": 1048576, "state": "running" } },
+          { "id": "w4", "cells": { "name": "worker-4", "pid": 104, "cpu": 0.1, "mem": 1048576, "state": "running" } },
+          { "id": "w5", "cells": { "name": "worker-5", "pid": 105, "cpu": 0.1, "mem": 1048576, "state": "running" } }
+        ]
+      },
+      "page": 4,
+      "children": {
+        "": [{ "id": "c0", "cells": { "name": "the last one's" } }],
+        "1": [
+          { "id": "20", "cells": { "name": "sshd" } },
+          { "id": "30", "cells": { "name": "cron" } }
+        ]
+      },
+      "stats": { "": [{ "label": "Processes", "value": 4, "kind": "number" }, { "label": "Forks", "value": [9000, 12345], "kind": "trend" }], "21": [{ "label": "Threads", "value": 7, "kind": "number" }] },
+      "dump": { "url": "https://example.com/dump", "name": "dump.txt", "text": "dump of the processes\n" },
+      "shell": { "title": "bash", "command": ["node", "-e", "setInterval(() => {}, 1000)"] }
+    },
+    {
+      "name": "mail",
+      "starts": "running",
+      "manifest": {
+        "name": "mail",
+        "title": "Mail",
+        "icon": "M",
+        "views": [{ "id": "inbox", "title": "Inbox", "kind": "inbox", "components": [{ "type": "list" }, { "type": "detail" }, { "type": "composer" }] }],
+        "actions": [
+          { "id": "reply", "title": "Reply", "on": "thread", "input": "compose", "sends": true },
+          { "id": "write", "title": "New mail", "on": "view", "input": "compose", "sends": true },
+          { "id": "archive", "title": "Archive", "on": "item" },
+          { "id": "from", "title": "All from them", "on": "item" }
+        ]
+      },
+      "items": [
+        { "id": "t1", "title": "Release notes", "subtitle": "ana@example.com", "time": 1766000000000, "unread": true },
+        { "id": "t2", "title": "Newsletter", "subtitle": "news@example.com", "time": 1765990000000 }
+      ],
+      "threads": {
+        "t1": {
+          "id": "t1",
+          "title": "Release notes",
+          "messages": [
+            { "id": "m1", "author": "ana", "time": 1766000000000, "format": "markdown", "text": "**Ready** to ship.\n\n- one\n- two", "files": [{ "name": "notes.txt", "bytes": 21 }] }
+          ]
+        },
+        "t2": {
+          "id": "t2",
+          "title": "Newsletter",
+          "messages": [
+            {
+              "id": "m2",
+              "author": "news",
+              "format": "html",
+              "base": "https://news.example.com/",
+              "text": "<p>Hello <b>reader</b></p><script>window.__pwned = 1</script><img src=\"https://t.example.com/p.gif\" width=\"1\" height=\"1\"><p><a href=\"/read\">Read more</a> <a href=\"javascript:alert(1)\">bad</a></p><img src=\"https://img.example.com/a.png\" alt=\"Banner\" onerror=\"window.__pwned = 2\">"
+            }
+          ]
+        }
+      },
+      "attachment": "attachment from mail\n"
+    },
+    {
+      "name": "syslog",
+      "starts": "running",
+      "manifest": {
+        "name": "syslog",
+        "title": "System log",
+        "icon": "S",
+        "views": [{ "id": "log", "title": "Log", "kind": "log", "components": [{ "type": "log" }] }]
+      },
+      "log": {
+        "title": "system",
+        "sources": ["kernel", "app"],
+        "lines": [
+          { "text": "boot done", "level": "info", "source": "kernel" },
+          { "text": "disk nearly full", "level": "warn", "source": "app" },
+          { "text": "service crashed", "level": "error", "source": "app" }
+        ]
+      }
+    },
+    {
+      "name": "charts",
+      "starts": "running",
+      "manifest": {
+        "name": "charts",
+        "title": "Charts",
+        "icon": "C",
+        "views": [{ "id": "cpu", "title": "CPU", "kind": "chart", "components": [{ "type": "chart" }] }]
+      }
+    },
+    { "name": "old", "starts": "outdated" }
+  ]
+}

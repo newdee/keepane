@@ -25,6 +25,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+pub mod plugins;
 pub mod preview;
 pub mod tls;
 
@@ -183,11 +184,21 @@ pub struct State {
     stream: Option<Box<dyn Fn(crate::server::link_feed::StreamAsk) + Send + Sync>>,
     /// HTTPS on the same port (`web-tls`); none: HTTP only.
     pub tls: Option<Arc<tls::Tls>>,
+    /// UnifyTerm's plugins (`plugins`): one `ut plugin serve` for every page.
+    pub plugins: Arc<plugins::Bridge>,
 }
 
 impl State {
     pub fn new(socket: &str, key: &str, read_only: bool) -> State {
-        State { socket: socket.into(), key: key.into(), read_only, notify: None, stream: None, tls: None }
+        State {
+            socket: socket.into(),
+            key: key.into(),
+            read_only,
+            notify: None,
+            stream: None,
+            tls: None,
+            plugins: plugins::Bridge::new(plugins::launch_ut()),
+        }
     }
 
     pub fn tls(mut self, tls: Option<Arc<tls::Tls>>) -> State {
@@ -1248,6 +1259,10 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
     }
     if let Some(refused) = check_key(req, peer, state) {
         return refused;
+    }
+    // UnifyTerm's plugins (docs/design/ut-plugins-web.md).
+    if req.path == "/api/ut/plugins" || req.path.starts_with("/api/ut/plugins/") {
+        return plugins::handle(req, state).await;
     }
     if get
         && matches!(

@@ -1,0 +1,3619 @@
+{
+  "$defs": {
+    "Action": {
+      "properties": {
+        "confirm": {
+          "description": "The question asked before it runs; `y` runs it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Input"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "description": "A key that runs it, in the part `on` names. Once checked, the first of [`Action::keys`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keys": {
+          "description": "Keys that run it (0.41), each as `key`: `[\"-\", \"h\"]`. Once checked, every key of the action,\n`key` first, each once; an older UnifyTerm reads `key` only.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "many": {
+          "default": false,
+          "description": "In a table, it acts on every row marked at once (`action/run`'s `items`); without it, on\nthe row at the cursor only.",
+          "type": "boolean"
+        },
+        "on": {
+          "$ref": "#/$defs/Scope"
+        },
+        "sends": {
+          "default": false,
+          "description": "It sends something (a message, an answer): then it must ask first.",
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "views": {
+          "default": [],
+          "description": "The views it is for; none: every view of the plugin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "on"
+      ],
+      "type": "object"
+    },
+    "ActionAnswer": {
+      "description": "`action/run`'s answer through the bridge: the plugin's, with what it opened meanwhile.",
+      "properties": {
+        "copy": {
+          "description": "Words to copy (0.41): UnifyTerm puts them on its side's clipboard (the window: this\nmachine's; keepane's web page: the phone's), so the plugin need not write a clipboard that\nmay not be the person's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "A line to show: what came of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An item to show now (a chat just started; a container's log)."
+        },
+        "opens": {
+          "items": {
+            "$ref": "#/$defs/BridgeOpened"
+          },
+          "type": "array"
+        },
+        "preview": {
+          "description": "A file on this machine to show whole in place of the view (0.40), by its full path:\nUnifyTerm reads it, draws it and turns its pages (a PDF's pages, a picture, a video played,\nMarkdown, JSON or other text); `h` or Esc goes back. An older UnifyTerm does not read this.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-ut-path": true
+        },
+        "tab": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TabOpen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A command to run in a new tab (a shell in a container): UnifyTerm asks first."
+        }
+      },
+      "type": "object"
+    },
+    "ActionDone": {
+      "properties": {
+        "copy": {
+          "description": "Words to copy (0.41): UnifyTerm puts them on its side's clipboard (the window: this\nmachine's; keepane's web page: the phone's), so the plugin need not write a clipboard that\nmay not be the person's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "A line to show: what came of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An item to show now (a chat just started; a container's log)."
+        },
+        "preview": {
+          "description": "A file on this machine to show whole in place of the view (0.40), by its full path:\nUnifyTerm reads it, draws it and turns its pages (a PDF's pages, a picture, a video played,\nMarkdown, JSON or other text); `h` or Esc goes back. An older UnifyTerm does not read this.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-ut-path": true
+        },
+        "tab": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TabOpen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A command to run in a new tab (a shell in a container): UnifyTerm asks first."
+        }
+      },
+      "type": "object"
+    },
+    "ActionRunParams": {
+      "description": "`action/run`: an action the person chose (and confirmed, when it asks).",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "compose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compose"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was written, for an action whose input is `compose`."
+        },
+        "form": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FormValue"
+          },
+          "description": "What the form's fields were given, by field id, for an action whose input is a form.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The rows marked in a table, for an action that acts on many (`many`); `item` is still the\nrow at the cursor.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "view"
+      ],
+      "type": "object"
+    },
+    "Answer": {
+      "description": "An answer to an invitation: the person's, or one of the people's.",
+      "oneOf": [
+        {
+          "enum": [
+            "accepted",
+            "tentative",
+            "declined",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "invited",
+          "description": "Not answered yet: it waits for an answer.",
+          "type": "string"
+        }
+      ]
+    },
+    "Answered": {
+      "description": "What the plugin is given back.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/ConfirmAnswer"
+        }
+      },
+      "required": [
+        "answer"
+      ],
+      "type": "object"
+    },
+    "Asked": {
+      "description": "What the plugin asks with.",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "Badge": {
+      "description": "`badge`: the number by the plugin in the row of tabs.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "count"
+      ],
+      "type": "object"
+    },
+    "BridgeOpened": {
+      "anyOf": [
+        {
+          "description": "An address; `local` when it is this machine's (a sign-in's way back: done on the computer).",
+          "properties": {
+            "local": {
+              "type": "boolean"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "local"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file or folder on the computer; `folder` when it is one (nothing to show on the phone).",
+          "properties": {
+            "folder": {
+              "type": "boolean"
+            },
+            "path": {
+              "type": "string",
+              "x-ut-path": true
+            }
+          },
+          "required": [
+            "path",
+            "folder"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What the plugin asked to open, as the web page is given it."
+    },
+    "Called": {
+      "description": "`plugin/call`: a method of the plugin protocol, asked of the plugin `plugin`; `params` and the\nanswer are the protocol's (`x-methods`), `action/run`'s answer is [`ActionAnswer`].",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "default": null
+        },
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "method"
+      ],
+      "type": "object"
+    },
+    "Chart": {
+      "description": "What a chart view draws: its type, its axes, whether its series stack, the time ranges the\nperson may choose between.",
+      "properties": {
+        "ranges": {
+          "description": "The ranges of a time axis (`15m`, `1h`, `7d`), the first shown first; none: what the plugin gives.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stacked": {
+          "default": false,
+          "description": "Each series on the ones before it (an area, a bar).",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/ChartKind"
+        },
+        "x": {
+          "$ref": "#/$defs/XAxis",
+          "default": {
+            "kind": "time"
+          }
+        },
+        "y": {
+          "$ref": "#/$defs/YAxis",
+          "default": {
+            "kind": "number"
+          }
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "ChartKind": {
+      "enum": [
+        "line",
+        "area",
+        "bar",
+        "scatter",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ChartMark": {
+      "properties": {
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        },
+        "x": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x"
+      ],
+      "type": "object"
+    },
+    "ChartPoints": {
+      "description": "`chart/points`: new points of a chart's series, to go after the ones it has.",
+      "properties": {
+        "series": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SeriesPoints"
+          },
+          "type": "array"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "Client": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Color": {
+      "description": "One of the theme's colors, by name: UnifyTerm draws it as the theme in use has it, so a\nplugin looks right in every theme, dark or light. A name this version does not know is no color.",
+      "enum": [
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Column": {
+      "description": "A column of a table.",
+      "properties": {
+        "grow": {
+          "default": false,
+          "description": "It takes the width left over (none says so: the first does).",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Its name in each row's cells.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ColumnKind",
+          "default": "text"
+        },
+        "rule": {
+          "description": "The rule coloring a number, a share, a size or a trend (0.26).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ColumnKind": {
+      "description": "What a column's cells are, and so how they are shown and sorted.",
+      "oneOf": [
+        {
+          "const": "text",
+          "description": "Words, sorted as words.",
+          "type": "string"
+        },
+        {
+          "const": "number",
+          "description": "A number, at the right, sorted as a number.",
+          "type": "string"
+        },
+        {
+          "const": "time",
+          "description": "A moment (milliseconds since 1970), shown as how long ago (\"3m\"), sorted by time.",
+          "type": "string"
+        },
+        {
+          "const": "bytes",
+          "description": "A size in bytes, shown in KiB, MiB, GiB.",
+          "type": "string"
+        },
+        {
+          "const": "share",
+          "description": "A share from 0 to 1, drawn as a small bar and a percentage.",
+          "type": "string"
+        },
+        {
+          "const": "tag",
+          "description": "A tag: a word, or a word in one of the theme's colors.",
+          "type": "string"
+        },
+        {
+          "const": "trend",
+          "description": "Numbers drawn as a small line in the cell, sorted by the last (0.26).",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One this version does not know: shown as words.",
+          "type": "string"
+        }
+      ]
+    },
+    "Component": {
+      "description": "A part a view is made of (0.21). A type this version does not know is read, and the view drawn\nas its kind.",
+      "oneOf": [
+        {
+          "description": "A line an entry (`items/list`).",
+          "properties": {
+            "type": {
+              "const": "list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The entry chosen (`thread/get`, or `row/get` beside a table).",
+          "properties": {
+            "type": {
+              "const": "detail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Writing, for an action whose input is `compose`.",
+          "properties": {
+            "type": {
+              "const": "composer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rows of the view's columns (`rows/list`).",
+          "properties": {
+            "tree": {
+              "$ref": "#/$defs/Tree",
+              "description": "Its rows as a tree, each under the row its `parent` names (0.25)."
+            },
+            "type": {
+              "const": "table",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line of numbers over the rest (`stats/get`; 0.25): first, before one of the layouts.",
+          "properties": {
+            "follows": {
+              "$ref": "#/$defs/Follows",
+              "default": "view",
+              "description": "What the numbers are of: the whole view, or the row at the cursor of its table."
+            },
+            "type": {
+              "const": "stats",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The person's own entries: listed, added, changed, removed (`sources/*`).",
+          "properties": {
+            "editable": {
+              "default": [],
+              "description": "The fields that may be changed; none: an entry is removed and added again.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "proposals": {
+              "default": false,
+              "description": "Agents may propose entries, which the person takes or not (0.22).",
+              "type": "boolean"
+            },
+            "type": {
+              "const": "sources",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Series drawn as the view's `chart` says (`series/list`, `chart/points`; 0.23).",
+          "properties": {
+            "follows": {
+              "$ref": "#/$defs/Follows",
+              "default": "view",
+              "description": "What the chart is of: the whole view, or the row at the cursor of the table above it."
+            },
+            "type": {
+              "const": "chart",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lines that keep coming (`log/open`; 0.23).",
+          "properties": {
+            "type": {
+              "const": "log",
+              "type": "string"
+            },
+            "volume": {
+              "default": false,
+              "description": "Over the lines, how many came in each stretch of time, by level (0.26).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rows of segments of states over time (`spans/list`; 0.26).",
+          "properties": {
+            "states": {
+              "description": "The rule whose states color the segments.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "timeline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The events of a day or a week (`events/list`; 0.23).",
+          "properties": {
+            "type": {
+              "const": "calendar",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Compose": {
+      "description": "What the person wrote: the people it goes to, and the words.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "cc": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "ConfirmAnswer": {
+      "description": "The person's answer.",
+      "oneOf": [
+        {
+          "enum": [
+            "yes",
+            "no"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cannot",
+          "description": "The person could not be asked: the plugin does not do it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Confirming": {
+      "description": "The `data` of the error [`NOT_CONFIRMED`]: the question to show the person.",
+      "properties": {
+        "confirm": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "DetailField": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Event": {
+      "description": "An event of a calendar. Its actions (accept, decline) are the plugin's, on `item`: the event's id.",
+      "properties": {
+        "allDay": {
+          "default": false,
+          "description": "It takes whole days: drawn above the hours, on each day it covers.",
+          "type": "boolean"
+        },
+        "calendar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its calendar, in one of the theme's colors."
+        },
+        "end": {
+          "description": "After `start`; an event that gives an end before its start is drawn as lasting no time.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "people": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Person"
+          },
+          "type": "array"
+        },
+        "start": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/Answer",
+          "default": "accepted",
+          "description": "The person's answer to it."
+        },
+        "text": {
+          "description": "Plain text, shown as it is.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "EventsList": {
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "type": "object"
+    },
+    "EventsListParams": {
+      "description": "`events/list`: an agenda view's events between two times.",
+      "properties": {
+        "filter": {
+          "description": "One of the view's filters (its calendars); none: everything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The first moment asked for, and the moment after the last.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "to": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "properties": {
+        "choices": {
+          "description": "The choices of a `choice` field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hint": {
+          "description": "Shown in it while it is empty.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Its name in what the plugin gets.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/FieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "description": "It must be given something before the form goes.",
+          "type": "boolean"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FormValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it holds at first."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "FieldKind": {
+      "description": "What a field takes.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "text",
+          "description": "A line of text.",
+          "type": "string"
+        },
+        {
+          "const": "secret",
+          "description": "A line shown as dots (a password, a secret): given to the plugin, kept by UnifyTerm nowhere.",
+          "type": "string"
+        },
+        {
+          "const": "multiline",
+          "description": "Lines of text.",
+          "type": "string"
+        },
+        {
+          "const": "people",
+          "description": "People, found as they are typed (`people/suggest`): their addresses go to the plugin.",
+          "type": "string"
+        },
+        {
+          "const": "choice",
+          "description": "One of `choices`.",
+          "type": "string"
+        },
+        {
+          "const": "date",
+          "description": "A day, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        {
+          "const": "time",
+          "description": "A time of day, `HH:MM`.",
+          "type": "string"
+        }
+      ]
+    },
+    "FileGetParams": {
+      "description": "`file/get`: a message's file, written by the plugin into its own folder.",
+      "properties": {
+        "index": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "item",
+        "message",
+        "index"
+      ],
+      "type": "object"
+    },
+    "FileGot": {
+      "properties": {
+        "path": {
+          "type": "string",
+          "x-ut-path": true
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FileInfo": {
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "Follows": {
+      "description": "What a chart under a table is of (0.23), or a line of numbers (0.25). A word this version does\nnot know is the whole view, and said.",
+      "oneOf": [
+        {
+          "enum": [
+            "view",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "row",
+          "description": "The row at the cursor: read again as it moves.",
+          "type": "string"
+        }
+      ]
+    },
+    "FormValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "What a form's field was given: text, or the people of a `people` field."
+    },
+    "Greeted": {
+      "description": "`hello`'s answer: the bridge, UnifyTerm's version, the plugin protocol's.",
+      "properties": {
+        "bridge": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ut": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bridge",
+        "ut",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "Hello": {
+      "description": "`hello`: the first request, with the bridge the other side speaks.",
+      "properties": {
+        "bridge": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Client"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who speaks (for the log)."
+        }
+      },
+      "required": [
+        "bridge"
+      ],
+      "type": "object"
+    },
+    "HostInfo": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "nerdFont": {
+          "description": "Whether the font the window draws text in (`font.family`, or one of `font.fallbacks`) has\nNerd Font icons: the window looks for the glyphs, not at the font's name (0.36). Told by\nthe window only; a plugin started by `ut mcp` or `ut plugin check`, and older hosts, are\nnot told: read that as no. Another font in the settings starts the plugins again.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "os": {
+          "description": "`windows`, `macos` or `linux`.",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "The settings UnifyTerm tells its plugins (0.39), by name (`markdown.theme`, `font.size`,\n`language.shown`, `theme.name`, `font.family`): each as the settings file has it, its\ndefault when the file does not say, null when it is not set (the window then chooses).\nTold by the window and `ut mcp`, not to a check; in the window another value starts the\nplugins again. Which ones: the list\n`TO_PLUGINS` in `unifyterm-config`.",
+          "type": "object"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "os"
+      ],
+      "type": "object"
+    },
+    "HostOpen": {
+      "description": "`host/open`, shortly after the person ran one of the plugin's actions: exactly one of an\naddress for the system's browser (a sign-in page) and, since 0.35, a file or folder for the\nprogram the system opens it with (UnifyTerm starts it, so it stays when the plugin stops).",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-ut-path": true
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InitializeParams": {
+      "description": "UnifyTerm's first message: who it is, and what the plugin has to work with.",
+      "properties": {
+        "dataDir": {
+          "description": "The folder that is the plugin's own: what it keeps, the files it hands over.",
+          "type": "string",
+          "x-ut-path": true
+        },
+        "host": {
+          "$ref": "#/$defs/HostInfo"
+        },
+        "locale": {
+          "description": "The person's language, as `zh-CN`: `language.shown`, or the system's.",
+          "type": "string"
+        },
+        "protocol": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proxy": {
+          "description": "The proxy the settings name (`socks5://…`, `http://…`), if one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "default": null,
+          "description": "`[plugins.NAME.settings]`, as the settings file has it."
+        },
+        "startedFor": {
+          "$ref": "#/$defs/StartedFor",
+          "default": "window",
+          "description": "What it is started for: a plugin started for agents' tools need not listen for news."
+        }
+      },
+      "required": [
+        "protocol",
+        "host",
+        "dataDir",
+        "locale"
+      ],
+      "type": "object"
+    },
+    "Input": {
+      "description": "What UnifyTerm asks for before the action runs: `\"compose\"`, or `{\"form\": {...}}`. One this\nversion does not know is read, and the action left out."
+    },
+    "Item": {
+      "description": "A row of a list: a chat, a notification, a ticket.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "subtitle": {
+          "default": "",
+          "type": "string"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Tag"
+          },
+          "type": "array"
+        },
+        "time": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "unread": {
+          "default": false,
+          "type": "boolean"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Waiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whose turn it is, when the plugin knows."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "time"
+      ],
+      "type": "object"
+    },
+    "ItemRef": {
+      "description": "Where an action's answer takes the person: a view, and in it a row to choose (`item`), or whose\nrows to show (`of`, 0.41: a search's hits, a job's runs; asked for with every list of the view\nuntil another `open` changes it). For a log, a chart or a timeline, `item` is what it is of, as\nbefore. A plugin gives `of` without `item` to a UnifyTerm 0.41 or later only: an older one\nneeds `item`.",
+      "properties": {
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "of": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "ItemsList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "There is more: pass this as `cursor` for it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ItemsListParams": {
+      "description": "`items/list`: a page of a view's list.",
+      "properties": {
+        "cursor": {
+          "description": "Where the page before ended (`next` of its answer); none: from the start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter": {
+          "description": "One of the view's filters; none: everything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "of": {
+          "description": "Whose rows these are (0.41): the `of` of the action's `open` that brought the person to\nthis view (a search's hits, a job's runs), until another `open` changes it; none when the\nview was opened as it is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "description": "What the person searches for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "Level": {
+      "description": "How much a log line matters.",
+      "oneOf": [
+        {
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One this version does not know: shown, as no level.",
+          "type": "string"
+        }
+      ]
+    },
+    "Listed": {
+      "description": "`plugins/list`'s answer: every plugin of the settings, started or not.",
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/Shown"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "type": "object"
+    },
+    "Log": {
+      "description": "`host/log`: a line for UnifyTerm's log.",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "LogCloseParams": {
+      "description": "`log/close`: the stream is no longer shown.",
+      "properties": {
+        "stream": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "LogEnded": {
+      "description": "`log/ended`: the stream has ended (the container stopped), and why.",
+      "properties": {
+        "stream": {
+          "type": "string"
+        },
+        "why": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "LogLine": {
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Level"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "Which of the stream's sources it came from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Plain text; its ANSI colors are drawn in the theme's, every other control sequence left out.",
+          "type": "string"
+        },
+        "time": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "LogLines": {
+      "description": "`log/lines`: lines of an open stream, oldest first.",
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          },
+          "type": "array"
+        },
+        "stream": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "LogOpenParams": {
+      "description": "`log/open`: a log view's stream begins (again).",
+      "properties": {
+        "filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "What it is the log of (a table's row, through an action's `open`); none: the plugin's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "description": "The time of the last line already shown: the lines after it, none twice.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "LogOpened": {
+      "properties": {
+        "sources": {
+          "default": [],
+          "description": "Its sources, when there are several: each line names one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stream": {
+          "description": "What its `log/lines` and `log/ended` name.",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "Manifest": {
+      "properties": {
+        "accent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its color, one of the theme's: the mark and what is chosen in its views."
+        },
+        "actions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "type": "array"
+        },
+        "icon": {
+          "description": "Its mark in the row of tabs: one or two characters. None (or too long): the title's first.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Small letters, digits and `-`: `[plugins.NAME]`, the secrets' part, the tools' prefix.",
+          "type": "string"
+        },
+        "protocol": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rules": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Rule"
+          },
+          "description": "Rules of colors by name (0.26): a table's columns, a chart's y, the line of numbers and a\ntimeline name one.",
+          "type": "object"
+        },
+        "startedFor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartedFor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it was started for, said back (0.41): only `web` is read, and a plugin started for the\nweb that does not say it is not used there (it would run as if checked: no rows, and the\nwindow's files written)."
+        },
+        "title": {
+          "description": "As shown: \"Feishu\".",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Tool"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        },
+        "views": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/View"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocol",
+        "name",
+        "title",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Message": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "base": {
+          "description": "An `http` or `https` address that completes relative links and images in `text`: an\narticle's own address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FileInfo"
+          },
+          "type": "array"
+        },
+        "format": {
+          "description": "How `text` is read: `text` (when not given), `markdown` or `html`. A word this version does\nnot know is read as `text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "mine": {
+          "default": false,
+          "description": "The person's own message.",
+          "type": "boolean"
+        },
+        "quoted": {
+          "description": "What it quotes, folded under it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Its words, read as `format` says: nothing in them is run, and images are fetched only as\nthe settings' `[images]` say.",
+          "type": "string"
+        },
+        "time": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "time",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Named": {
+      "description": "`plugin/start` and `plugin/stop`: the plugin named.",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "Notify": {
+      "description": "`notify`: something new, said at the window's foot (and to `on_new`).",
+      "properties": {
+        "body": {
+          "default": "",
+          "type": "string"
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "title"
+      ],
+      "type": "object"
+    },
+    "Opened": {
+      "description": "How a view is reached. A way this version does not know is read as directly, and said.",
+      "oneOf": [
+        {
+          "enum": [
+            "directly",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "from-item",
+          "description": "Only from a row, by an action's `open {view, item}`: it shows that item (a container's log).",
+          "type": "string"
+        }
+      ]
+    },
+    "PeopleSuggestParams": {
+      "description": "`people/suggest`: the people whose name or address has `query` in it, as a `people` field is typed.",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "PeopleSuggested": {
+      "properties": {
+        "people": {
+          "items": {
+            "$ref": "#/$defs/Person"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "people"
+      ],
+      "type": "object"
+    },
+    "Person": {
+      "description": "Someone: of an event, or offered by `people/suggest`.",
+      "properties": {
+        "address": {
+          "description": "How the plugin reaches them (a mail address, an account id); given back in a form as it is.",
+          "type": "string"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Answer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Their answer, at an event."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Place": {
+      "description": "Where a view may be shown.",
+      "oneOf": [
+        {
+          "const": "main",
+          "description": "In place of the terminal, as the mail.",
+          "type": "string"
+        },
+        {
+          "const": "side",
+          "description": "Also in the column at the terminal's right (new messages, a build's state), as the agents'\nsidebar; its whole view opens from there.",
+          "type": "string"
+        }
+      ]
+    },
+    "PluginNotice": {
+      "description": "`plugin/notice`: what a plugin said, as it said it (`method` and `params` are the protocol's),\nor `host/open` that came after its action was answered.",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "params": true,
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    "Proposal": {
+      "description": "An entry an agent proposed: its fields (no secret), and the agent, as it named itself.",
+      "properties": {
+        "by": {
+          "default": "",
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceValue"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Row": {
+      "description": "A row of a table: its cells by column id, read as the column's kind says.",
+      "properties": {
+        "cells": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "parent": {
+          "description": "The row it is under, in a table drawn as a tree (0.25): its id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowTone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "RowDetails": {
+      "properties": {
+        "fields": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DetailField"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "A file on this machine that UnifyTerm shows itself in place of `text` when it can (0.38): a\npicture (PNG, JPEG, GIF, WebP, BMP), a PDF's first page, or (0.40) a video's first frame (by its\nname, as `ut view` tells a video; ffmpeg reads it); a full path, read up to 64 MB.\n`text` is shown when the file cannot be shown, and by an older UnifyTerm, which does not\nread this.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-ut-path": true
+        },
+        "format": {
+          "description": "How `text` is read (0.38): `text` (none: the same), `markdown`, `html`, `diff` or `json`,\nas a message's `format`, drawn as messages are; a word this version does not know is text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Plain text, shown as it is in a fixed-width font (`kubectl describe`); or (0.38) read as\n`format` says.",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RowGetParams": {
+      "description": "`row/get`: one row of a table, shown beside it.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "id"
+      ],
+      "type": "object"
+    },
+    "RowTone": {
+      "description": "How a whole row is marked: faint (stopped, done), or its first cell in one of the theme's colors.",
+      "type": "string"
+    },
+    "RowsList": {
+      "description": "`rows/list`'s answer: a page of a table.",
+      "properties": {
+        "counts": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "How many rows each of the view's filters keeps, by the filter's name (0.32), given with a\nfirst page. The plugin counts, as it filters. An entry that is not a whole number of 0 or\nmore is let go alone: the rows are read all the same.",
+          "type": "object"
+        },
+        "next": {
+          "description": "There is more: pass this as `cursor` for it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "Rule": {
+      "description": "A rule of colors (0.26): a value's color by the step it reaches, or a state's by its word.",
+      "properties": {
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowTone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Below the first step; none: the plain ink."
+        },
+        "states": {
+          "description": "Words of a state and their colors, from the least pressing to the most (a timeline's).",
+          "items": {
+            "$ref": "#/$defs/StateColor"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "description": "From each step's `from` up, its color: kept in the order of `from`.",
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Scope": {
+      "description": "What an action acts on.",
+      "enum": [
+        "view",
+        "item",
+        "thread",
+        "message"
+      ],
+      "type": "string"
+    },
+    "SecretGot": {
+      "description": "`secret/get`'s answer: the secret, none when none is kept.",
+      "properties": {
+        "value": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SecretName": {
+      "description": "`secret/get`, `secret/delete`: one of the plugin's own secrets, by its name.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SecretSet": {
+      "description": "`secret/set`: keeps `value` as the plugin's secret `name` (sealed, apart from other plugins').",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Segment": {
+      "description": "A stretch of time in one state; no end: it goes on now.",
+      "properties": {
+        "end": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start"
+      ],
+      "type": "object"
+    },
+    "Series": {
+      "description": "A series: its points as `[x, y]`, in the order of x.",
+      "properties": {
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "points": {
+          "default": [],
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SeriesList": {
+      "properties": {
+        "categories": {
+          "description": "The names of the x places, when the chart's x is a category.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "marks": {
+          "description": "Lines drawn at an x, with a word: a deploy, a restart.",
+          "items": {
+            "$ref": "#/$defs/ChartMark"
+          },
+          "type": "array"
+        },
+        "series": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Series"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SeriesListParams": {
+      "description": "`series/list`: a chart's series, between `from` and `to` when its x is time and it has ranges.",
+      "properties": {
+        "filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "What it is the chart of (a table's row, through an action's `open`); none: the plugin's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "SeriesPoints": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "points": {
+          "default": [],
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Shown": {
+      "description": "A plugin as `plugins/list`, `plugin/start` and `plugin/state` give it.",
+      "properties": {
+        "again": {
+          "description": "When it is started again, in milliseconds since 1970 (UTC), when it failed.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "leftOut": {
+          "description": "What of its manifest was left out, and why, one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "manifest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Manifest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it offers, as checked, while it runs."
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "One of the person's own entries: its fields by id, where it comes from, how it is.",
+      "properties": {
+        "count": {
+          "description": "How many it holds (articles, events).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceValue"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "from": {
+          "$ref": "#/$defs/SourceFrom",
+          "default": "here"
+        },
+        "id": {
+          "type": "string"
+        },
+        "read": {
+          "description": "When it was last read, milliseconds since 1970.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Status"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SourceAddParams": {
+      "description": "`sources/add`: an entry the person gave, its secret fields already kept by UnifyTerm.",
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceValue"
+          },
+          "type": "object"
+        },
+        "proposal": {
+          "description": "The proposal it takes, if it does: the plugin drops it once the entry is added.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "SourceAdded": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SourceDeclineParams": {
+      "description": "`sources/decline` (0.22): the person did not take the proposal `id`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "id"
+      ],
+      "type": "object"
+    },
+    "SourceDone": {
+      "description": "What `sources/update` and `sources/remove` answer: a line to show, if any.",
+      "properties": {
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SourceFrom": {
+      "description": "Where a source comes from: the settings (read only here), or added here.",
+      "oneOf": [
+        {
+          "enum": [
+            "settings",
+            "here"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A word this version does not know: read only, as one from the settings.",
+          "type": "string"
+        }
+      ]
+    },
+    "SourceProposeParams": {
+      "description": "`sources/propose` (0.22): an entry an agent proposes; the person takes it or not.",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceValue"
+          },
+          "type": "object"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "fields",
+        "by"
+      ],
+      "type": "object"
+    },
+    "SourceProposed": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SourceRemoveParams": {
+      "description": "`sources/remove`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "id"
+      ],
+      "type": "object"
+    },
+    "SourceUpdateParams": {
+      "description": "`sources/update`: the fields that may be changed, as the person left them.",
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceValue"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "id",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "SourceValue": {
+      "anyOf": [
+        {
+          "properties": {
+            "secret": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ],
+      "description": "A field of a source, as UnifyTerm and the plugin pass it (0.21): words, or the name of one of\nthe plugin's secrets (a field of kind `secret`; UnifyTerm keeps its value, the plugin reads it\nwith `secret/get`).\nA number or a yes/no the plugin gives is read as its words: one such field does not make the\nwhole list unreadable."
+    },
+    "SourcesList": {
+      "properties": {
+        "proposals": {
+          "description": "Entries agents proposed, waiting for the person (0.22).",
+          "items": {
+            "$ref": "#/$defs/Proposal"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SourcesListParams": {
+      "description": "`sources/list` (0.21): the entries of a sources view.",
+      "properties": {
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "SpanRow": {
+      "description": "A row of a timeline: its segments of states, and the row it is under.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segments": {
+          "default": [],
+          "description": "None for a row under which others are: UnifyTerm draws theirs, the most pressing at each moment.",
+          "items": {
+            "$ref": "#/$defs/Segment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SpansList": {
+      "description": "`spans/list`'s answer.",
+      "properties": {
+        "rows": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SpanRow"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SpansListParams": {
+      "description": "`spans/list` (0.26): a timeline's rows.",
+      "properties": {
+        "filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "What it is the timeline of (a table's row, through an action's `open`); none: the plugin's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "StartedFor": {
+      "description": "What UnifyTerm starts a plugin for.",
+      "oneOf": [
+        {
+          "const": "window",
+          "description": "The window: its views, its counts and notes.",
+          "type": "string"
+        },
+        {
+          "const": "check",
+          "description": "`ut plugin check` or `add`: a hello, and it is ended.",
+          "type": "string"
+        },
+        {
+          "const": "tools",
+          "description": "`ut mcp`: its tools, for an agent.",
+          "type": "string"
+        },
+        {
+          "const": "web",
+          "description": "`ut plugin serve` (0.41): what keepane's web page asks, answered there and then; it keeps\nno loop, no long-lived connection, no file of the window's. A plugin that knows it says so\nin its hello (`Manifest::started_for`); one that does not is not used for the web.",
+          "type": "string"
+        }
+      ]
+    },
+    "Stat": {
+      "description": "One number of the line: its label, and its value read as a table's cell of `kind` is.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ColumnKind",
+          "default": "text"
+        },
+        "label": {
+          "type": "string"
+        },
+        "rule": {
+          "description": "The manifest's rule coloring the value, over `tone` (0.26).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value in one of the theme's colors."
+        },
+        "trend": {
+          "description": "The values read before drawn after it as a small line, kept by UnifyTerm (0.26).",
+          "type": "boolean"
+        },
+        "value": {
+          "default": null
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "State": {
+      "description": "How a plugin is, as the web page is told.",
+      "oneOf": [
+        {
+          "enum": [
+            "running"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Not started yet, or stopped.",
+          "type": "string"
+        },
+        {
+          "const": "starting",
+          "description": "Started, its hello not yet come.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It ended or did not start: it is started again at `again`.",
+          "type": "string"
+        },
+        {
+          "const": "outdated",
+          "description": "It does not know the web page: started again only when asked (`plugin/start`).",
+          "type": "string"
+        }
+      ]
+    },
+    "StateColor": {
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/RowTone"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "color"
+      ],
+      "type": "object"
+    },
+    "StatsGetParams": {
+      "description": "`stats/get` (0.25): the line of numbers over a view, of the whole view or of one row.",
+      "properties": {
+        "filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "The row at the cursor, when the numbers follow it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "of": {
+          "description": "Whose rows the view shows (0.41), as `rows/list` is given it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "StatsList": {
+      "description": "`stats/get`'s answer.",
+      "properties": {
+        "stats": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Stat"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Status": {
+      "description": "`status`: the line at the view's top (\"synced 10:42\", \"signed out\").",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone",
+          "default": "fine"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/RowTone"
+        },
+        "from": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "from",
+        "color"
+      ],
+      "type": "object"
+    },
+    "TabOpen": {
+      "description": "A command to run in a new tab, shown in full in the question asked before it runs.",
+      "properties": {
+        "command": {
+          "default": [],
+          "description": "The program and its arguments; empty (or none given): no tab, the rest of the answer kept.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "description": "After the plugin's name in the tab's title.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Tag": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A word on a row (\"urgent\", a group's name), in one of the theme's colors when given.\nA plain string is a tag without a color."
+    },
+    "Thread": {
+      "properties": {
+        "draft": {
+          "description": "An answer the plugin (or an agent through it) has written and not sent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "people": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "ThreadGetParams": {
+      "description": "`thread/get`: one item's messages.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Tone": {
+      "enum": [
+        "fine",
+        "waiting",
+        "wrong"
+      ],
+      "type": "string"
+    },
+    "Tool": {
+      "description": "A tool for agents, given through `ut mcp` as `<plugin>_<name>`.",
+      "properties": {
+        "draft": {
+          "default": false,
+          "description": "It writes a draft, which the person sends (or not).",
+          "type": "boolean"
+        },
+        "inputSchema": {
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "readOnly": {
+          "default": false,
+          "description": "It only reads.",
+          "type": "boolean"
+        },
+        "sends": {
+          "default": false,
+          "description": "It sends something: given to agents only where the person allows it (`agents = \"send\"`).",
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "waitSeconds": {
+          "description": "How long a call of it may take, in seconds, from 1 to [`TOOL_WAIT_MOST`]; not said:\n[`crate::client::CALL_WAIT`] (0.30).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ToolCallParams": {
+      "description": "`tool/call`: one of the plugin's tools, called by an agent through `ut mcp`.",
+      "properties": {
+        "arguments": {
+          "default": null,
+          "description": "As the agent gave them, for the tool's `inputSchema`."
+        },
+        "name": {
+          "description": "As the manifest names it (without the `<plugin>_` agents see).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ToolDone": {
+      "description": "`tool/call`'s answer, as an MCP tool's: its text, and whether it failed.",
+      "properties": {
+        "content": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolText"
+          },
+          "type": "array"
+        },
+        "isError": {
+          "default": false,
+          "type": "boolean"
+        },
+        "maybeSent": {
+          "description": "With `is_error`, from a tool that sends: it may have sent all the same (it asked, and no\nanswer came that says what happened); counted as sent (0.30).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ToolText": {
+      "description": "A piece of a tool's answer. Only text is passed on to agents.",
+      "properties": {
+        "text": {
+          "default": "",
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "Tree": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Whether a table's rows are a tree (0.25), and how it opens: written `true` (a tree), `\"flat\"` (a\ntree, shown flat first: the busiest rows of the whole table first) or `false`. Another word is a\ntree, and said."
+    },
+    "View": {
+      "properties": {
+        "agents": {
+          "$ref": "#/$defs/ViewAgents",
+          "description": "What agents may do with it (0.22): read it through the made `<plugin>_read`, or nothing."
+        },
+        "chart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Chart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A chart: what it draws and how its axes read."
+        },
+        "columns": {
+          "description": "A table's columns, in order: what each row's cells are read as.",
+          "items": {
+            "$ref": "#/$defs/Column"
+          },
+          "type": "array"
+        },
+        "components": {
+          "description": "What it is made of (0.21): drawn as one of the layouts [`Manifest::check`] knows, else as its\nkind. None: as its kind, as before.",
+          "items": {
+            "$ref": "#/$defs/Component"
+          },
+          "type": "array"
+        },
+        "details": {
+          "default": false,
+          "description": "A table: the row chosen is shown beside it (`row/get`).",
+          "type": "boolean"
+        },
+        "detailsShare": {
+          "description": "A table with details (0.40): the share of the room beside the table they take,\n[`DETAILS_SHARE_LEAST`] to [`DETAILS_SHARE_MOST`] (0.5: half), for details that are the\nthing itself (a picture, a page); none: 300 px at most, at most half, as before. The person\nmoves the line between them (`<` `>`, or by dragging it), and that is kept for the view.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "filters": {
+          "default": [],
+          "description": "The filters, in order (\"All\", \"Unread\", \"@me\"); the first is shown first. None: no row of filters.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "initials": {
+          "default": false,
+          "description": "Each row begins with a circle holding its title's first character (people, chats).",
+          "type": "boolean"
+        },
+        "keys": {
+          "default": [],
+          "description": "The keys that open it, as the plugin would have them (`ctrl-alt-f`): only Ctrl-Alt with a\nletter or digit, or F1 to F12, at most [`VIEW_KEYS_MOST`]; the settings may change them\n(`[plugins.NAME.view_keys]`), and one another command has is not given.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/ViewKind",
+          "default": "unknown",
+          "description": "How it is drawn. May be left out where `components` is given (0.21); an older UnifyTerm\nneeds it, so a plugin for them writes it all the same."
+        },
+        "opened": {
+          "$ref": "#/$defs/Opened",
+          "default": "directly",
+          "description": "How it is reached: directly (the plugins' panel, its keys, the list of views), or only from\na row by an action's `open`, for a view of one item (a container's log, its CPU)."
+        },
+        "place": {
+          "$ref": "#/$defs/Place",
+          "default": "main",
+          "description": "Where it may be shown: in place of the terminal only, or also in the narrow column at its\nright while the terminal is used."
+        },
+        "refresh": {
+          "description": "A table: read again each so many seconds while it shows ([`REFRESH_LEAST`] to\n[`REFRESH_MOST`]); none: when the plugin says it changed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ViewAgents": {
+      "description": "Whether agents may read a view. A word this version does not know is nothing, and said.",
+      "enum": [
+        "none",
+        "read",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ViewChanged": {
+      "description": "`view/changed`: what UnifyTerm shows of a view is old; read it again (only `items`, when given).",
+      "properties": {
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "ViewKind": {
+      "description": "How UnifyTerm draws a view. A kind this version does not know is read, and the view left out.",
+      "oneOf": [
+        {
+          "const": "inbox",
+          "description": "A list and the conversation of the row chosen, as the mail.",
+          "type": "string"
+        },
+        {
+          "const": "agenda",
+          "description": "A calendar: the events of a day, or of a week.",
+          "type": "string"
+        },
+        {
+          "const": "table",
+          "description": "Rows of the columns the view names: containers, pods, jobs.",
+          "type": "string"
+        },
+        {
+          "const": "log",
+          "description": "Lines that keep coming: a container's, a pod's, several merged.",
+          "type": "string"
+        },
+        {
+          "const": "chart",
+          "description": "Series drawn as lines, areas, bars or points.",
+          "type": "string"
+        },
+        {
+          "const": "timeline",
+          "description": "Rows of segments of states over time (0.26).",
+          "type": "string"
+        },
+        {
+          "const": "sources",
+          "description": "The person's own entries (0.21): a table to list, add, change and remove them.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Not given (a view of components only), or a kind this version does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "Waiting": {
+      "oneOf": [
+        {
+          "const": "you",
+          "description": "The newest message is someone else's.",
+          "type": "string"
+        },
+        {
+          "const": "them",
+          "description": "The newest is the person's own.",
+          "type": "string"
+        }
+      ]
+    },
+    "XAxis": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/XKind",
+          "default": "time"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "XKind": {
+      "description": "What a chart's x is.",
+      "oneOf": [
+        {
+          "enum": [
+            "number",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "time",
+          "description": "A moment, milliseconds since 1970.",
+          "type": "string"
+        },
+        {
+          "const": "category",
+          "description": "A place among the answer's `categories`.",
+          "type": "string"
+        }
+      ]
+    },
+    "YAxis": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/YKind",
+          "default": "number"
+        },
+        "max": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "The rule drawn as lines and bands across the chart (0.26).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "YKind": {
+      "description": "What a chart's y is, and so how its values are written.",
+      "oneOf": [
+        {
+          "enum": [
+            "number",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "bytes",
+          "description": "Bytes: KiB, MiB, GiB.",
+          "type": "string"
+        },
+        {
+          "const": "share",
+          "description": "From 0 to 1: a percentage.",
+          "type": "string"
+        },
+        {
+          "const": "duration",
+          "description": "Milliseconds: ms, s, m.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UnifyTerm plugin protocol and ut plugin serve",
+  "x-bridge": 1,
+  "x-bridge-action-answer": {
+    "$ref": "#/$defs/ActionAnswer"
+  },
+  "x-bridge-errors": {
+    "-32000": "what the plugin refused or did not answer in time (message: its words, or why)",
+    "-32001": "the bridge is not the one spoken, or hello has not come first",
+    "-32002": "no plugin of that name in the settings",
+    "-32003": "a method or an action the web page may not use",
+    "-32004": "the plugin is not running (message: why)",
+    "-32005": {
+      "data": {
+        "$ref": "#/$defs/Confirming"
+      },
+      "description": "the action asks first: data is Confirming"
+    }
+  },
+  "x-bridge-methods": {
+    "hello": {
+      "params": {
+        "$ref": "#/$defs/Hello"
+      },
+      "result": {
+        "$ref": "#/$defs/Greeted"
+      }
+    },
+    "plugin/call": {
+      "params": {
+        "$ref": "#/$defs/Called"
+      },
+      "result": {
+        "description": "the method's result in x-methods; action/run's is ActionAnswer"
+      }
+    },
+    "plugin/start": {
+      "params": {
+        "$ref": "#/$defs/Named"
+      },
+      "result": {
+        "$ref": "#/$defs/Shown"
+      }
+    },
+    "plugin/stop": {
+      "params": {
+        "$ref": "#/$defs/Named"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "plugins/list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "$ref": "#/$defs/Listed"
+      }
+    }
+  },
+  "x-bridge-notifications": {
+    "plugin/notice": {
+      "$ref": "#/$defs/PluginNotice"
+    },
+    "plugin/state": {
+      "$ref": "#/$defs/Shown"
+    }
+  },
+  "x-host": {
+    "host/open": {
+      "params": {
+        "$ref": "#/$defs/HostOpen"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "person/confirm": {
+      "params": {
+        "$ref": "#/$defs/Asked"
+      },
+      "result": {
+        "$ref": "#/$defs/Answered"
+      }
+    },
+    "secret/delete": {
+      "params": {
+        "$ref": "#/$defs/SecretName"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "secret/get": {
+      "params": {
+        "$ref": "#/$defs/SecretName"
+      },
+      "result": {
+        "$ref": "#/$defs/SecretGot"
+      }
+    },
+    "secret/set": {
+      "params": {
+        "$ref": "#/$defs/SecretSet"
+      },
+      "result": {
+        "type": "null"
+      }
+    }
+  },
+  "x-methods": {
+    "action/run": {
+      "params": {
+        "$ref": "#/$defs/ActionRunParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ActionDone"
+      }
+    },
+    "events/list": {
+      "params": {
+        "$ref": "#/$defs/EventsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/EventsList"
+      }
+    },
+    "file/get": {
+      "params": {
+        "$ref": "#/$defs/FileGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FileGot"
+      }
+    },
+    "initialize": {
+      "params": {
+        "$ref": "#/$defs/InitializeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Manifest"
+      }
+    },
+    "items/list": {
+      "params": {
+        "$ref": "#/$defs/ItemsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ItemsList"
+      }
+    },
+    "log/close": {
+      "params": {
+        "$ref": "#/$defs/LogCloseParams"
+      },
+      "result": true
+    },
+    "log/open": {
+      "params": {
+        "$ref": "#/$defs/LogOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LogOpened"
+      }
+    },
+    "people/suggest": {
+      "params": {
+        "$ref": "#/$defs/PeopleSuggestParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PeopleSuggested"
+      }
+    },
+    "row/get": {
+      "params": {
+        "$ref": "#/$defs/RowGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RowDetails"
+      }
+    },
+    "rows/list": {
+      "params": {
+        "$ref": "#/$defs/ItemsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RowsList"
+      }
+    },
+    "series/list": {
+      "params": {
+        "$ref": "#/$defs/SeriesListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeriesList"
+      }
+    },
+    "shutdown": {
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "sources/add": {
+      "params": {
+        "$ref": "#/$defs/SourceAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceAdded"
+      }
+    },
+    "sources/decline": {
+      "params": {
+        "$ref": "#/$defs/SourceDeclineParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceDone"
+      }
+    },
+    "sources/list": {
+      "params": {
+        "$ref": "#/$defs/SourcesListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourcesList"
+      }
+    },
+    "sources/propose": {
+      "params": {
+        "$ref": "#/$defs/SourceProposeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceProposed"
+      }
+    },
+    "sources/remove": {
+      "params": {
+        "$ref": "#/$defs/SourceRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceDone"
+      }
+    },
+    "sources/update": {
+      "params": {
+        "$ref": "#/$defs/SourceUpdateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceDone"
+      }
+    },
+    "spans/list": {
+      "params": {
+        "$ref": "#/$defs/SpansListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SpansList"
+      }
+    },
+    "stats/get": {
+      "params": {
+        "$ref": "#/$defs/StatsGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StatsList"
+      }
+    },
+    "thread/get": {
+      "params": {
+        "$ref": "#/$defs/ThreadGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Thread"
+      }
+    },
+    "tool/call": {
+      "params": {
+        "$ref": "#/$defs/ToolCallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ToolDone"
+      }
+    }
+  },
+  "x-notifications": {
+    "badge": {
+      "$ref": "#/$defs/Badge"
+    },
+    "chart/points": {
+      "$ref": "#/$defs/ChartPoints"
+    },
+    "host/log": {
+      "$ref": "#/$defs/Log"
+    },
+    "log/ended": {
+      "$ref": "#/$defs/LogEnded"
+    },
+    "log/lines": {
+      "$ref": "#/$defs/LogLines"
+    },
+    "manifest/changed": {
+      "$ref": "#/$defs/Manifest"
+    },
+    "notify": {
+      "$ref": "#/$defs/Notify"
+    },
+    "status": {
+      "$ref": "#/$defs/Status"
+    },
+    "view/changed": {
+      "$ref": "#/$defs/ViewChanged"
+    }
+  },
+  "x-protocol": 1,
+  "x-ut": "0.41.0"
+}

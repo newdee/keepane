@@ -93,6 +93,11 @@ pub fn quiet_command(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
+/// The same, the program by its path (one not in UTF-8 too).
+pub fn quiet_program(program: &std::path::Path) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
 /// The command a `pipe-pane` runs: the same, through `/bin/sh -c`.
 pub fn pipe_command(command: &str) -> (std::process::Command, &'static str) {
     shell_command(command)

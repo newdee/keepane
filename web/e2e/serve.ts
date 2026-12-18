@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLAUDE_DIR, DIR, EXE, SOCKET, kp } from "./keepane.ts";
+import { CLAUDE_DIR, DIR, EXE, SOCKET, UT_ASKED, kp } from "./keepane.ts";
 
 const quiet = (f: () => unknown) => {
   try {
@@ -72,6 +72,9 @@ fs.rmSync(sessions, { recursive: true, force: true });
 // Read by the server this starts: no user config, no user sessions.
 process.env.KEEPANE_CONFIG = conf;
 process.env.KEEPANE_SESSIONS_DIR = sessions;
+// Its log beside them, not in the user's server.log (where its starts and
+// stops read as the user's own server's).
+process.env.KEEPANE_LOG_DIR = path.join(DIR, "logs");
 // Agents (tests/feat.e2e.ts): their transcripts here, their tokens priced
 // by this list, nothing fetched.
 fs.rmSync(CLAUDE_DIR, { recursive: true, force: true });
@@ -89,6 +92,18 @@ fs.writeFileSync(
   }),
 );
 process.env.KEEPANE_PRICE_LIST = prices;
+// UnifyTerm's plugins: a stand-in `ut` (e2e/fake-ut.mjs), never one this
+// machine has; what the page asks it to do, written where the tests read it.
+const ut = path.join(DIR, process.platform === "win32" ? "ut.cmd" : "ut");
+const fakeUt = path.join(repo, "web", "e2e", "fake-ut.mjs");
+fs.writeFileSync(
+  ut,
+  process.platform === "win32" ? `@"${process.execPath}" "${fakeUt}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeUt}" "$@"\n`,
+  { mode: 0o755 },
+);
+process.env.KEEPANE_UT = ut;
+process.env.FAKE_UT_ASKED = UT_ASKED;
+fs.rmSync(UT_ASKED, { force: true });
 
 // work: editor | builder (a shell pane, with some output), and logs; notes.
 // work is wide: its prompts take one row (tests/feat.e2e.ts makes a narrow

@@ -11,6 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// How long `ut` may take for one file.
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `ut --version` may take: a program run the first time may be
+/// scanned first (UnifyTerm's docs/plan-plugin-serve.md says 5 s).
+const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// The widest picture asked for.
 const PICTURE_MOST: usize = 120;
 
@@ -82,36 +85,96 @@ impl Ut {
 }
 
 /// UnifyTerm's `ut` on this machine: on the PATH, in the directory
-/// `UNIFYTERM_COMMANDS` names (set in UnifyTerm's tabs), or where it is
-/// installed on Windows (`%LOCALAPPDATA%\unifyterm\bin`); one that says it
-/// is UnifyTerm's (`ut --version`: "ut 0.2.4 (…, 99 commands)"), not
-/// another program of that name.
+/// `UNIFYTERM_COMMANDS` names (set in UnifyTerm's tabs), or where one of
+/// its ways of installing puts it (`places`: keepane may be started from
+/// the desktop, its PATH not the user's shell's); one that says it is
+/// UnifyTerm's (`ut --version`: "ut 0.2.4 (…, 99 commands)"), not another
+/// program of that name. `KEEPANE_UT` names the one to use and no other
+/// (a path; empty: none), as the web tests' fake one is.
 pub fn find() -> Option<PathBuf> {
+    match std::env::var_os("KEEPANE_UT") {
+        Some(p) if p.is_empty() => None,
+        Some(p) => find_in(vec![PathBuf::from(p)]),
+        None => find_in(places()),
+    }
+}
+
+/// Where to look for `ut`, in order (UnifyTerm's docs/plan-plugin-serve.md,
+/// part one): the PATH, `UNIFYTERM_COMMANDS`, then where each way of
+/// installing it puts it on this system.
+pub fn places() -> Vec<PathBuf> {
     let exe = if cfg!(windows) { "ut.exe" } else { "ut" };
-    let mut places: Vec<PathBuf> =
-        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join(exe)).collect()).unwrap_or_default();
-    if let Some(d) = std::env::var_os("UNIFYTERM_COMMANDS") {
-        places.push(PathBuf::from(d).join(exe));
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend(var("UNIFYTERM_COMMANDS"));
+    if cfg!(windows) {
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.push(local.join("unifyterm").join("bin"));
+            // install.ps1, or where UNIFYTERM_DIR told it.
+            dirs.push(var("UNIFYTERM_DIR").unwrap_or_else(|| local.join("Programs").join("unifyterm")));
+        }
+        // The MSI, winget.
+        dirs.extend(var("ProgramFiles").map(|p| p.join("unifyterm")));
+        // Scoop.
+        dirs.extend(var("SCOOP").or_else(|| var("USERPROFILE").map(|h| h.join("scoop"))).map(|s| s.join("shims")));
+    } else {
+        let home = var("HOME");
+        let app = "UnifyTerm.app/Contents/MacOS";
+        if cfg!(target_os = "macos") {
+            dirs.push("/opt/homebrew/bin".into());
+            dirs.push("/usr/local/bin".into());
+            dirs.extend(home.as_ref().map(|h| h.join(".local/bin")));
+            dirs.push(Path::new("/Applications").join(app));
+            dirs.extend(home.as_ref().map(|h| h.join("Applications").join(app)));
+        } else {
+            dirs.push("/usr/bin".into());
+            dirs.extend(home.as_ref().map(|h| h.join(".local/bin")));
+            dirs.push("/home/linuxbrew/.linuxbrew/bin".into());
+        }
     }
-    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-        places.push(PathBuf::from(d).join("unifyterm").join("bin").join(exe));
+    let mut seen = Vec::new();
+    for d in dirs {
+        let p = d.join(exe);
+        if !seen.contains(&p) {
+            seen.push(p);
+        }
     }
-    find_in(places)
+    seen
 }
 
 /// The first of `places` that is UnifyTerm's `ut`.
 fn find_in(places: Vec<PathBuf>) -> Option<PathBuf> {
-    places.into_iter().find(|p| p.is_file() && is_unifyterms(p))
+    places.into_iter().find(|p| p.is_file() && version_of(p).is_some())
 }
 
-/// Whether the program says it is UnifyTerm's `ut`.
-fn is_unifyterms(program: &Path) -> bool {
-    run(program, &["--version".to_string()]).is_ok_and(|v| v.starts_with("ut ") && v.contains("commands"))
+/// The version UnifyTerm's `ut` says it is (`ut --version`'s first line,
+/// "ut 0.41.0 (…, 99 commands)"); None for another program, or none.
+pub fn version_of(program: &Path) -> Option<(u32, u32, u32)> {
+    let out = run_for(program, &["--version".to_string()], ASK_TIMEOUT).ok()?;
+    version_in(&out)
+}
+
+/// The version on the first line of what `ut --version` printed.
+fn version_in(out: &str) -> Option<(u32, u32, u32)> {
+    let line = out.lines().next()?;
+    if !line.starts_with("ut ") || !line.contains("commands") {
+        return None;
+    }
+    let v = line[3..].split_whitespace().next()?;
+    let mut n = v.split('.').map(|p| p.parse::<u32>().ok());
+    Some((n.next()??, n.next()??, n.next().flatten().unwrap_or(0)))
 }
 
 /// What the program prints, given `TIMEOUT`; why not otherwise.
 fn run(program: &Path, args: &[String]) -> Result<String, String> {
-    let mut child = std::process::Command::new(program)
+    run_for(program, args, TIMEOUT)
+}
+
+/// What the program prints, given `timeout`; why not otherwise.
+fn run_for(program: &Path, args: &[String], timeout: Duration) -> Result<String, String> {
+    // No window of its own: the server (the page's `ut`) has no console.
+    let mut child = crate::platform::process::quiet_program(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -130,14 +193,14 @@ fn run(program: &Path, args: &[String]) -> Result<String, String> {
         let _ = stderr.read_to_end(&mut b);
         b
     });
-    let until = Instant::now() + TIMEOUT;
+    let until = Instant::now() + timeout;
     let status = loop {
         match child.try_wait().map_err(|e| format!("ut: {e}"))? {
             Some(s) => break s,
             None if Instant::now() >= until => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("ut took more than {}s", TIMEOUT.as_secs()));
+                return Err(format!("ut took more than {}s", timeout.as_secs()));
             }
             None => std::thread::sleep(Duration::from_millis(10)),
         }
@@ -356,6 +419,39 @@ mod tests {
         let lines = ut.preview(&md, 60).unwrap().unwrap();
         assert!(lines.iter().any(|l| l.contains("标题")), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The version is read off `ut --version`'s first line; another
+    /// program's words give none.
+    #[test]
+    fn the_version_is_read_off_uts_first_line() {
+        assert_eq!(version_in("ut 0.41.0 (7d4b446, 99 commands)\nmore\n"), Some((0, 41, 0)));
+        assert_eq!(version_in("ut 1.2 (x, 3 commands)"), Some((1, 2, 0)));
+        assert_eq!(version_in("ut 0.42.1-beta.2 (x, 3 commands)"), Some((0, 42, 0)), "a pre-release's patch unread");
+        assert_eq!(version_in("ut: no such command"), None);
+        assert_eq!(version_in("ut 0.41.0"), None, "not UnifyTerm's: it says no commands");
+        assert_eq!(version_in(""), None);
+    }
+
+    /// Where each way of installing puts `ut` is looked at after the PATH
+    /// and `UNIFYTERM_COMMANDS`, each place once.
+    #[test]
+    fn the_places_of_the_installers_come_after_the_path() {
+        let places = places();
+        let exe = if cfg!(windows) { "ut.exe" } else { "ut" };
+        assert!(places.iter().all(|p| p.file_name().is_some_and(|n| n == exe)), "{places:?}");
+        let mut unique = places.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), places.len(), "each once: {places:?}");
+        let has = |tail: &str| places.iter().any(|p| p.to_string_lossy().replace('\\', "/").ends_with(tail));
+        if cfg!(windows) {
+            assert!(has("unifyterm/bin/ut.exe") && has("unifyterm/ut.exe") && has("shims/ut.exe"), "{places:?}");
+        } else if cfg!(target_os = "macos") {
+            assert!(has("/opt/homebrew/bin/ut") && has("UnifyTerm.app/Contents/MacOS/ut"), "{places:?}");
+        } else {
+            assert!(has("/usr/bin/ut") && has(".local/bin/ut") && has("linuxbrew/bin/ut"), "{places:?}");
+        }
     }
 
     #[test]

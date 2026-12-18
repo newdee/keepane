@@ -1814,6 +1814,21 @@ From elsewhere, put a private network such as Tailscale in between:
 Tailscale addresses (`web status` lists them). Windows asks once whether
 keepane may use the network; allow it for private networks.
 
+### UnifyTerm's plugins on the page
+
+With [UnifyTerm](https://github.com/newdee/unifyterm) 0.41.0 or later and
+its plugins installed, the page has a "UT plugins" place (apart from keepane's own
+plugins, below): the plugins on the
+left, the one picked on the right with its views and filters. A table
+(processes, containers) sorts by a tapped header, folds as a tree, and
+shows a row's details beside it; an inbox shows a conversation, its
+attachments and a box to reply; a log follows its lines by level and word.
+Every action is a button with its name, and one that asks to be sure asks
+in the plugin's words; a command an action opens runs in a new window on
+the computer only after you confirm it. A view the page does not draw yet
+(a chart, a calendar) says to look at it in UnifyTerm. Without UnifyTerm,
+or with no plugins, the place is not there. A read-only page only looks.
+
 ### Sharing a file or a folder
 
 One command gives out a file or a folder by a link: scan its code with the

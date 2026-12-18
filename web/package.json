@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/gzip.mjs",
     "check": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
+    "schema": "node scripts/schema.mjs",
     "test:e2e": "e2e run",
     "test:site": "e2e run --config e2e.site.config.ts"
   },
@@ -26,6 +27,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "e2e": "0.17.0",
+    "json-schema-to-typescript": "^15.0.4",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.2",

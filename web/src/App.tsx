@@ -48,6 +48,8 @@ import { headOf, where } from "./format";
 import { lang as currentLang, setLang, t, type Lang } from "./i18n";
 import { Latency } from "./components/Status";
 import { NavRail, NavTabs, PLACES, type Place } from "./components/Nav";
+import { PluginsView } from "./components/Plugins";
+import { usePluginsAvailable } from "./plugins/available";
 import { NowView, waits } from "./components/Now";
 import { PaneList, PaneRail } from "./components/PaneList";
 import { PaneView } from "./components/PaneView";
@@ -99,7 +101,12 @@ export default function App() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [placeStored, setPlaceStored] = useStored<Place>("keepane-place", START_PLACE);
-  const place = (PLACES as string[]).includes(placeStored) ? placeStored : "now";
+  // UnifyTerm's plugins: a place only while there are (asked now and then).
+  const plugins = usePluginsAvailable(!!info);
+  // Not known yet and the place shown: its button is there with it.
+  const places = PLACES.filter((p) => p !== "ut" || plugins || (plugins === null && placeStored === "ut"));
+  // Plugins kept as the last place and not known yet: shown, they say so.
+  const place = (PLACES as string[]).includes(placeStored) && (placeStored !== "ut" || plugins !== false) ? placeStored : "now";
   const [enter, setEnter] = useState<Enter>({ how: "place", n: 0 });
   const play = (how: Enter["how"]) => setEnter((e) => ({ how, n: e.n + 1 }));
   // The list as a list or a grid (kept on this device); shown as a grid,
@@ -622,6 +629,10 @@ export default function App() {
       <div key="shares" data-place="shares" className={"flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] " + enterClass(["place"])}>
         <SharesView wide={wide} readOnly={info.readOnly} />
       </div>
+    ) : place === "ut" && info ? (
+      <div key="ut" data-place="ut" className={"flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] " + enterClass(["place"])}>
+        <PluginsView wide={wide} readOnly={info.readOnly} theme={term.theme} />
+      </div>
     ) : place === "chat" && info ? (
       <div key="chat" data-place="chat" className={"flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] " + enterClass(["place"])}>
         <ChatView wide={wide} readOnly={info.readOnly} />
@@ -653,6 +664,7 @@ export default function App() {
           place={place}
           onPlace={goPlace}
           badges={badges}
+          places={places}
           foot={
             <div className="flex flex-col items-center gap-2">
               {settings}
@@ -662,7 +674,7 @@ export default function App() {
         />
       ) : null}
       {body}
-      {tabs ? <NavTabs place={place} onPlace={goPlace} badges={badges} /> : null}
+      {tabs ? <NavTabs place={place} onPlace={goPlace} badges={badges} places={places} /> : null}
 
       {done ? (
         <button

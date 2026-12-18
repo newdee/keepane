@@ -12,6 +12,8 @@ export const DIR = path.join(os.tmpdir(), "keepane-e2e");
 /** Where the server looks for Claude Code's transcripts (`CLAUDE_CONFIG_DIR`):
  *  a stand-in agent's, never the user's. */
 export const CLAUDE_DIR = path.join(DIR, "claude");
+/** What the page asked the stand-in `ut` to do (e2e/fake-ut.mjs), a JSON line each. */
+export const UT_ASKED = path.join(DIR, "ut-asked.jsonl");
 /** A copy of the build's binary, so `cargo build` is never locked out by the run. */
 export const EXE = path.join(DIR, process.platform === "win32" ? "keepane.exe" : "keepane");
 

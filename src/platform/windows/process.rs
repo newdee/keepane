@@ -60,6 +60,11 @@ pub fn shell_command(command: &str) -> (std::process::Command, &'static str) {
 /// A program the server runs for itself (`curl` for `done-webhook`), with
 /// no window of its own.
 pub fn quiet_command(program: &str) -> std::process::Command {
+    quiet_program(std::path::Path::new(program))
+}
+
+/// The same, the program by its path (one not in UTF-8 too).
+pub fn quiet_program(program: &std::path::Path) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     let mut c = std::process::Command::new(program);
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: the server has no console

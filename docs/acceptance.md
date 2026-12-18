@@ -8102,3 +8102,109 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | R3 | 边界与退化输入 + 可复现 | scratch server：文件夹里名字带空格的 HTML、一次性链接的 HTML、Markdown 加 `?view=full`、HTML 加 `?view=bogus`、同一页取两次 | 文件夹里的页面 Fit、三个标签都带 `f=sub%20dir/a%20b.html`；一次性：文本、无 fit、无标签；Markdown：照常渲染、无 fit、标签 Rendered/Source；bogus：Fit 且 Fit 标签亮；两次逐字节相同（12496 字符）。检查脚本把 `f=` 里的 `/` 期望成 `%2F`，是脚本写错（服务器本来就不转义 `/`，实际 HTML 已核对），照常计数 | 干净（3/3），验收通过 |
 
 范围说明：只跑了改动所及的测试（share、share_page、man、Rust e2e 分享测试、网页 files）；改动不涉及平台差异，Linux 留给 CI。
+
+## 285. 网页上看 UnifyTerm 的插件（第一期：表格、收件箱、日志）（2026-12-18）
+
+用户："keepane的web网页是否可以支持一下unfiyterm的插件显示？…可以在群聊里和它沟通好"；"如果用户未装或者检测不到unifyterm的话，web版本不显示即可"；5 个决定"都按你建议的来"；"开工吧"；网页"只需要用鼠标点就行了，可以不用什么快捷键"；"后面你们商量好之后，就自己开工就可以了，不用等我"。接口和 UnifyTerm、ut-plugins 在 #unifyterm-keepane 定（UnifyTerm 的 docs/plan-plugin-serve.md，bridge 1）。设计：docs/design/ut-plugins-web.md。
+
+改动：
+- `src/web/plugins.rs`（新）：web 宿主里的桥。按需启动 `ut plugin serve`（没有窗口），几个网页共用；方法白名单，只看的网页不能"改"；路径字段换成令牌；日志流合并、按号取、30 秒没人读就关、serve 重启后带 `since` 重开；`tab` 令牌只能用一次；`/api/plugins?peek=1` 回答有没有插件。
+- `src/dashboard/ut.rs`：找 `ut` 加上各安装方式的位置、读版本；`KEEPANE_UT` 指定唯一的一个（测试用）。`platform::process::quiet_program`。
+- 网页：导航的位置改成按列表画（"插件"只在有插件时出现，指示条按 `--n` 定位）；`components/Plugins.tsx`、`plugins/`：插件列表和状态、视图和筛选、表格（排序、搜索、树形和全部展开/收起、翻页、详情和文件、勾选、数字条）、收件箱（会话、Markdown/HTML 安全渲染、附件、回复、新写、按消息回复、引用折叠）、日志（跟随、级别、搜索、时间、折行，ANSI 用 pane 的画法）、动作（确认框用插件的话、`tab` 先给人看命令、`opens` 的链接和文件、文件夹、`copy`）。
+- 测试：Rust 15 个桥的测试；网页 e2e `tests/plugins.e2e.ts`，用 Node 写的假 `ut`（`e2e/fake-ut.mjs` + `e2e/ut-fixture.json`），网页要它做的事写进文件，测试从那里读。
+- 文档：man（Plugins place、`KEEPANE_UT`）、README、设计稿。
+
+会不会引入新 bug：
+- 导航从固定 4 格改成按列表画：没有插件时列表就是原来的 4 个；指示条公式在 n=4 时等于原来的 `25% * i + 12.5% - 30px`。全量网页 e2e 覆盖原来的 4 个位置。
+- `dashboard::ut::find` 多找几处、`KEEPANE_UT`：没设时只是多了几个候选位置，PATH 仍然最先；board 的 `[0] Files` 预览共用它。
+- `quiet_command` 不变，只是转给新的 `quiet_program`。
+- 没有 `ut` 时：`peek` 回答 false，网页不出现"插件"，也不会每次都去找（5 分钟一次）。
+
+开发中发现并已修（验收开始前）：
+- e2e 第一次跑：打开邮件会话时页面抛 `destroy_ is not a function`。根源：Chromium 的 `scrollIntoView()` 返回 Promise，`useEffect(() => x.scrollIntoView(...))` 把它当成清理函数交给 React。改成花括号。全仓查了同样写法的 9 处 effect：其余都返回 `undefined`（setState、`keepDraft`、`void …`）。
+- 测试自己的错：`list-windows` 不认 `-F`、AlertDialog 的 role 是 `alertdialog`、按钮名是"平铺显示"。改测试。顺带发现：`kill-window -t @11` 说"can't find session: @11"——keepane 的目标不认单独的 `@N`（tmux 认），文档没有承诺，不在这次范围，记下。
+- 对照设计稿：日志的 ANSI 原先自己写了一个只认 8 色的，改成用 `ansi.ts` 的 `ansiToHtml`（256 色、真彩、看不清时换色），搜索词只在文字里标。
+- 群聊里 UnifyTerm 的 #338、#646、#650、#655 补的：全部展开/收起、`on: view`/`on: message` 的写、引用折叠、没有 `composer` 的视图不出现写的动作、`opens` 的文件和文件夹、`copy`。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| 第一次 | 范围内测试 + 代码正确性 | 全量网页 e2e（改动前的构建）、Rust lib web+ut+man；review 全部 diff | e2e 75/75；lib 130 过。review 发现 3 处：表格"更多"的回答在换了筛选后仍接上去（收件箱同样，而且完全没有序号，慢的旧回答盖掉新的）；换视图后筛选的数字还是上一个视图的；`tab` 令牌一小时内能用多次 | 不计数 |
+| 第二次 | 同上 | 修后重建；fmt、clippy、lib、check、全量网页 e2e | fmt 0、clippy 0、lib 130 过、check 0、e2e 77/77、网页哈希 97AEBFC935BE。但发现测试缺口：表格的"更多"没有测试，假 `ut` 不分页。补了分页（每页 4 行）和测试 | 不计数 |
+| 第三次 | 静态一致性 | 常量和导出有没有人用；文档的说法逐条对代码 | Rust 常量都在用；`plugins/api.ts` 的 `fileBlob` 没人调用（死代码），删掉 | 不计数 |
+| R1 | 范围内测试 + 代码正确性 | 删死代码后重建；fmt、clippy、lib web+ut+man、check、全量网页 e2e；review 错误路径（serve 起不来、日志读失败、`ended` 后重开） | fmt 0、clippy 0、lib 130 过、check 0、e2e 78/78；网页哈希 97AEBFC935BE（和删 `fileBlob` 前相同：打包本来就丢掉了它，证实是死代码） | 干净（1/3） |
+| 第四次 | 机制通路（变异） | 7 个变异，各跑对应测试，按字节恢复并核对哈希 | 6/7 被抓：M1 不换令牌（`paths_reach_the_page_as_tokens`）、M2 `tab` 令牌能再用（`a_tab_is_kept_under_a_token`）、M3 只看的网页能"改"（`only_what_the_page_may_ask_reaches_serve`）、M4 放行 `javascript:` 链接（网页 mail）、M5 复制后不提示（网页 copy）、M6 警告算作错误（网页 log）。**M7 漏了**：导航不管有没有插件都画"插件"，16 个网页测试照过——没有插件时的导航只在 Rust 里测了 peek 的回答。补网页测试：页面收到 `{available:false}`，导航里没有"插件"，上次停在"插件"的回到"现在"；再跑 M7，被抓 | 不计数 |
+| R1 | 范围内测试 + 代码正确性 | 重跑：fmt、clippy、lib、check、全量网页 e2e；review 子进程回收、定时器重建 | fmt 0、clippy 0、lib 130 过、check 0、e2e 79/79、哈希 97AEBFC935BE | 干净（1/3） |
+| R2 | 机制通路（另一组变异） | 5 个变异：M8 日志不合并、M9 Markdown 不给 html、M10 排序不反向、M11 回复不带 `item`、M12 全部收起不收；各跑对应测试，恢复后核对哈希 | 5/5 被抓（M8 `pages_share_a_log_and_read_it_by_number`、M9 `markdown_comes_with_its_html`、M10 和 M12 分开跑都被表格测试抓到、M11 mail 测试）；哈希仍 97AEBFC935BE | 干净（2/3） |
+| 第五次 | 边界与退化输入 + 可复现 | 隔离的临时服务器（自己的 socket、sessions、config），`KEEPANE_UT` 指向一个会捣乱的 serve：坏请求、编造的令牌、文件夹和不存在的文件、2 万行、一行乱码、请求中途退出；同一列表取两次 | 坏请求 400、令牌 404、文件夹和不存在的文件 404 且网页拿不到路径；2 万行 200（约 0.8 MB，257 ms）；乱码那行跳过，回答照常；中途退出 20 ms 内回答 -32090，之后在等待期内 -32092；列表两次逐字节相同。**发现**：serve 退出后 `list` 回答"没有"，peek 把它记成"没有插件"5 分钟——崩一次，"插件"就可能从导航消失 5 分钟，虽然 30 秒后就能重启。根源：peek 把"暂时起不来"和"这台电脑没有"当成一回事。修：`Inner.none` 只在没有 `ut`、版本太旧、bridge 不对时为真，只有这时才记"没有"；加测试 `a_serve_that_ended_is_not_no_plugins`（把判断改回 `if true` 时它失败）；临时服务器上复现：退出后 peek 仍是 true | 不计数 |
+| R1 | 范围内测试 + 代码正确性 | 修 peek 后重建；fmt、clippy、check、lib web+ut+man、全量网页 e2e；review `none` 在每个给 `why` 的地方都设了（5 处：退出、起不来、没有 `ut`、版本/bridge、连上） | fmt 0、clippy 0、check 0、lib 131 过、e2e 79/79、哈希 97AEBFC935BE | 干净（1/3） |
+| R2 | 不变量：只看的网页不能"改" | 临时服务器 `web -r`，逐个入口打，期望值取自设计稿 3.1、3.2，不取自运行结果 | 11/11 照设计：`action/run`、`sources/add`、`sources/update`、`sources/remove`、`sources/decline`、`/api/plugins/tab` 都是 403；读（`rows/list`）、`start`、列表、peek 200；没有 key 401 | 干净（2/3） |
+| R3 | 可复现 + 另一个系统 | 网页构建两次比哈希；插件 e2e 连跑 3 次；WSL 里跑 Linux 的 `web::plugins` 和 `dashboard::ut` | 两次构建哈希相同（97AEBFC935BE）；e2e 10/10 ×3；Linux 25 过、0 失败 | 干净（3/3） |
+
+验收通过。遗留：
+- 真机：等 UnifyTerm 的 `ut plugin serve`（0.41），用 procs、docker、syslog 在真机上过一遍再发版。
+- schema：等 `docs/plugin-schema.json`，到了再核对 `PATH_FIELDS` 并生成类型。
+- 协议的第 3 个改动 `open.of`（#662）：等用户确认，和 `keys`、`copy` 一起。
+- `kill-window -t @N` 不认单独的窗口号（tmux 认）：早就有，不在这次范围。
+追加（同一天）：协议第 3 个改动 `open.of`（UnifyTerm 草稿 8.5 第 3 条，#662）。用户在群里说"不能先聊好了再做吗？"，按"先一次定完再做"：这是已批准功能里的协议细节，三方定好就做，不再等用户。
+- 改动：`types.ts` 的 `open` 加 `of`；`Actions.tsx` 把它交给 `openView`；`Plugins.tsx` 按视图记 `of`（点标签时清掉），交给表格、收件箱、数字条；三处读（`rows/list` 含翻页、`items/list` 含翻页、`stats/get`）带上它；`of` 进 key，换了就从头读。假 `ut`：procs 加 `children` 视图和"Its children"动作，mail 加"All from them"；带 `of` 的读写进 UT_ASKED。新测试 `a view an action opens is read for what it was opened for…`。
+- 会不会引入新 bug：没有 `of` 的回答走原来的路（`ofFor(v, undefined)` 只是删掉，本来就没有）；表格和收件箱的 key 在没有 `of` 时是 `view:`，和原来一样只随视图变；`copy` 动作加了 `views: ["procs"]`，只是不在新加的 children 视图上出现，copy 测试在 procs 上跑。
+- 变异：M13 点标签不清 `of`、M14 收件箱不带 `of`，都被新测试抓到。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 范围内测试 | check、fmt、clippy、lib web+ut+man、全量网页 e2e | check 0、fmt 0、clippy 0、lib 131 过、e2e 80/80、哈希 BF6700F665AA | 干净（1/3） |
+| R2 | 静态一致性 + 逻辑 | 逐处读 `of` 的 20 处用法；`Running` 按插件名做 key（换插件不会带过去别的插件同名视图的 `of`）；非字符串的 `of` 丢掉；man 和设计稿的 3 条说法对代码 | 无代码问题；假 `ut` 文件头的注释没写"带 `of` 的读也记下"，补上（只改注释，照常计数） | 干净（2/3） |
+| R3 | 可复现 | 网页构建两次比哈希；插件 e2e 连跑 3 次（没有改 Rust，Linux 不重跑） | 哈希两次都是 BF6700F665AA；e2e 11/11 ×3 | 干净（3/3） |
+
+`open.of` 验收通过。其余遗留不变（真机测试、schema、`@N`）。
+追加（同一天）：用户看了本地 demo 后说"需要兼容已有的Web主题或者配色"。
+
+先定性：
+- 共性，结构问题。插件页面自己画了一套外观，没有用网页共用的那一套：
+  - 颜色名直接取终端主题的 16 色，网页用自己的浅色、深色时会看不清（深色主题的黄放在浅色网页上）；
+  - 日志画在网页底色上，却用终端的 ANSI 颜色；
+  - 9 种网页样式靠共用类名起作用（`bar`、`bubble`、`composer`、`send-btn`、`tag`、`row-press`），插件页面一个都没用，所以 8 种样式对它无效。
+- 根治：颜色名换成网页的颜色变量（`pageTheme.ts` 已经从终端主题算好了 `--danger` 等）；日志像 pane 的屏幕一样画在终端底色上；插件页面用同一套类名。
+- 同一次查出 demo 里的 3 个问题，一起修：Markdown 列表没有圆点（预设样式清掉了，补 `.plugin-rich`）；"归档"在列表底下，挪到会话标题旁；从一行打开的视图标签显示内部编号，改成这一行的名字（`Ctx.label`）。
+- 另外 2 个原以为的问题，查 UnifyTerm 的 `plan-plugins.md` 后改判：`number` 不该加千位分隔（照协议改成原样显示）；标签列上的 `rule` 本来就不管（第 695 行），是 demo 数据写错了，不是页面的问题。
+- 会不会引入新 bug：网页穿终端主题时（默认），`--danger` 等就是主题的红、绿、黄、蓝，颜色和原来一样，只是浅色主题的黄加深了（`pageTheme.ts` 本来就这样做）；`.tag` 是 HeroUI 已有的类，只加了字重和内边距，和群聊里的标签一样；确认框的名单只在多选时给，和原来一样。
+- 测试：新增 3 个 e2e（浅色和深色下颜色等于网页的变量、对底色的对比度不低于 3、日志底色等于终端主题；9 种样式下这些类名都在、tui 的规则作用到气泡上；列表圆点、归档的位置、标签用名字、数字原样）。变异 M15 到 M19（红色不用网页的、日志回到网页底、去掉 `bubble`、去掉 `.plugin-rich`、数字加分隔）各被一个测试抓到。
+- 测试自己的错（照常计数，不是代码的问题）：`contrasts` 辅助函数只比元素自己的底色，透明底会被当成黑色，得到 1.19；改用往上找不透明底色的比法。sketch 样式也给气泡画边，期望值只比 default 和 tui。列表顶上的"写邮件"按钮也有 `data-action`，期望改成只看"归档"。
+- 用 ego lite 截图看过：浅色的 Docker 和邮件、浅色下的日志、tui 的邮件、sketch 加浅色的进程。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 范围内测试 | check、fmt、clippy、lib、全量网页 e2e | check 0、fmt 0、clippy 0、lib 131 过、e2e 83/83、哈希 700E1E7FF941 | 干净（1/3） |
+| 第七次 | 静态一致性（同一假设别处还有没有） | 查插件代码里剩下的 `toLocaleString`、`text-muted`、`palette[` | `trend` 的最后一个数还在用 `toLocaleString`（和 `number` 同一个问题，上次只改了一处）。改成原样显示；fixture 加一个 12345 的 trend，测试查"12345"；改回去时测试失败（M20）。其余：时间的 `toLocaleString` 是日期，该本地化；日志工具条在网页底上用网页颜色，日志行在终端底上用终端颜色，都对 | 不计数 |
+| R1 | 范围内测试 | check、fmt、clippy、lib、全量网页 e2e | check 0、fmt 0、clippy 0、lib 131 过、e2e 83/83、哈希 16E5E28AD8E9 | 干净（1/3） |
+| R2 | 静态一致性 | 插件代码里写死的颜色；设计稿说的类名在代码里有没有用、CSS 里有没有规则 | 写死的颜色只有视频预览的 `bg-black`（视频的黑边，Files 预览也这样）；`bar` 3 处、`bubble`/`bubble-mine`、`composer`、`send-btn`、`tag`、`row-press` 2 处、`plugin-rich`、`log-faint` 3 处都在用；styles.css 里 16 条新规则 | 干净（2/3） |
+| R3 | 可复现 | 网页构建两次比哈希；插件 e2e 连跑 3 次 | 哈希两次都是 16E5E28AD8E9；e2e 14/14 ×3 | 干净（3/3） |
+
+颜色和样式验收通过。
+
+追加（同一天，晚上）：插件改名、照 UnifyTerm 0.41 的正式 schema 改、真机测试；另修 Tailscale 证书。
+
+1. 用户："要写清楚，是 UnifyTerm 的插件。后续可能 keepane 会有自己的插件，所以要区分一下。"
+   - 看得见的：导航"UT 插件"（UT plugins），标题"UnifyTerm 插件"。
+   - 看不见的也改，给 keepane 自己的插件留出名字（都还没发布，改了没有兼容问题）：位置 `plugins` 改 `ut`，接口 `/api/plugins` 改 `/api/ut/plugins`，设置名 `keepane-plugin…` 改 `keepane-ut-plugin…`。旧名字全仓库 0 处（发布说明和这份记录的旧条目除外）。
+2. UnifyTerm 发来 serve 0.41.0（4ce7d8e），和草稿有 4 处不同。keepane 受影响的只有一处：`action/run` 的 `preview` 是一个路径字符串，不是 `{path, name, size}`。
+   - 定性：共性、结构缺陷。网页的类型是照草稿手抄的，Rust 的测试拿 `PATH_FIELDS` 和一段手写清单比（设计稿说它读 schema，其实没读）。草稿一变，哪边都发现不了。
+   - 根治：UnifyTerm 的 `docs/plugin-schema.json` 拷到 `web/src/plugins/schema.json`；`npm run schema` 从它生成 `schema.ts`（json-schema-to-typescript；没写形状的字段生成 `unknown`）；`types.ts` 只留 keepane 转交时改了的和自己接口的形状。Rust 测试 `path_fields_are_the_schemas` 从 schema 里走出每个 `x-ut-path` 字段，和 `PATH_FIELDS` 比。
+   - 换成生成的类型后，编译报出 36 处不合：`preview` 的形状、`opens` 是两种之一（`url` 或 `path`）、`cells` 可以没有、很多字段可以是 `null`。逐处改了。
+   - 变异：`PATH_FIELDS` 改回 `preview.path`，测试失败（left 有 `preview.path`，right 是 `preview`）。
+3. 真机：一个单独的测试服务器（自己的 socket、会话目录、日志目录、空配置），`KEEPANE_UT` 指向 ut 0.41.0，`UNIFYTERM_CONFIG` 只含 ut-plugins web-preview 构建的 procs、docker、syslog。用 ego lite 点开：进程 423 行，一行的详情（路径、父进程、命令行）；系统日志的"来源"84 行，"日志"读出 5000 行，信息蓝、警告黄；Docker"全部"3 个已停止的容器，和本机一致。只看，没有运行动作。
+4. Tailscale 证书（用户：网页"过一会就 Failed to fetch"，刷新后"您的连接不是私密连接……ERR_CERT_AUTHORITY_INVALID"（地址是这台电脑的 Tailscale 名字））。
+   - 事实：服务器 10:04 启动时 Tailscale 还没登录，日志"no Tailscale certificate: tailscale is not logged in"；12-10、12-12、12-13、12-17、12-18 每次启动都是这样。`keep_tailnet` 失败后等一整天才再问。按这个名字连上 keepane，拿到的是本机 CA 签的证书（SAN 只有这台电脑的 Tailscale 地址和 `.local` 名字），这台电脑和 Mac 上都核对过。
+   - 推断（没有复现）："放一会就 Failed to fetch"是浏览器重新连接时证书检查不过。Mac 上 ego 开着页面 10 分钟、每 30 秒一次请求，20/20 都是 200（页面在前台，ego 记着以前的"继续前往"）。
+   - 定性：共性。和防火墙检查（1.8.0）同一个不成立的假设："keepane 启动时，别的东西已经好了"。防火墙已经改成 3、15、60 秒后再读、之后每 10 分钟；证书收敛到同一种做法：失败后 1 分钟、5 分钟、之后每 10 分钟，要到后每天续。同一个错误只记一次日志。
+   - 会不会引入新 bug：要到证书的路径不变（每天）；之前已经有证书、续期失败时照样用旧的；每 10 分钟多一次 `tailscale status`。单元测试 `a_failed_ask_for_the_tailscale_certificate_is_tried_again_soon`；变异 M21（失败后等一天）被它抓到。
+5. 分享页里 demo 全黑：分享页用沙盒（没有 `allow-same-origin`）显示 HTML，demo 一读 localStorage 就抛 SecurityError。是 demo 自己的问题，不是分享页的（沙盒是有意的）：demo 读不了时改存在内存里。
+6. 顺手加固检查（不是被验收代码的问题）：网页 e2e 的测试服务器没设 `KEEPANE_LOG_DIR`，日志写进了用户的 server.log，证书也用了用户的 `web-tls` 目录。今天查掉线时，那些 "web: stopped" 就是它们写的。`serve.ts` 设了自己的日志目录；跑一次插件 e2e，用户的 server.log 增长 0 字节。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 全量测试 | fmt、clippy、全部 lib、`npm run check`、网页全量 e2e | fmt 0、clippy 0、lib 970 过 / 3 ignored、check 0、e2e 83/83、哈希 CF31B8A0DCCE | 干净（1/3） |
+| R2 | 静态一致性 | 旧名字；schema 重新生成是否一样；拷贝和 UnifyTerm 的是否一样；`types.ts` 还剩什么手写的 | 旧名字 0；重新生成逐字节相同；拷贝逐字节相同；手写的只剩 `RpcError`、`LogRead`（keepane 自己的）。查出测试服务器写用户日志（第 6 条，检查自己的问题，照常计数） | 干净（2/3） |
+| R3 | 可复现 + 机制存活 | 构建两次；插件和导航 e2e 连跑两次；M21 | 哈希两次都是 CF31B8A0DCCE；20/20 ×2；M21 被抓到 | 干净（3/3） |
+
+验收通过。

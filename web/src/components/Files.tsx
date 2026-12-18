@@ -24,7 +24,7 @@ type Shown =
 
 /** The file at `path` (an address that shows a file: `/api/chat/file?…&view=1`,
  *  `/api/share/file?id=N`), fetched with the key. */
-function useShown(path: string | null): Shown {
+export function useShown(path: string | null): Shown {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   useEffect(() => {
     if (!path) return;

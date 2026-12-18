@@ -5,7 +5,7 @@ import { t } from "./i18n";
 // `#...&p=N` (the pane's number, `%N` in keepane) opens that pane at once.
 export const startPane = ((m) => (m ? "%" + m[1] : null))(location.hash.match(/[#&]p=(?:%25|%)?(\d+)/));
 // `#...&v=chat` opens that place (now, panes, chat, shares) and keeps it.
-export const startPlace = location.hash.match(/[#&]v=(now|panes|chat|shares)(?=&|$)/)?.[1] ?? null;
+export const startPlace = location.hash.match(/[#&]v=(now|panes|chat|shares|ut)(?=&|$)/)?.[1] ?? null;
 export const key = (() => {
   const m = location.hash.match(/k=([A-Za-z0-9_-]+)/);
   try {
