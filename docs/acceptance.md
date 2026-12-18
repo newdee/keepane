@@ -8208,3 +8208,11 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | R3 | 可复现 + 机制存活 | 构建两次；插件和导航 e2e 连跑两次；M21 | 哈希两次都是 CF31B8A0DCCE；20/20 ×2；M21 被抓到 | 干净（3/3） |
 
 验收通过。
+
+发版时（1.18.0）：CI 的 Windows 测试挂了 1 个，`a_copy_fed_the_changes_after_a_snapshot_shows_what_the_pane_shows`（"the flood printed" 15 s 超时：PowerShell 打 24000 行、约 1.7 MB）。本机全量那天也挂过 3/5 次，比以前记录的多，说不清是不是这次改动，按代码的问题查：
+
+- 对照：一个 git worktree 编改动前的 1.17.1（dbafca4），和 1.18.0 交替各跑 5 次全量 Rust e2e。
+- 1.17.1：3/5 次失败（镜像副本 1 次、`a_pane_of_another_machine_is_watched_live_and_typed_into_only_with_full` 2 次、`under_the_clock_something_moves_with_the_machine` 1 次）。1.18.0：1/5 次失败（镜像副本 1 次）。
+- 结论：不是这次改动。改动前的版本在同一台机器上失败得更多，挂的都是有固定等待时间的跨机器、时钟测试；这台机器当时负载高（用户的几个 agent 和浏览器在跑）。改动碰到的服务器代码（`ut` 的查找位置、`quiet_program`、tokio 的 `process` 特性、证书线程）不在这些测试的路径上，这一部分是读代码得出的。
+- `gh run rerun --failed`。
+- 留着的：跨机器镜像这几个测试的 15 秒等待在负载高时不够。加固要改共用的等待（`wait_joined`、`wait_capture`），影响面大，另作一条。
