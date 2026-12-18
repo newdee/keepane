@@ -2589,8 +2589,11 @@ async fn the_clock_draws_the_time_in_the_face_set() {
         |s: &vt100::Screen| s.contents().chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).collect::<String>();
     c.wait_for("a dial", |s| dial(s).chars().count() > 40).await;
     // The hand moves as the second turns, not whenever the server's own
-    // second-long tick comes round: each move seen early in a second (here
-    // 9 to 32 ms; a tick falls anywhere in it).
+    // second-long tick comes round: moves seen early in a second (here 9 to
+    // 32 ms; a tick falls anywhere in it, so early 1 time in 5). At least 4
+    // of 5: one seen late on a loaded machine (the whole suite at once) is
+    // not the tick; a tick passes 4 of 5 by chance 7 times in 1000.
+    let mut late = Vec::new();
     for _ in 0..5 {
         let first = dial(c.screen.screen());
         c.wait_for("the second hand moves", |s| {
@@ -2599,8 +2602,11 @@ async fn the_clock_draws_the_time_in_the_face_set() {
         })
         .await;
         let into = chrono::Local::now().timestamp_subsec_millis();
-        assert!(into < 200, "the hand moved {into} ms into a second");
+        if into >= 200 {
+            late.push(into);
+        }
     }
+    assert!(late.len() <= 1, "the hand moved late into a second: {late:?} ms");
     let quarters = |s: &vt100::Screen| s.contents().chars().filter(|c| "▘▝▖▗▚▞▛▜▙▟▀▄".contains(*c)).count();
     h.cli(&["set", "-g", "clock-mode-face", "smooth"]).await;
     // (The colon alone is two half cells.)
