@@ -789,7 +789,7 @@ mod tests {
             ),
             (
                 crate::web::tls::TailnetState::Failed("certificates are off".into()),
-                "https: no Tailscale certificate: certificates are off".to_string(),
+                "https: no Tailscale certificate: certificates are off (asked again within 10 min)".to_string(),
             ),
         ] {
             tls.note(state);

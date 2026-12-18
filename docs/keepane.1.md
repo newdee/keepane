@@ -513,7 +513,9 @@ once this device trusts the CA, the key kept in the address's `#`.
 `keepane web ca --forget` deletes the CA: HTTPS stops until a new one is
 made (by `keepane web ca`, or the next `keepane web`; a page being served
 takes it up at once), and a phone's copy is removed in its own settings. `web-tls-tailscale on` asks Tailscale for a certificate of this
-machine's tailnet name (`tailscale cert`, then each day), which every
+machine's tailnet name (`tailscale cert`, then each day; when it cannot,
+Tailscale not logged in yet at logon say, again after 1 and 5 minutes,
+then every 10), which every
 browser takes with nothing installed; the page moves to it the same way.
 It is off unless turned on: Let's Encrypt puts the name in public
 Certificate Transparency logs. `web status` says how each went (the

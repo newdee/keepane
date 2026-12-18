@@ -362,6 +362,20 @@ pub fn tailnet_name(status: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// After asking Tailscale for the certificate failed `failed_in_a_row`
+/// times (0: it came), how long until it is asked again. At logon keepane
+/// may start before Tailscale is logged in, so a failure is asked again
+/// soon (1 min, 5 min, then every 10 min, as the firewall is read again);
+/// a certificate that came is renewed daily.
+fn tailnet_wait(failed_in_a_row: u32) -> Duration {
+    const SOON: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
+    const EVERY: Duration = Duration::from_secs(600);
+    match failed_in_a_row {
+        0 => DAY,
+        n => SOON.get(n as usize - 1).copied().unwrap_or(EVERY),
+    }
+}
+
 /// `tailscale cert` for this machine's name (Let's Encrypt, through
 /// Tailscale; the name goes into public Certificate Transparency logs):
 /// the name, the certificate and the key, as PEM text.
@@ -420,12 +434,15 @@ impl Tls {
         }
     }
 
-    /// Asks Tailscale for this machine's certificate now and every day, on a
-    /// thread of its own, for as long as this serves (`web-tls-tailscale`).
+    /// Asks Tailscale for this machine's certificate now, then again as
+    /// `tailnet_wait` says, on a thread of its own, for as long as this
+    /// serves (`web-tls-tailscale`).
     pub fn keep_tailnet(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         self.note(TailnetState::Asking);
         std::thread::spawn(move || {
+            let mut failed_in_a_row = 0;
+            let mut said: Option<String> = None;
             loop {
                 let got = fetch_tailnet();
                 let Some(tls) = weak.upgrade() else { return };
@@ -434,9 +451,20 @@ impl Tls {
                     tls.set_tailnet(Some(g)).map_err(|e| format!("{e:#}"))?;
                     Ok(name)
                 }) {
-                    Ok(name) => TailnetState::Serving { name, failed: None },
+                    Ok(name) => {
+                        if said.take().is_some() {
+                            log::info!("web: Tailscale certificate for {name}");
+                        }
+                        failed_in_a_row = 0;
+                        TailnetState::Serving { name, failed: None }
+                    }
                     Err(e) => {
-                        log::info!("web: no Tailscale certificate: {e}");
+                        // Said once, not each time it is asked again.
+                        if said.as_deref() != Some(e.as_str()) {
+                            log::info!("web: no Tailscale certificate: {e}; asked again soon");
+                            said = Some(e.clone());
+                        }
+                        failed_in_a_row += 1;
                         match tls.tailnet_name() {
                             Some(name) => TailnetState::Serving { name, failed: Some(e) },
                             None => TailnetState::Failed(e),
@@ -445,9 +473,12 @@ impl Tls {
                 };
                 tls.note(state);
                 drop(tls);
-                // A day, looking each minute whether the page still serves.
-                for _ in 0..24 * 60 {
-                    std::thread::sleep(Duration::from_secs(60));
+                // Looking each minute whether the page still serves.
+                let mut left = tailnet_wait(failed_in_a_row);
+                while !left.is_zero() {
+                    let step = left.min(Duration::from_secs(60));
+                    std::thread::sleep(step);
+                    left -= step;
                     if weak.strong_count() == 0 {
                         return;
                     }
@@ -480,7 +511,7 @@ impl Tls {
             TailnetState::Serving { name, failed: Some(e) } => {
                 format!("https: {} by Tailscale's certificate; asking again failed: {e}", address(&name))
             }
-            TailnetState::Failed(e) => format!("https: no Tailscale certificate: {e}"),
+            TailnetState::Failed(e) => format!("https: no Tailscale certificate: {e} (asked again within 10 min)"),
         }));
         out
     }
@@ -687,6 +718,14 @@ mod tests {
         assert!(tailnet_name("not json").is_err());
     }
 
+    /// Not logged in yet at logon: asked again within minutes, not a day
+    /// later; once it came, renewed daily.
+    #[test]
+    fn a_failed_ask_for_the_tailscale_certificate_is_tried_again_soon() {
+        let mins = |n| tailnet_wait(n).as_secs() / 60;
+        assert_eq!([1, 2, 3, 4, 50].map(mins), [1, 5, 10, 10, 10]);
+        assert_eq!(tailnet_wait(0), DAY);
+    }
     #[test]
     fn only_private_addresses_are_signed_for() {
         for ok in [
