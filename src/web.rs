@@ -46,10 +46,22 @@ const MAX_LINK_BODY: usize = 1024 * 1024 + 4096;
 /// A connection that has not sent its request by then is dropped.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The page, built from web/ (`npm run build` there), and the same gzipped
-/// for a browser that takes it.
-const PAGE: &str = include_str!("../web/dist/index.html");
+/// The page, built from web/ (`npm run build` there) and gzipped: browsers
+/// take it so. Only this is in the program (the page itself is four times
+/// its size).
 const PAGE_GZ: &[u8] = include_bytes!("../web/dist/index.html.gz");
+
+/// The page itself, for a client that takes no gzip: unpacked when first
+/// asked, then kept.
+fn page() -> &'static str {
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PAGE.get_or_init(|| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(PAGE_GZ), &mut text)
+            .expect("the page built in is gzip of UTF-8 (web/'s build makes it)");
+        text
+    })
+}
 /// The icon: k and a cursor, cinnabar on black (the site's brand).
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#121212"/><path d="M15 14V49M34 25.5L17.5 37.25L34 49" fill="none" stroke="#dd625e" stroke-width="6.4" stroke-miterlimit="8"/><rect x="38" y="42.6" width="15" height="6.4" fill="#dd625e"/></svg>"##;
 /// The same as a 180 px PNG, square: an iPhone's home screen takes no SVG
@@ -1225,7 +1237,7 @@ pub async fn handle(req: &Request, peer: IpAddr, state: &State) -> Response {
             return r;
         }
         (true, "/") => {
-            let mut r = Response::new(200, "text/html; charset=utf-8", PAGE);
+            let mut r = Response::new(200, "text/html; charset=utf-8", page());
             r.headers = vec![("Vary", "Accept-Encoding".into())];
             return r;
         }
@@ -2639,7 +2651,7 @@ mod tests {
             assert_eq!(encoding, gzip.then_some("gzip"), "{enc}");
             if gzip {
                 assert_eq!(&resp.body[..2], [0x1f, 0x8b], "gzip's magic");
-                assert!(resp.body.len() * 3 < PAGE.len(), "smaller by far");
+                assert!(resp.body.len() * 3 < page().len(), "smaller by far");
             } else {
                 assert!(String::from_utf8_lossy(&resp.body).contains("<title>keepane</title>"));
             }
@@ -2692,7 +2704,7 @@ mod tests {
     async fn what_the_page_head_names_is_served() {
         let ip: IpAddr = "127.0.0.1".parse().unwrap();
         let s = State::new("keepane-web-test-no-server", "sekrit", false);
-        let links: Vec<&str> = PAGE.split("<link ").skip(1).map(|l| l.split('>').next().unwrap_or("")).collect();
+        let links: Vec<&str> = page().split("<link ").skip(1).map(|l| l.split('>').next().unwrap_or("")).collect();
         let href = |l: &str| l.split("href=\"").nth(1).and_then(|h| h.split('"').next()).unwrap_or("").to_string();
         let local: Vec<String> = links.iter().map(|l| href(l)).filter(|h| h.starts_with('/')).collect();
         assert!(local.len() >= 3, "icon, home screen icon, manifest: {local:?}");

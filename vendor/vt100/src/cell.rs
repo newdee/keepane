@@ -29,6 +29,18 @@ impl PartialEq<Self> for Cell {
     }
 }
 
+/// (keepane) A cell never written to (`Cell::new()`), for a row of the
+/// scrollback that keeps none of its blank end (`Row::pack`).
+pub(crate) static BLANK: Cell = Cell {
+    contents: [0; CONTENT_BYTES],
+    len: 0,
+    attrs: crate::attrs::Attrs {
+        fgcolor: crate::attrs::Color::Default,
+        bgcolor: crate::attrs::Color::Default,
+        mode: 0,
+    },
+};
+
 impl Cell {
     pub(crate) fn new() -> Self {
         Self {

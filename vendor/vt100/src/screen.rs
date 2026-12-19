@@ -120,6 +120,12 @@ impl Screen {
         self.grid().scrollback_rows()
     }
 
+    /// (keepane) How many cells the scrollback keeps (`Row::pack`).
+    #[must_use]
+    pub fn scrollback_cells(&self) -> usize {
+        self.grid().scrollback_cells()
+    }
+
     /// (keepane) Rows that have left the top of the screen in view (the main
     /// one or the alternate), ever: `scrolled_total() + row` is a stable
     /// name for the line at `row`.

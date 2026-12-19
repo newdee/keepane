@@ -18151,7 +18151,14 @@ async fn panes_the_system_ends_before_a_shutdown_is_told_are_saved() {
     h.cli(&["new-window", "-d", "-t", "late", "pwsh", "-NoProfile", "-Command", &ends("1073807364")]).await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(windows().await, 2, "kept for a shutdown to be told");
-    h.wait_for_cli("no shutdown came: gone", &["list-windows", "-t", "late"], |_, out| out.lines().count() == 1).await;
+    // Gone the server's hold (10 s) after the program ended, which is after
+    // pwsh started: seconds on a machine busy with other suites, so not
+    // within `wait_for_cli`'s 10 s of the 3 s above.
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while windows().await != 1 {
+        assert!(Instant::now() < deadline, "no shutdown came, yet never gone");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     // Ended by the system, then the shutdown told: the save has it.
     h.cli(&["new-window", "-d", "-t", "late", "pwsh", "-NoProfile", "-Command", &ends("1073807364")]).await;
     tokio::time::sleep(Duration::from_secs(2)).await;

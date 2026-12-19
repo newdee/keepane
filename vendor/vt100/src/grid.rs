@@ -79,6 +79,11 @@ impl Grid {
         self.scrollback.len()
     }
 
+    /// (keepane) How many cells the scrollback keeps (`Row::pack`).
+    pub fn scrollback_cells(&self) -> usize {
+        self.scrollback.iter().map(crate::row::Row::kept).sum()
+    }
+
     pub fn set_size(&mut self, size: Size) {
         let size = size.at_least_one();
         if size.cols != self.size.cols {
@@ -107,9 +112,11 @@ impl Grid {
             let need = usize::from(self.pos.row) + 1;
             let push = need.saturating_sub(usize::from(size.rows));
             for _ in 0..push {
-                let removed = self.rows.remove(0);
+                let mut removed = self.rows.remove(0);
                 self.scrolled += 1;
                 if self.scrollback_len > 0 {
+                    // (keepane) Only read from here on: its blank end let go.
+                    removed.pack();
                     self.scrollback.push_back(removed);
                     while self.scrollback.len() > self.scrollback_len {
                         self.scrollback.pop_front();
@@ -604,7 +611,7 @@ impl Grid {
         for _ in 0..(count.min(self.size.rows - self.scroll_top)) {
             self.rows
                 .insert(usize::from(self.scroll_bottom) + 1, self.new_row());
-            let removed = self.rows.remove(usize::from(self.scroll_top));
+            let mut removed = self.rows.remove(usize::from(self.scroll_top));
             // (keepane) A row leaving the top of the screen goes to the
             // scrollback even when the region stops short of the bottom, as
             // xterm keeps it: that is how an inline interface (Codex CLI) with
@@ -615,6 +622,8 @@ impl Grid {
                 self.scrolled += 1;
             }
             if self.scrollback_len > 0 && off_the_top {
+                // (keepane) Only read from the scrollback: its blank end let go.
+                removed.pack();
                 self.scrollback.push_back(removed);
                 while self.scrollback.len() > self.scrollback_len {
                     self.scrollback.pop_front();

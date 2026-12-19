@@ -389,6 +389,105 @@ fn a_project_and_its_chats_go_and_go_again() {
     assert!(fourth.text.contains("1 put back as there"), "{}", fourth.text);
     let back = std::fs::read_to_string(dest.join("a.txt")).unwrap();
     assert_eq!(back.replace("\r\n", "\n"), "one\n", "as the commit has it (in this machine's line ends)");
+    // The chats went through files of their own, a line at a time: none is
+    // left, on either side.
+    let left = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default()
+    };
+    assert!(left(&scratch).iter().all(|n| !n.contains(".chat")), "{:?}", left(&scratch));
+    let there_dir = there.dir(Agent::Claude, &dfolder);
+    assert!(left(&there_dir).iter().all(|n| !n.contains("keepane-")), "{:?}", left(&there_dir));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A big chat (`KEEPANE_TEST_BIG_CHAT_MB`, 200 MB by default) goes and lands
+/// whole, every line's `cwd` moved. A measurement, not run by default: run
+/// it alone with --ignored and watch the test process's peak memory (it is
+/// not to grow with the chat).
+#[test]
+#[ignore = "a measurement: writes a big chat to disk"]
+fn a_big_chat_goes_and_lands_whole() {
+    let Some(git) = git() else { return };
+    let mb: u64 = std::env::var("KEEPANE_TEST_BIG_CHAT_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+    let d = temp("big");
+    let root = d.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    g(&git, &root, &["init", "-q", "-b", "main"]);
+    write(&root.join("a.txt"), "one\n");
+    g(&git, &root, &["add", "."]);
+    g(&git, &root, &["commit", "-q", "-m", "first"]);
+    let here = places_in(&d.join("here"));
+    let there = places_in(&d.join("there"));
+    let folder = root.to_string_lossy().into_owned();
+    let chat = here.dir(Agent::Claude, &folder).join(format!("{ID}.jsonl"));
+    std::fs::create_dir_all(chat.parent().unwrap()).unwrap();
+    let cwd = serde_json::to_string(&folder).unwrap();
+    let line = format!("{{\"type\":\"user\",\"cwd\":{cwd},\"sessionId\":\"{ID}\",\"pad\":\"{}\"}}\n", "x".repeat(4000));
+    let mut w = std::io::BufWriter::new(std::fs::File::create(&chat).unwrap());
+    let lines = mb * (1 << 20) / line.len() as u64 + 1;
+    for _ in 0..lines {
+        w.write_all(line.as_bytes()).unwrap();
+    }
+    drop(w);
+    let dest = d.join("dest").join("app");
+    let (made, applied) = send(&root, &here, &dest, &there, &Record::default(), &d.join("scratch"));
+    assert_eq!(made.new, [(Agent::Claude, ID.to_string())], "{}", applied.text);
+    let dfolder = dest.to_string_lossy().into_owned();
+    let landed = there.dir(Agent::Claude, &dfolder).join(format!("{ID}.jsonl"));
+    let moved = serde_json::to_string(&dfolder).unwrap();
+    let want = (line.len() - cwd.len() + moved.len()) as u64 * lines;
+    assert_eq!(std::fs::metadata(&landed).unwrap().len(), want, "every line, its cwd moved");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A transcript with a line that is not JSON does not land: it is said,
+/// and nothing of it is left there.
+#[test]
+fn a_chat_not_of_json_lines_is_left_out() {
+    let Some(git) = git() else { return };
+    let d = temp("notjson");
+    let root = d.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    g(&git, &root, &["init", "-q", "-b", "main"]);
+    write(&root.join("a.txt"), "one\n");
+    g(&git, &root, &["add", "."]);
+    g(&git, &root, &["commit", "-q", "-m", "first"]);
+    let here = places_in(&d.join("here"));
+    let there = places_in(&d.join("there"));
+    let folder = root.to_string_lossy().into_owned();
+    let chat = here.dir(Agent::Claude, &folder).join(format!("{ID}.jsonl"));
+    let cwd = serde_json::to_string(&folder).unwrap();
+    write(&chat, &format!("{{\"cwd\":{cwd}}}\n{{not json\n"));
+    let dest = d.join("dest").join("app");
+    let (_, applied) = send(&root, &here, &dest, &there, &Record::default(), &d.join("scratch"));
+    assert!(applied.text.contains("not lines of JSON once rewritten; left out"), "{}", applied.text);
+    let there_dir = there.dir(Agent::Claude, &dest.to_string_lossy());
+    let left: Vec<String> = std::fs::read_dir(&there_dir)
+        .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "nothing landed, nothing left: {left:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A chat file is judged the same read from its file as held whole.
+#[test]
+fn a_chat_file_is_judged_as_the_bytes_are() {
+    let d = temp("judged");
+    let f = d.join("c.jsonl");
+    let mine = b"line1\nline2\n";
+    write(&f, std::str::from_utf8(mine).unwrap());
+    for have in [
+        Have::default(),
+        Have { len: 6, sha: sha256(b"line1\n"), ..Have::default() },
+        Have { len: 12, sha: sha256(mine), ..Have::default() },
+        Have { len: 6, sha: sha256(b"other\n"), ..Have::default() },
+        Have { len: 20, sha: "x".into(), ..Have::default() },
+    ] {
+        assert_eq!(how_to_send_file(&f, &have).unwrap(), how_to_send(mine, &have), "{have:?}");
+    }
+    assert!(how_to_send_file(&d.join("none"), &Have::default()).is_err(), "no file: said, not judged");
     let _ = std::fs::remove_dir_all(&d);
 }
 

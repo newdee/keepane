@@ -60,5 +60,14 @@ keepane also adds, beside those fixes (each marked `(keepane)` in the source):
   original has and, fed the same bytes after, stays the same. Test:
   `server::journal::tests::a_copy_restored_from_a_screen_snapshot_stays_the_same`.
 
+- `Row::pack`: a row that goes into the scrollback lets go of the cells
+  at its end never written to (`cell::BLANK`); `Row` keeps its width
+  apart (`width`) and reads the cells past those kept as blank. A row
+  changed gets them back first (`unpack`). A short line in a wide pane
+  held every column before: 20 000 lines of history 200 columns wide took
+  133 MB, now 13.5 MB. Snapshots read the same either way.
+  `Screen::scrollback_cells` counts the cells kept. Test:
+  `server::pane::tests::a_row_reads_from_the_scrollback_as_it_did_on_screen`.
+
 Drop this directory and the `[patch]` entry once upstream has all of it,
-which, for the last six, it will not: they are keepane's own.
+which, for the last seven, it will not: they are keepane's own.

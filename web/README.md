@@ -3,8 +3,10 @@
 What `keepane web` serves: the panes on a phone or another computer's
 browser. React, [HeroUI](https://heroui.com) v3 and Tailwind CSS v4, built by
 Vite into one file, `dist/index.html` (scripts and styles inline), with
-`dist/index.html.gz` beside it for browsers that take gzip. `src/web.rs`
-includes both, so building keepane needs no Node; both are committed.
+`dist/index.html.gz` beside it. `src/web.rs` builds in only the gzip one (browsers
+take it so) and unpacks it once for a client that takes no gzip, so building
+keepane needs no Node; both are committed (CI checks they are what the
+source builds).
 
 ```sh
 npm ci

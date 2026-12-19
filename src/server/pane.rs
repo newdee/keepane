@@ -3358,6 +3358,87 @@ mod tests {
         assert_eq!((pane.cols, pane.rows), (1, 1));
     }
 
+    /// A row in the scrollback keeps only the cells written to (vt100
+    /// `Row::pack`), yet reads as it did on screen: its text, colours, a
+    /// background erased to the end, wide characters, wrapping, typed
+    /// spaces; drawn over other text too; and so again after a snapshot.
+    #[test]
+    fn a_row_reads_from_the_scrollback_as_it_did_on_screen() {
+        let lines = [
+            "plain".to_string(),
+            "\x1b[31mred\x1b[0m then plain".to_string(),
+            "\x1b[44mblue to the end\x1b[K\x1b[0m".to_string(),
+            "typed spaces   ".to_string(),
+            format!("{}中", "x".repeat(37)),
+            format!("{}中", "x".repeat(38)),
+            format!("{}\x1b[7m \x1b[0m", " ".repeat(39)),
+            "y".repeat(55),
+            String::new(),
+            "\x1b[1;32mlast\x1b[0m".to_string(),
+        ];
+        let text = lines.join("\r\n") + "\r\n";
+        // All of it on a screen tall enough: nothing scrolls off.
+        let mut tall = vt100::Parser::new(20, 40, 0);
+        tall.process(text.as_bytes());
+        let want: Vec<Vec<u8>> = tall.screen().rows_formatted(0, 40).collect();
+        let wrapped: Vec<bool> = (0..20).map(|r| tall.screen().row_wrapped(r)).collect();
+        let plain: String = (0..20).map(|r| tall.screen().contents_between(r, 0, r, 40) + "\n").collect();
+        // The same on a screen 3 rows high: all of it in the scrollback.
+        let mut low = vt100::Parser::new(3, 40, 100);
+        low.process(text.as_bytes());
+        low.process(b"\r\n\r\n\r\n");
+        let shown = |p: &mut vt100::Parser| -> (Vec<Vec<u8>>, Vec<bool>, String) {
+            let n = p.screen().scrollback_rows();
+            let (mut rows, mut wraps, mut text) = (Vec::new(), Vec::new(), String::new());
+            for back in (1..=n).rev() {
+                p.screen_mut().set_scrollback(back);
+                rows.push(p.screen().rows_formatted(0, 40).next().unwrap());
+                wraps.push(p.screen().row_wrapped(0));
+                text.push_str(&p.screen().contents_between(0, 0, 0, 40));
+                text.push('\n');
+                assert!((0..40).all(|c| p.screen().cell(0, c).is_some()), "every column has a cell");
+                // A client's screen redrawn from other text gets the same.
+                let mut over = vt100::Parser::new(3, 40, 0);
+                over.process("z".repeat(120).as_bytes());
+                let diff = p.screen().contents_diff(over.screen());
+                over.process(&diff);
+                let drawn: Vec<Vec<u8>> = over.screen().rows_formatted(0, 40).collect();
+                assert_eq!(drawn, p.screen().rows_formatted(0, 40).collect::<Vec<_>>(), "redrawn {back} back");
+            }
+            p.screen_mut().set_scrollback(0);
+            (rows, wraps, text)
+        };
+        let (rows, wraps, text) = shown(&mut low);
+        let n = rows.len().min(16);
+        assert!(n > lines.len(), "{n} rows kept");
+        assert_eq!(&rows[..n], &want[..n], "drawn the same");
+        assert_eq!(&wraps[..n], &wrapped[..n], "wrapped the same");
+        let kept: Vec<&str> = text.lines().take(n).collect();
+        let on_screen: Vec<&str> = plain.lines().take(n).collect();
+        assert_eq!(kept, on_screen, "the same text, row by row");
+        // Only the cells written to are kept: up to the last one not blank.
+        let blank = |c: &vt100::Cell| {
+            !c.has_contents()
+                && !c.is_wide_continuation()
+                && c.fgcolor() == vt100::Color::Default
+                && c.bgcolor() == vt100::Color::Default
+                && !(c.bold() || c.dim() || c.italic() || c.underline() || c.inverse())
+        };
+        let written = |r: u16| {
+            (0..40).rev().find(|&c| !blank(tall.screen().cell(r, c).unwrap())).map_or(0, |c| usize::from(c) + 1)
+        };
+        let expect: usize = (0..rows.len() as u16).map(written).sum();
+        let cells = low.screen().scrollback_cells();
+        assert_eq!(cells, expect, "cells kept for {} rows (all: {})", rows.len(), rows.len() * 40);
+        // A snapshot holds the same, and the screen it makes reads the same.
+        let snap = low.screen().snapshot();
+        let mut back = vt100::Parser::new(1, 1, 0);
+        assert!(back.screen_mut().restore(&snap));
+        assert_eq!(back.screen().snapshot(), snap, "the same bytes again");
+        assert_eq!(back.screen().scrollback_cells(), cells, "kept as few");
+        assert_eq!(shown(&mut back), (rows, wraps, text));
+    }
+
     /// A pane fed by hand: its own program exits at once and its output is
     /// never read, so only what the test writes reaches the screen.
     fn quiet_pane(cols: u16, rows: u16, history: usize) -> Pane {

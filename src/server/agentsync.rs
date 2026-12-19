@@ -264,41 +264,108 @@ pub fn rewrite_line(line: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// A chat file's bytes as they are to be there: complete lines only (one
-/// being written stops at its last line break), each transcript line's
-/// `cwd` moved; other files as they are.
+/// For the tests: `write_as_there`, held.
+#[cfg(test)]
 pub fn as_there(f: &ChatFile, from: &str, to: &str) -> std::io::Result<Vec<u8>> {
-    let bytes = std::fs::read(&f.path)?;
-    if !f.transcript {
-        return Ok(bytes);
-    }
-    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-    let text = String::from_utf8_lossy(&bytes[..end]);
-    let mut out = Vec::with_capacity(end);
-    for line in text.split_inclusive('\n') {
-        let (body, nl) = line.strip_suffix('\n').map_or((line, ""), |b| (b, "\n"));
-        out.extend_from_slice(rewrite_line(body, from, to).as_bytes());
-        out.extend_from_slice(nl.as_bytes());
-    }
+    let mut out = Vec::new();
+    write_as_there(f, from, to, &mut out)?;
     Ok(out)
 }
 
+/// A chat file's bytes as they are to be there, written to `w`: complete
+/// lines only (one being written stops at its last line break), each
+/// transcript line's `cwd` moved; other files as they are. A line at a
+/// time: what is held is one line, never the file (a transcript is
+/// hundreds of MB).
+pub fn write_as_there(f: &ChatFile, from: &str, to: &str, w: &mut impl Write) -> std::io::Result<()> {
+    let mut file = std::fs::File::open(&f.path)?;
+    if !f.transcript {
+        std::io::copy(&mut file, w)?;
+        return Ok(());
+    }
+    each_line(file, |line| {
+        // A line not ended is being written: not sent.
+        let Some(body) = line.strip_suffix(b"\n") else { return Ok(()) };
+        w.write_all(rewrite_line(&String::from_utf8_lossy(body), from, to).as_bytes())?;
+        w.write_all(b"\n")
+    })
+}
+
+/// Each line of `r`, its `\n` with it (the last one may have none), one at
+/// a time: a long line's room is given back after it.
+fn each_line(r: impl Read, mut each: impl FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let mut r = BufReader::with_capacity(LINE_ROOM, r);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        each(&line)?;
+        if line.capacity() > LINE_ROOM {
+            line = Vec::new();
+        }
+    }
+}
+
+/// The room a line is read in, kept between lines.
+const LINE_ROOM: usize = 64 * 1024;
+
 pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    hex(Sha256::digest(bytes))
+}
+
+fn hex(d: impl AsRef<[u8]>) -> String {
+    d.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn sha256_file(p: &Path) -> Option<String> {
-    let mut f = std::fs::File::open(p).ok()?;
+    sha256_of(std::fs::File::open(p).ok()?).ok()
+}
+
+/// The digest of what `r` gives, read a piece at a time.
+fn sha256_of(mut r: impl Read) -> std::io::Result<String> {
     let mut d = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => d.update(&buf[..n]),
-            Err(_) => return None,
-        }
+    std::io::copy(&mut r, &mut Hashing(&mut d))?;
+    Ok(hex(d.finalize()))
+}
+
+/// A writer that only digests what it is given.
+struct Hashing<'a>(&'a mut Sha256);
+
+impl Write for Hashing<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.update(b);
+        Ok(b.len())
     }
-    Some(d.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A writer that gives what it is given to two.
+struct Both<A, B>(A, B);
+
+impl<A: Write, B: Write> Write for Both<A, B> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.write_all(b)?;
+        self.1.write_all(b)?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()?;
+        self.1.flush()
+    }
+}
+
+/// A file made for a while: gone when this is dropped, however that comes.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// What the other side says it has of a chat file: its length and the
@@ -325,15 +392,29 @@ pub enum Send {
     Fork,
 }
 
+/// For the tests: the same as what is sent, held.
+#[cfg(test)]
 pub fn how_to_send(mine: &[u8], have: &Have) -> Send {
-    let len = have.len as usize;
+    let start = |n: u64| Ok::<_, std::io::Error>(sha256(&mine[..n as usize]));
+    send_by(mine.len() as u64, have, start).unwrap_or(Send::Fork)
+}
+
+/// `how_to_send` for a file: its start digested as it is read.
+pub fn how_to_send_file(path: &Path, have: &Have) -> std::io::Result<Send> {
+    let len = std::fs::metadata(path)?.len();
+    send_by(len, have, |n| sha256_of(std::fs::File::open(path)?.take(n)))
+}
+
+/// How a chat file of `len` bytes goes; `start(n)`: the digest of its
+/// first `n` bytes, asked only when it has that many.
+fn send_by(len: u64, have: &Have, start: impl FnOnce(u64) -> std::io::Result<String>) -> std::io::Result<Send> {
     if have.len == 0 {
-        return Send::Whole;
+        return Ok(Send::Whole);
     }
-    if len > mine.len() || sha256(&mine[..len]) != have.sha {
-        return Send::Fork;
+    if have.len > len || start(have.len)? != have.sha {
+        return Ok(Send::Fork);
     }
-    if len == mine.len() { Send::Nothing } else { Send::From(have.len) }
+    Ok(if have.len == len { Send::Nothing } else { Send::From(have.len) })
 }
 
 /// The ways a file that came is put down beside what is there.
@@ -442,16 +523,26 @@ impl PackWriter {
 
     /// A part whose bytes are a file's, read as they are written.
     pub fn add_file(&mut self, e: &Entry, path: &Path) -> std::io::Result<()> {
+        self.add_file_from(e, path, 0).map(|_| ())
+    }
+
+    /// A part whose bytes are a file's from byte `from` on, read as they
+    /// are written; the digest of the bytes that went.
+    pub fn add_file_from(&mut self, e: &Entry, path: &Path, from: u64) -> std::io::Result<String> {
+        use std::io::Seek;
         let head = serde_json::to_vec(e).map_err(std::io::Error::other)?;
-        let len = std::fs::metadata(path)?.len();
+        let mut f = std::fs::File::open(path)?;
+        let len = f.metadata()?.len().saturating_sub(from);
+        f.seek(std::io::SeekFrom::Start(from))?;
         self.gz.write_all(&(head.len() as u32).to_le_bytes())?;
         self.gz.write_all(&head)?;
         self.gz.write_all(&len.to_le_bytes())?;
-        let copied = std::io::copy(&mut std::fs::File::open(path)?.take(len), &mut self.gz)?;
+        let mut d = Sha256::new();
+        let copied = std::io::copy(&mut f.take(len), &mut Both(&mut self.gz, Hashing(&mut d)))?;
         if copied != len {
             return Err(std::io::Error::other(format!("{} changed while it was read", path.display())));
         }
-        Ok(())
+        Ok(hex(d.finalize()))
     }
 
     /// Done: the pack's size.
@@ -686,14 +777,18 @@ pub fn chat_target(
 /// What this machine has of a chat file asked about: its length, and the
 /// digest of it with its own id put back to the one sent.
 pub fn have_of(path: &Path, id_here: &str, id_sent: &str) -> Have {
-    match std::fs::read(path) {
-        Ok(b) => Have {
-            len: b.len() as u64,
-            sha: sha256(&swap_id(&b, id_here, id_sent)),
-            id: if id_here == id_sent { String::new() } else { id_here.to_string() },
-        },
-        Err(_) => Have::default(),
+    let Ok(f) = std::fs::File::open(path) else { return Have::default() };
+    // A line at a time (an id is never cut by a line's end).
+    let (mut d, mut len) = (Sha256::new(), 0u64);
+    let read = each_line(f, |line| {
+        d.update(swap_id(line, id_here, id_sent));
+        len += line.len() as u64;
+        Ok(())
+    });
+    if read.is_err() {
+        return Have::default();
     }
+    Have { len, sha: hex(d.finalize()), id: if id_here == id_sent { String::new() } else { id_here.to_string() } }
 }
 
 /// Whether `rel` is a file git takes as changed or new in the repository
@@ -861,31 +956,36 @@ pub fn make_pack(plan: &Plan, look: &Look, bundle: Option<&Path>, to: &str, out:
     }
     for &i in &look.need {
         let (Some((p, sha)), Some(f)) = (plan.manifest.files.get(i), plan.files.get(i)) else { continue };
-        let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        if sha256(&bytes) != *sha {
+        let e = Entry { t: "file".into(), path: p.clone(), sha: sha.clone(), ..Entry::default() };
+        // Digested as it goes: one that changed meanwhile spoils the pack.
+        if w.add_file_from(&e, f, 0).map_err(|e| format!("{}: {e}", f.display()))? != *sha {
             return Err(format!("{p} changed while it was being sent: send again"));
         }
-        w.add(&Entry { t: "file".into(), path: p.clone(), sha: sha.clone(), ..Entry::default() }, &bytes)
-            .map_err(io)?;
         made.files += 1;
     }
-    // Each chat's files as they are to be there, and how each would go;
-    // one that went on there goes whole, every file of it, as a new chat.
-    let mut there: Vec<(Vec<u8>, Send)> = Vec::new();
-    for (c, have) in plan.chats.iter().zip(&look.chats) {
-        let bytes = as_there(c, &plan.folder, to).map_err(|e| format!("{}: {e}", c.path.display()))?;
-        let send = how_to_send(&bytes, have);
-        there.push((bytes, send));
+    // Each chat's files as they are to be there (written beside the pack a
+    // line at a time, so that no chat is held whole), and how each would
+    // go; one that went on there goes whole, every file of it, as a new
+    // chat.
+    let mut there: Vec<(Scratch, Send)> = Vec::new();
+    for (i, (c, have)) in plan.chats.iter().zip(&look.chats).enumerate() {
+        let staged = Scratch(out.with_extension(format!("chat{i}")));
+        let said = |e: std::io::Error| format!("{}: {e}", c.path.display());
+        let mut file = BufWriter::new(std::fs::File::create(&staged.0).map_err(said)?);
+        write_as_there(c, &plan.folder, to, &mut file).and_then(|_| file.flush()).map_err(said)?;
+        drop(file);
+        let send = how_to_send_file(&staged.0, have).map_err(said)?;
+        there.push((staged, send));
     }
     let forked: std::collections::HashSet<&str> =
         plan.chats.iter().zip(&there).filter(|(_, (_, s))| *s == Send::Fork).map(|(c, _)| c.id.as_str()).collect();
-    for ((c, (bytes, send)), have) in plan.chats.iter().zip(&there).zip(&look.chats) {
+    for ((c, (staged, send)), have) in plan.chats.iter().zip(&there).zip(&look.chats) {
         let fork = forked.contains(c.id.as_str());
-        let (at, data): (u64, &[u8]) = match (fork, send) {
-            (true, _) => (0, bytes),
+        let at = match (fork, send) {
+            (true, _) => 0,
             (false, Send::Nothing) => continue,
-            (false, Send::Whole) => (0, bytes),
-            (false, Send::From(n)) => (*n, &bytes[*n as usize..]),
+            (false, Send::Whole) => 0,
+            (false, Send::From(n)) => *n,
             (false, Send::Fork) => unreachable!("a fork is in `forked`"),
         };
         let e = Entry {
@@ -897,8 +997,8 @@ pub fn make_pack(plan: &Plan, look: &Look, bundle: Option<&Path>, to: &str, out:
             fork,
             ..Entry::default()
         };
-        w.add(&e, data).map_err(io)?;
-        made.chat_bytes += data.len() as u64;
+        w.add_file_from(&e, &staged.0, at).map_err(io)?;
+        made.chat_bytes += std::fs::metadata(&staged.0).map_or(0, |m| m.len()).saturating_sub(at);
         // As it is known there: a fork's id when it went on as one.
         let who = (c.agent, if have.id.is_empty() || fork { c.id.clone() } else { have.id.clone() });
         let list = if fork {
@@ -1166,8 +1266,6 @@ pub fn apply(a: Apply) -> Result<Applied, String> {
             pending = r.next()?;
             continue;
         }
-        let bytes = r.bytes()?;
-        pending = r.next()?;
         let ask = ChatAsk { agent: e.agent, id: e.id.clone(), rel: e.rel.clone() };
         // A fork takes a new id, the same for every file of its chat.
         let mut forks = record.forks.clone();
@@ -1175,15 +1273,35 @@ pub fn apply(a: Apply) -> Result<Applied, String> {
             let id = forks_made.entry(e.id.clone()).or_insert_with(new_id).clone();
             forks.insert(e.id.clone(), id);
         }
-        let Some((path, id)) = chat_target(&a.places, &folder, &ask, &forks) else { continue };
-        let bytes = swap_id(&bytes, &e.id, &id);
-        let transcript = e.rel.ends_with(".jsonl");
-        if transcript && !lines_are_json(&bytes) {
-            said.push(format!("{}: not lines of JSON once rewritten; left out", e.rel));
+        let Some((path, id)) = chat_target(&a.places, &folder, &ask, &forks) else {
+            pending = r.next()?;
             continue;
-        }
+        };
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        // What came, a line at a time (no chat held whole): saved as it is,
+        // then its id put right and each line checked into a second file.
+        let came = Scratch(path.with_extension("keepane-came"));
+        r.save_as(&came.0)?;
+        pending = r.next()?;
+        let part = Scratch(path.with_extension("keepane-part"));
+        let transcript = e.rel.ends_with(".jsonl");
+        let written = |err: std::io::Error| format!("{}: {err}", part.0.display());
+        let mut out = BufWriter::new(std::fs::File::create(&part.0).map_err(written)?);
+        let mut json = true;
+        let from = std::fs::File::open(&came.0).map_err(|err| format!("{}: {err}", came.0.display()))?;
+        each_line(from, |line| {
+            let line = swap_id(line, &e.id, &id);
+            json = json && (!transcript || lines_are_json(&line));
+            out.write_all(&line)
+        })
+        .and_then(|_| out.flush())
+        .map_err(written)?;
+        drop(out);
+        if !json {
+            said.push(format!("{}: not lines of JSON once rewritten; left out", e.rel));
+            continue;
         }
         if e.at > 0 && !e.fork {
             let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -1193,12 +1311,11 @@ pub fn apply(a: Apply) -> Result<Applied, String> {
             }
             let mut f =
                 std::fs::OpenOptions::new().append(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            f.write_all(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut from = std::fs::File::open(&part.0).map_err(written)?;
+            std::io::copy(&mut from, &mut f).map_err(|e| format!("{}: {e}", path.display()))?;
             grown += 1;
         } else {
-            let tmp = path.with_extension("keepane-part");
-            std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+            std::fs::rename(&part.0, &path).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         if e.fork {
             let who = (e.agent.unwrap_or(Agent::Claude), id.clone());

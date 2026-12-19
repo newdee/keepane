@@ -1,8 +1,13 @@
 use crate::term::BufWrite as _;
 
+/// A row of cells, `width` wide. (keepane) A row of the scrollback may keep
+/// fewer cells than that (`pack`): the cells past those it keeps were never
+/// written to, and read as `cell::BLANK`. A row that is changed gets them
+/// back first (`unpack`).
 #[derive(Clone, Debug)]
 pub struct Row {
     cells: Vec<crate::Cell>,
+    width: u16,
     wrapped: bool,
 }
 
@@ -10,19 +15,43 @@ impl Row {
     pub fn new(cols: u16) -> Self {
         Self {
             cells: vec![crate::Cell::new(); usize::from(cols)],
+            width: cols,
             wrapped: false,
         }
     }
 
     fn cols(&self) -> u16 {
-        self.cells
-            .len()
-            .try_into()
-            // we limit the number of cols to a u16 (see Size)
-            .unwrap()
+        self.width
+    }
+
+    /// (keepane) Cell `i`, a blank one past the cells kept.
+    fn at(&self, i: usize) -> &crate::Cell {
+        self.cells.get(i).unwrap_or(&crate::cell::BLANK)
+    }
+
+    /// (keepane) The cells never written to at the end let go: a row going
+    /// into the scrollback, where it is only read. A wide character is never
+    /// cut (its second half is no blank cell).
+    pub(crate) fn pack(&mut self) {
+        let keep = self.cells.iter().rposition(|c| *c != crate::cell::BLANK).map_or(0, |i| i + 1);
+        self.cells.truncate(keep);
+        self.cells.shrink_to_fit();
+    }
+
+    /// (keepane) How many cells the row keeps.
+    pub(crate) fn kept(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// (keepane) Every cell kept again, before the row is changed.
+    fn unpack(&mut self) {
+        if self.cells.len() < usize::from(self.width) {
+            self.cells.resize(usize::from(self.width), crate::Cell::new());
+        }
     }
 
     pub fn clear(&mut self, attrs: crate::attrs::Attrs) {
+        self.unpack();
         for cell in &mut self.cells {
             cell.clear(attrs);
         }
@@ -30,29 +59,35 @@ impl Row {
     }
 
     fn cells(&self) -> impl Iterator<Item = &crate::Cell> {
-        self.cells.iter()
+        (0..usize::from(self.width)).map(|i| self.at(i))
     }
 
     pub fn get(&self, col: u16) -> Option<&crate::Cell> {
-        self.cells.get(usize::from(col))
+        (col < self.width).then(|| self.at(usize::from(col)))
     }
 
     pub fn get_mut(&mut self, col: u16) -> Option<&mut crate::Cell> {
+        self.unpack();
         self.cells.get_mut(usize::from(col))
     }
 
     pub fn insert(&mut self, i: u16, cell: crate::Cell) {
+        self.unpack();
         self.cells.insert(usize::from(i), cell);
+        self.width = self.cells.len().try_into().unwrap();
         self.wrapped = false;
     }
 
     pub fn remove(&mut self, i: u16) {
+        self.unpack();
         self.clear_wide(i);
         self.cells.remove(usize::from(i));
+        self.width = self.cells.len().try_into().unwrap();
         self.wrapped = false;
     }
 
     pub fn erase(&mut self, i: u16, attrs: crate::attrs::Attrs) {
+        self.unpack();
         let wide = self.cells[usize::from(i)].is_wide();
         self.clear_wide(i);
         self.cells[usize::from(i)].clear(attrs);
@@ -62,7 +97,9 @@ impl Row {
     }
 
     pub fn truncate(&mut self, len: u16) {
+        self.unpack();
         self.cells.truncate(usize::from(len));
+        self.width = self.cells.len().try_into().unwrap();
         self.wrapped = false;
         let last_cell = &mut self.cells[usize::from(len) - 1];
         if last_cell.is_wide() {
@@ -71,7 +108,9 @@ impl Row {
     }
 
     pub fn resize(&mut self, len: u16, cell: crate::Cell) {
+        self.unpack();
         self.cells.resize(usize::from(len), cell);
+        self.width = len;
         self.wrapped = false;
         // keepane patch: shrinking may cut a wide character in half, leaving
         // its first cell in the last column with no continuation cell after
@@ -93,6 +132,7 @@ impl Row {
     }
 
     pub fn clear_wide(&mut self, col: u16) {
+        self.unpack();
         let cell = &self.cells[usize::from(col)];
         // keepane patch: bounds-check the neighbour instead of indexing blindly.
         let other = if cell.is_wide() {
@@ -173,7 +213,7 @@ impl Row {
         });
         let mut prev_attrs = prev_attrs.unwrap_or_default();
 
-        let first_cell = &self.cells[usize::from(start)];
+        let first_cell = self.at(usize::from(start));
         if wrapping && first_cell == &default_cell {
             let default_attrs = default_cell.attrs();
             if &prev_attrs != default_attrs {
@@ -309,8 +349,8 @@ impl Row {
     ) -> (crate::grid::Pos, crate::attrs::Attrs) {
         let mut prev_was_wide = false;
 
-        let first_cell = &self.cells[usize::from(start)];
-        let prev_first_cell = &prev.cells[usize::from(start)];
+        let first_cell = self.at(usize::from(start));
+        let prev_first_cell = prev.at(usize::from(start));
         if wrapping
             && !prev_wrapping
             && first_cell == prev_first_cell
@@ -452,7 +492,7 @@ impl Row {
         // drawing the next line can just start writing and be wrapped.
         if (!self.wrapped && prev.wrapped) || (!prev.wrapped && self.wrapped)
         {
-            let end_pos = if self.cells[usize::from(self.cols() - 1)]
+            let end_pos = if self.at(usize::from(self.cols() - 1))
                 .is_wide_continuation()
             {
                 crate::grid::Pos {
@@ -471,7 +511,7 @@ impl Row {
             if !self.wrapped {
                 crate::term::EraseChar::new(1).write_buf(contents);
             }
-            let end_cell = &self.cells[usize::from(end_pos.col)];
+            let end_cell = self.at(usize::from(end_pos.col));
             if end_cell.has_contents() {
                 let attrs = end_cell.attrs();
                 if &prev_attrs != attrs {
@@ -501,9 +541,12 @@ impl Row {
         w.u16(self.cols());
         w.u8(u8::from(self.wrapped));
         let mut attrs = crate::attrs::Attrs::default();
+        // Every cell, those a packed row lets go too: a snapshot reads the
+        // same whatever the row keeps.
+        let width = usize::from(self.width);
         let mut i = 0;
-        while i < self.cells.len() {
-            let cell = &self.cells[i];
+        while i < width {
+            let cell = self.at(i);
             let (len, bytes, a) = cell.snap_parts();
             let differ = *a != attrs;
             w.u8(len | if differ { SNAP_ATTRS } else { 0 });
@@ -512,7 +555,7 @@ impl Row {
                 a.write_snap(w);
                 attrs = *a;
             }
-            let same = self.cells[i + 1..].iter().take(usize::from(u16::MAX)).take_while(|c| *c == cell).count();
+            let same = (i + 1..width).map(|j| self.at(j)).take(usize::from(u16::MAX)).take_while(|c| *c == cell).count();
             if same > 0 {
                 w.u8(SNAP_REPEAT);
                 // at most u16::MAX, taken above
@@ -530,6 +573,8 @@ impl Row {
         if cols.is_some_and(|c| c != width) || width == 0 {
             return None;
         }
+        // A row of the scrollback is only read: packed, as it was kept.
+        let scrollback = cols.is_none();
         let cols = width;
         let wrapped = match r.u8()? {
             0 => false,
@@ -556,6 +601,10 @@ impl Row {
             }
             cells.push(crate::Cell::from_snap_parts(len, &bytes, attrs)?);
         }
-        Some(Self { cells, wrapped })
+        let mut row = Self { cells, width: cols, wrapped };
+        if scrollback {
+            row.pack();
+        }
+        Some(row)
     }
 }
