@@ -18,9 +18,10 @@
 
 use crate::ipc::MouseRecord;
 use crate::keys::{Key, KeyCode};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
+mod asker;
 mod chat;
 pub(crate) mod files;
 pub(crate) mod gitview;
@@ -3873,6 +3874,42 @@ fn keep_place(board: &mut Board, ask: impl Fn(&[String]) -> (i32, String, String
     board.place_kept = Some((page, row));
 }
 
+/// How long a round of the board waits, in all, for what it looks at: this
+/// machine's answers come within it; another machine's that do not are shown
+/// when they come.
+const LOOK_WAIT: Duration = Duration::from_millis(40);
+/// What each question asked anew may wait when the round's time is up (this
+/// machine's answer, a millisecond, still taken fresh).
+const LOOK_FLOOR: Duration = Duration::from_millis(10);
+/// How long a key's action is waited for before the board goes on.
+const ACT_WAIT: Duration = Duration::from_millis(500);
+/// While answers are still to come, how often the board looks for them.
+const ANSWER_POLL: Duration = Duration::from_millis(50);
+
+/// Draws the board, the pictures it shows for the first time before it.
+fn draw(board: &mut Board, console: &crate::console::Console) {
+    let frame = board.frame();
+    let sent = board.files.pictures.take();
+    if !sent.is_empty() {
+        console.write_bytes(&sent);
+    }
+    console.write_str(&frame);
+}
+
+/// What a panel says while its first answer is still to come.
+fn waiting() -> asker::Answer {
+    (1, String::new(), "waiting for the answer…".to_string())
+}
+
+/// An action's answer, as the board's note says it.
+fn said(argv: &[String], (code, out, err): asker::Answer) -> String {
+    if code != 0 {
+        return files::older_or(&err);
+    }
+    let out = out.trim();
+    if out.is_empty() { format!("done: {}", argv.join(" ")) } else { out.lines().next().unwrap_or(out).to_string() }
+}
+
 /// `keepane dashboard [--popup -t %N]` (`--popup`: opened by prefix v, so
 /// going to a pane closes it). Pane `here` is chosen first.
 pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option<u32>) -> anyhow::Result<i32> {
@@ -3899,6 +3936,17 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         rt.block_on(crate::client::query(socket, &argv)).unwrap_or_else(|e| (1, String::new(), format!("{e:#}")))
     };
+    // What is looked at each round, asked behind the board: a key never
+    // waits for another machine (docs/design/link.md).
+    let mut asker = {
+        let (handle, socket) = (rt.handle().clone(), socket.to_string());
+        asker::Asker::new(std::sync::Arc::new(move |argv: &[String]| {
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            handle
+                .block_on(crate::client::query(&socket, &argv))
+                .unwrap_or_else(|e| (1, String::new(), format!("{e:#}")))
+        }))
+    };
     // An error said as it is; one of another machine's keepane too old for a
     // look (`list-dir`, `git-view`…) said so.
     let lines = |(code, out, err): (i32, String, String)| -> Vec<String> {
@@ -3917,10 +3965,43 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
     board.chat.kept = chat::parse_kept(&ask(&owned(&["chat-pick"])).1);
     board.chat.wanted = board.chat.kept.clone();
     // UnifyTerm's `ut`, when this machine has it: pictures and markdown in
-    // the preview.
-    board.files.ut = ut::find().map(ut::Ut::new);
+    // the preview. Looked for behind the board (`ut --version`, 50 ms and
+    // more): it opens at once, and previews with it once it is found.
+    let found_ut = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ut::find().map(ut::Ut::new));
+        });
+        rx
+    };
     // kitty's pictures, when this board's pane takes them.
     board.files.pictures = pictures::Pictures::from_env();
+    // The machine's readings, taken behind the board each second while its
+    // column shows (the first, PDH's, takes 300 ms and more on Windows).
+    let reading = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let readings = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reading = reading.clone();
+        std::thread::spawn(move || {
+            loop {
+                if reading.load(std::sync::atomic::Ordering::Relaxed) {
+                    let r = (
+                        crate::sysinfo::counters(),
+                        Instant::now(),
+                        crate::sysinfo::system(),
+                        crate::sysinfo::hostname(),
+                    );
+                    if tx.send(r).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                } else {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+        rx
+    };
     // The Git tab asks git on this machine, as the pane's shell would.
     let git = crate::git::command("");
     let result = (|| -> anyhow::Result<()> {
@@ -3931,43 +4012,72 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
             }
             board.now = chrono::Utc::now().timestamp();
             board.set_rows(out.lines().filter_map(PaneRow::parse).collect());
+            if let Ok(ut) = found_ut.try_recv() {
+                board.files.ut = ut;
+            }
+            // Actions answered since they were left running.
+            for (argv, answer) in asker.take_ran() {
+                board.note = Some(said(&argv, answer));
+            }
+            // The rest of the round waits LOOK_WAIT in all at most.
+            let round = Instant::now() + LOOK_WAIT;
+            let mut look =
+                |q: &[String]| asker.look(q, round.saturating_duration_since(Instant::now()).max(LOOK_FLOOR));
             match board.inbox_query() {
-                Some(q) => board.set_inbox_answer(ask(&q)),
+                Some(q) => board.set_inbox_answer(look(&q).unwrap_or_else(waiting)),
                 None => board.set_inbox_answer((0, String::new(), String::new())),
             }
-            board.set_tasks_answer(ask(&board.tasks_query()));
-            board.set_web(&ask(&owned(&["web-status"])).1);
-            if board.wants_machines() {
-                board.set_machines(&ask(&owned(&["link-list", "-J"])).1);
+            board.set_tasks_answer(look(&board.tasks_query()).unwrap_or_else(waiting));
+            if let Some((_, web, _)) = look(&owned(&["web-status"])) {
+                board.set_web(&web);
+            }
+            if board.wants_machines()
+                && let Some((_, list, _)) = look(&owned(&["link-list", "-J"]))
+            {
+                board.set_machines(&list);
             }
             // The chat page: the channels, then the picked one's members and lines;
             // what the person had not read of the one shown is read.
             if board.page == CHAT_PAGE {
-                board.chat.set_channels(&ask(&owned(&["chat-list", "--machines", "-J"])).1);
+                if let Some((_, channels, _)) = look(&owned(&["chat-list", "--machines", "-J"])) {
+                    board.chat.set_channels(&channels);
+                }
                 let q = board.chat_queries();
                 if let [_, who, read, files] = q.as_slice() {
-                    board.chat.set_members(&ask(who).1);
-                    board.chat.set_lines(&ask(read).1);
-                    board.chat.set_group_files(&ask(files).1);
+                    if let Some((_, members, _)) = look(who) {
+                        board.chat.set_members(&members);
+                    }
+                    if let Some((_, lines, _)) = look(read) {
+                        board.chat.set_lines(&lines);
+                    }
+                    if let Some((_, group, _)) = look(files) {
+                        board.chat.set_group_files(&group);
+                    }
                 } else {
                     board.chat.members.clear();
                     board.chat.lines.clear();
                     board.chat.group_files.clear();
                 }
                 if let Some(seen) = board.chat_seen() {
-                    ask(&seen);
+                    look(&seen);
                 }
                 keep_pick(&mut board, ask);
             }
             // Asked each time, so a `set` (a theme) while the board is open shows.
-            board.files.icons = files::Icons::parse(&ask(&owned(&["show-options", "-gv", "dashboard-icons"])).1);
-            board.chat.im = ask(&owned(&["show-options", "-gv", "chat-layout"])).1.trim() == "im";
+            if let Some((_, icons, _)) = look(&owned(&["show-options", "-gv", "dashboard-icons"])) {
+                board.files.icons = files::Icons::parse(&icons);
+            }
+            if let Some((_, layout, _)) = look(&owned(&["show-options", "-gv", "chat-layout"])) {
+                board.chat.im = layout.trim() == "im";
+            }
             // The picked line as keepane's lists draw it, and the ground of a
             // picture's frame: the theme's (an older server: reverse, none).
-            let (code, mode, _) = ask(&owned(&["show-options", "-gv", "mode-style"]));
-            set_pick(if code == 0 { pick_sgr(&mode) } else { REVERSE.to_string() });
-            let (code, bar, _) = ask(&owned(&["show-options", "-gv", "@bar"]));
-            board.files.pictures.fill = if code == 0 { pictures::ground(&bar) } else { String::new() };
+            if let Some((code, mode, _)) = look(&owned(&["show-options", "-gv", "mode-style"])) {
+                set_pick(if code == 0 { pick_sgr(&mode) } else { REVERSE.to_string() });
+            }
+            if let Some((code, bar, _)) = look(&owned(&["show-options", "-gv", "@bar"])) {
+                board.files.pictures.fill = if code == 0 { pictures::ground(&bar) } else { String::new() };
+            }
             // The window's size, every time: a resize can pass unannounced
             // (a popup laid out again).
             let (cols, rows) = console.size();
@@ -3975,41 +4085,34 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                 board.resize(cols, rows);
                 console.write_str("\x1b[2J");
             }
-            if board.shows_machine() {
-                let (now, system, host) =
-                    (crate::sysinfo::counters(), crate::sysinfo::system(), crate::sysinfo::hostname());
-                board.machine.sample(now, std::time::Instant::now(), system, host);
+            reading.store(board.shows_machine(), std::sync::atomic::Ordering::Relaxed);
+            for (now, at, system, host) in readings.try_iter() {
+                board.machine.sample(now, at, system, host);
             }
             board.refresh_files();
             // Another machine's directory: asked of it.
-            if let Some(q) = board.files.query() {
-                let (code, out, err) = ask(&q);
+            if let Some(q) = board.files.query()
+                && let Some((code, out, err)) = look(&q)
+            {
                 board.set_files_listing(code, &out, &err);
             }
             // Page 2 reads the shares; its [4] is drawn from them, asked of nothing.
             if board.page == SHARES_PAGE {
-                board.set_shares(&ask(&owned(&["share", "-l", "-J"])).1);
+                if let Some((_, shares, _)) = look(&owned(&["share", "-l", "-J"])) {
+                    board.set_shares(&shares);
+                }
             } else {
                 match (board.local_main(git.as_deref()), board.main_query()) {
                     (Some(l), _) => board.set_main(l),
-                    (None, Some(q)) => board.set_main(lines(ask(&q))),
+                    (None, Some(q)) => board.set_main(lines(look(&q).unwrap_or_else(waiting))),
                     (None, None) => board.set_main(Vec::new()),
                 }
             }
             keep_place(&mut board, ask);
-            let frame = board.frame();
-            // The pictures it shows for the first time go before it.
-            let sent = board.files.pictures.take();
-            if !sent.is_empty() {
-                console.write_bytes(&sent);
-            }
-            console.write_str(&frame);
-            // A key, or a second without one: then the board is read again.
-            let first = match rx.recv_timeout(Duration::from_secs(1)) {
-                Ok(e) => Some(e),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                Err(_) => return Ok(()),
-            };
+            draw(&mut board, &console);
+            // A key, or a second without one, or an answer that was still to
+            // come: then the board is read again.
+            let Ok(first) = asker.wait_input(&rx, Duration::from_secs(1), ANSWER_POLL) else { return Ok(()) };
             // A record of a held key the console merged is that many presses.
             let events = first.into_iter().chain(rx.try_iter()).flat_map(|ev| match ev {
                 InputEvent::Key(k) => crate::keys::each_press(k).map(InputEvent::Key).collect::<Vec<_>>(),
@@ -4037,16 +4140,11 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                         return Ok(());
                     }
                     Action::Run(argv) | Action::Go(argv) if !popup || argv[0] != "focus-pane" => {
-                        let (code, out, err) = ask(&argv);
-                        board.note = Some(if code == 0 {
-                            let out = out.trim();
-                            if out.is_empty() {
-                                format!("done: {}", argv.join(" "))
-                            } else {
-                                out.lines().next().unwrap_or(out).to_string()
-                            }
-                        } else {
-                            files::older_or(&err)
+                        // Not waited for past ACT_WAIT (one on another
+                        // machine's pane): said when it is answered.
+                        board.note = Some(match asker.run(&argv, ACT_WAIT) {
+                            Some(answer) => said(&argv, answer),
+                            None => format!("asked: {}", argv.join(" ")),
                         });
                     }
                     Action::Run(argv) | Action::Go(argv) => {
@@ -4067,6 +4165,15 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                     Action::Redraw => {}
                 }
             }
+            // Where the keys left it, kept first (this machine's server, a
+            // millisecond: a board closed right after is opened there); then
+            // what they did, shown at once from what the board has, and the
+            // board read again.
+            keep_place(&mut board, ask);
+            if board.page == CHAT_PAGE {
+                keep_pick(&mut board, ask);
+            }
+            draw(&mut board, &console);
         }
     })();
     console.restore();

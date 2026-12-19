@@ -246,6 +246,13 @@ fn test_process_env() {
                 }
             }
         });
+        // Nor writes the real log directory: the server.log of the servers
+        // tests start as programs, and what the servers here keep under it
+        // (link keys, caches, the web's certificates). One set by hand
+        // stays (the real speech-to-text test reads the real models).
+        if std::env::var_os("KEEPANE_LOG_DIR").is_none_or(|d| d.is_empty()) {
+            unsafe { std::env::set_var("KEEPANE_LOG_DIR", fallback.join("logs")) };
+        }
         unsafe { std::env::set_var("KEEPANE_SESSIONS_DIR", fallback) };
         // The replay helper is keepane.exe; this test binary is not it.
         unsafe { std::env::set_var("KEEPANE_EXE", env!("CARGO_BIN_EXE_keepane")) };
@@ -342,7 +349,19 @@ impl Harness {
     /// was printed (`capture-pane -J`): for a line that may be wider than
     /// the pane (a long prompt and what was typed after it).
     async fn wait_joined(&self, target: &str, what: &str, pred: impl Fn(&str) -> bool) -> String {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        self.wait_joined_within(target, what, Duration::from_secs(15), pred).await
+    }
+
+    /// wait_joined for as long as within: for what takes a shell long
+    /// on a loaded machine (printing megabytes), not for keepane.
+    async fn wait_joined_within(
+        &self,
+        target: &str,
+        what: &str,
+        within: Duration,
+        pred: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = Instant::now() + within;
         loop {
             let (_, out, _) = self.cli(&["capture-pane", "-p", "-J", "-t", target]).await;
             if pred(&out) {
@@ -9030,7 +9049,12 @@ async fn a_pane_of_another_machine_is_watched_live_and_typed_into_only_with_full
     // Shared: seen, not typed into.
     assert_eq!(b.cli(&["link-share", &addr_a, &format!("%{pb}")]).await.0, 0);
     b.cli(&["send-keys", "-t", &format!("%{pb}"), "echo from-b-one", "Enter"]).await;
-    b.wait_capture("wb:0", "the echo", |t| t.matches("from-b-one").count() >= 2).await;
+    // And the prompt after it: printed later, it would change the screen
+    // between the two looks below.
+    b.wait_capture("wb:0", "the echo and the prompt after it", |t| {
+        t.matches("from-b-one").count() >= 2 && t.trim_end().ends_with("keepane>")
+    })
+    .await;
     let (code, out, err) = a.cli(&["link-view", &target]).await;
     assert_eq!(code, 0, "{err}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -15003,7 +15027,13 @@ async fn a_copy_fed_the_changes_after_a_snapshot_shows_what_the_pane_shows() {
         "for i in $(seq 1 24000); do printf 'flood-line-%s%060d\\n' $i 0; done; echo flood-done"
     };
     h.cli(&["send-keys", "-t", "ch:0.0", flood, "Enter"]).await;
-    h.wait_joined("ch:0.0", "the flood printed", |t| t.lines().any(|l| l.trim() == "flood-done")).await;
+    // The whole test takes 7 s alone; beside the whole suite PowerShell had
+    // printed 11 200 lines in 15 s (2026-12-19): what is tested is that no
+    // byte is lost, not how fast a shell prints.
+    h.wait_joined_within("ch:0.0", "the flood printed", Duration::from_secs(90), |t| {
+        t.lines().any(|l| l.trim() == "flood-done")
+    })
+    .await;
     let (_, out, _) = h.cli(&["show-changes", "-J", "-s", &before, "-t", "ch:0.0"]).await;
     let printed: usize = pane_changes(&out, id, "output").iter().map(|o| bytes(&o["bytes"]).len()).sum();
     assert!(pane_changes(&out, id, "reset").is_empty(), "not its screen in place of what it printed");
@@ -19075,8 +19105,10 @@ async fn right_ctrl_held_speaks_into_the_pane() {
 
 /// The real CrispASR (`keepane web voice`'s) on a real recording of speech,
 /// by hand: `KEEPANE_TEST_SPEECH` names a 16-bit WAV, `KEEPANE_TEST_SAYS`
-/// what it says (a part of it is enough). Right Ctrl is held as long as the
-/// recording and a moment more; what it says is typed into the pane.
+/// what it says (a part of it is enough), `KEEPANE_LOG_DIR` the real log
+/// directory, where the models are (`%LOCALAPPDATA%\keepane`). Right Ctrl
+/// is held as long as the recording and a moment more; what it says is
+/// typed into the pane.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn right_ctrl_held_with_the_real_speech_to_text() {
@@ -19100,4 +19132,175 @@ async fn right_ctrl_held_with_the_real_speech_to_text() {
     h.cli(&["kill-server"]).await;
     unsafe { std::env::remove_var("KEEPANE_MIC_FILE") };
     keepane::asr::stop();
+}
+
+/// A way between two machines that can go quiet: listening at `at`, passing
+/// everything to `to` while it speaks; quiet, it lets each connection in
+/// and passes nothing on, either way, as a network that drops what it
+/// carries or a machine asleep.
+async fn quiet_relay(at: &str, to: String) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let quiet = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relay = tokio::net::TcpListener::bind(at).await.unwrap();
+    let q = quiet.clone();
+    tokio::spawn(async move {
+        while let Ok((inside, _)) = relay.accept().await {
+            let (quiet, to) = (q.clone(), to.clone());
+            tokio::spawn(async move {
+                let pass = async |mut from: tokio::net::tcp::OwnedReadHalf,
+                                  mut into: tokio::net::tcp::OwnedWriteHalf,
+                                  quiet: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+                    let mut buf = [0u8; 16384];
+                    while let Ok(n) = from.read(&mut buf).await {
+                        if n == 0 || (!quiet.load(Ordering::SeqCst) && into.write_all(&buf[..n]).await.is_err()) {
+                            break;
+                        }
+                    }
+                };
+                if quiet.load(Ordering::SeqCst) {
+                    let (mut inside, mut buf) = (inside, [0u8; 4096]);
+                    while matches!(inside.read(&mut buf).await, Ok(n) if n > 0) {}
+                    return;
+                }
+                let Ok(out) = tokio::net::TcpStream::connect(&to).await else { return };
+                let ((ir, iw), (or, ow)) = (inside.into_split(), out.into_split());
+                tokio::join!(pass(ir, ow, quiet.clone()), pass(or, iw, quiet));
+            });
+        }
+    });
+    quiet
+}
+
+/// Another machine that stops answering (asleep, or a network that lets the
+/// connection in and says nothing): what is asked of it waits, nothing of
+/// this machine does. The board here, on that machine's pane (its inbox,
+/// tasks and files asked of it), still turns its page at once, and this
+/// machine's commands answer as ever. (b listens at 127.0.0.2, its relay at
+/// 127.0.0.1 on the same port, the address a knows it by; macOS has no
+/// 127.0.0.2 unless made.)
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_stops_answering_does_not_hold_up_the_board() {
+    use std::sync::atomic::Ordering;
+    let _dir = link_test_dir();
+    let a = Harness::start("quieta").await;
+    let b = Harness::start("quietb").await;
+    a.cli(&["new", "-d", "-s", "wa"]).await;
+    b.cli(&["new", "-d", "-s", "wb"]).await;
+    b.wait_capture("wb:0", "shell prompt", |t| t.contains("keepane>")).await;
+    let web = async |h: &Harness, ip: &str| {
+        let (code, status, err) = h.cli(&["web-start", "-p", "0", "-b", ip]).await;
+        assert_eq!(code, 0, "{err}");
+        let url = keepane::web::status_url(&status).expect(&status).to_string();
+        let addr = url["http://".len()..].split('/').next().unwrap().to_string();
+        (url, addr)
+    };
+    let (_, addr_a) = web(&a, "127.0.0.1").await;
+    let (ub, real_b) = web(&b, "127.0.0.2").await;
+    let addr_b = real_b.replacen("127.0.0.2", "127.0.0.1", 1);
+    let quiet = quiet_relay(&addr_b, real_b.clone()).await;
+    assert_eq!(a.cli(&["link-add", &ub.replacen(&real_b, &addr_b, 1)]).await.0, 0);
+    assert_eq!(b.cli(&["link-allow", &addr_a, "--full"]).await.0, 0);
+    assert_eq!(a.cli(&["link-mirror", &addr_b]).await.0, 0);
+    // Its session here (`live` can come before the sessions it sends).
+    a.wait_for_cli("its session here", &["has-session", "-t", &format!("{addr_b}/wb")], |code, _| code == 0).await;
+    let there = pane_id(&b, "wb:0.0").await;
+    let here = a.cli(&["display-message", "-p", "-t", &format!("{addr_b}/%{there}"), "#{pane_id}"]).await.1;
+    let here = here.trim().to_string();
+    assert!(here.starts_with('%'), "{here}");
+
+    // The board, on that machine's pane.
+    assert_eq!(a.cli(&["board-pick", "1", &here]).await.0, 0);
+    let exe = env!("CARGO_BIN_EXE_keepane");
+    let opened = Instant::now();
+    let (code, _, err) = a.cli(&["new", "-d", "-s", "board", "-x", "160", "-y", "40", exe, "dashboard"]).await;
+    assert_eq!(code, 0, "{err}");
+    a.wait_capture("board:0", "the board", |t| t.contains("[1] Panes") && t.contains("wb@")).await;
+    let opened = opened.elapsed();
+    // From the key to the board showing what it did, looked at every 5 ms.
+    let turn = async |key: &str, what: &str, shown: fn(&str) -> bool| -> Duration {
+        let began = Instant::now();
+        a.cli(&["send-keys", "-t", "board:0", key]).await;
+        loop {
+            if shown(&a.cli(&["capture-pane", "-p", "-t", "board:0"]).await.1) {
+                return began.elapsed();
+            }
+            assert!(began.elapsed() < Duration::from_secs(15), "the board never showed {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let chat = |t: &str| !t.contains("[1] Panes");
+    let panes = |t: &str| t.contains("[1] Panes");
+    let speaking = [turn(">", "page 2", chat).await, turn("<", "page 1", panes).await];
+
+    // The way to it goes quiet: what the board asks of it (its inbox, its
+    // tasks, its files) is not answered.
+    let (_, links, _) = a.cli(&["link-list"]).await;
+    assert!(links.contains(&addr_b) && !links.contains(&real_b), "known by its relay: {links}");
+    quiet.store(true, Ordering::SeqCst);
+    let asked = Instant::now();
+    let (code, _, err) = a.cli(&["list-messages", "-t", &here]).await;
+    let waited = asked.elapsed();
+    assert!(code != 0 && waited > Duration::from_secs(2), "asked of it, and it said nothing: {waited:?} {err}");
+    let mut slow = Vec::new();
+    for _ in 0..3 {
+        slow.push(turn(">", "page 2, that machine quiet", chat).await);
+        slow.push(turn("<", "page 1, that machine quiet", panes).await);
+    }
+    // Where the keys left it is kept before it is shown: a board closed the
+    // moment it shows page 1 opens on page 1.
+    let (_, kept, _) = a.cli(&["board-pick"]).await;
+    assert!(kept.trim().starts_with("1 "), "kept as shown: {kept}");
+    let began = Instant::now();
+    assert_eq!(a.cli(&["list-panes", "-a"]).await.0, 0);
+    let own = began.elapsed();
+    // Opened again while it is quiet: at once too.
+    a.cli(&["kill-session", "-t", "board"]).await;
+    let reopened = Instant::now();
+    let (code, _, err) = a.cli(&["new", "-d", "-s", "board", "-x", "160", "-y", "40", exe, "dashboard"]).await;
+    assert_eq!(code, 0, "{err}");
+    loop {
+        // On the page it was left on: page 1.
+        let shown = a.cli(&["capture-pane", "-p", "-t", "board:0"]).await.1;
+        if shown.contains("[1] Panes") {
+            break;
+        }
+        assert!(reopened.elapsed() < Duration::from_secs(15), "the board never opened:\n{shown}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let reopened = reopened.elapsed();
+    // This machine's column (160 columns show it), read behind the board:
+    // its load comes after two readings a second apart.
+    let read = Instant::now();
+    loop {
+        let shown = a.cli(&["capture-pane", "-p", "-t", "board:0"]).await.1;
+        if shown.contains("CPU ") && shown.contains("MEM ") {
+            break;
+        }
+        assert!(read.elapsed() < Duration::from_secs(10), "this machine's readings never came:\n{shown}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Closed with that machine's answers still to come: gone at once, not
+    // when they time out.
+    let closing = Instant::now();
+    a.cli(&["send-keys", "-t", "board:0", "q"]).await;
+    while a.cli(&["has-session", "-t", "board"]).await.0 == 0 {
+        assert!(closing.elapsed() < Duration::from_secs(15), "the board never closed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let closed = closing.elapsed();
+    quiet.store(false, Ordering::SeqCst);
+    eprintln!(
+        "opened {opened:?}, again while quiet {reopened:?}; keys speaking: {speaking:?}; quiet: {slow:?}; list-panes {own:?}; its inbox {waited:?}; closed {closed:?}"
+    );
+    assert!(closed < Duration::from_secs(2), "the board took {closed:?} to close while that machine was quiet");
+    let worst = *slow.iter().max().unwrap();
+    // (A key is shown in 30-110 ms here, a debug build; the board that
+    // waited for that machine never showed it in 15 s.)
+    assert!(worst < Duration::from_millis(500), "a key waited {worst:?} for the quiet machine: {slow:?}");
+    assert!(reopened < Duration::from_secs(2), "the board took {reopened:?} to open while that machine was quiet");
+    assert!(own < Duration::from_secs(1), "list-panes took {own:?}");
+    a.cli(&["kill-server"]).await;
+    b.cli(&["kill-server"]).await;
 }

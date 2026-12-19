@@ -47,6 +47,12 @@ fn sessions_dir() -> String {
 /// check does not depend on the machine's own `~/.keepane.conf` (a theme there
 /// changes the status line they look for). The first config file that
 /// exists wins, so this has to be a file, not a path to nothing.
+/// The servers' logs: under the test's own directory, never the real
+/// server.log.
+fn log_dir() -> String {
+    std::path::Path::new(&sessions_dir()).join("logs").to_string_lossy().into_owned()
+}
+
 fn empty_config() -> String {
     // Nothing but: what a test's earlier server saved not brought back by
     // the next one it starts.
@@ -62,6 +68,7 @@ fn keepane() -> std::process::Command {
     let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_keepane"));
     c.env("KEEPANE_SESSIONS_DIR", sessions_dir());
     c.env("KEEPANE_CONFIG", empty_config());
+    c.env("KEEPANE_LOG_DIR", log_dir());
     c.env("KEEPANE_NO_UPDATE_CHECK", "1");
     c
 }
@@ -101,6 +108,7 @@ impl Term {
         cmd.env_remove("KEEPANE");
         cmd.env("KEEPANE_SESSIONS_DIR", sessions_dir()); // keep autosave out of the real directory
         cmd.env("KEEPANE_CONFIG", empty_config()); // and the machine's config out of the test
+        cmd.env("KEEPANE_LOG_DIR", log_dir()); // and its server.log
         cmd.env("KEEPANE_NO_UPDATE_CHECK", "1"); // and GitHub
         for (k, v) in env {
             cmd.env(k, v);
@@ -598,7 +606,10 @@ fn the_title_says_when_the_server_is_another_version() {
     let socket = format!("mismatch-{}", std::process::id());
     let old_keepane = || {
         let mut c = std::process::Command::new(&old);
-        c.env("KEEPANE_SESSIONS_DIR", &dir).env("KEEPANE_CONFIG", empty_config()).args(["-L", &socket]);
+        c.env("KEEPANE_SESSIONS_DIR", &dir)
+            .env("KEEPANE_CONFIG", empty_config())
+            .env("KEEPANE_LOG_DIR", log_dir())
+            .args(["-L", &socket]);
         c
     };
     let out = old_keepane().args(["new", "-d", "-s", "m"]).output().unwrap();
@@ -839,9 +850,10 @@ fn a_server_started_inside_a_job_outlives_it_when_the_job_allows() {
         let line = format!(
             // A session of its own each time: the one before is saved as its
             // server ends, which keeps its name.
-            "set \"KEEPANE=\"&& set \"KEEPANE_PANE=\"&& set \"KEEPANE_SESSIONS_DIR={}\"&& set \"KEEPANE_CONFIG={}\"&& \"{}\" -L {} new -d -s t-{breakaway_ok} cmd.exe",
+            "set \"KEEPANE=\"&& set \"KEEPANE_PANE=\"&& set \"KEEPANE_SESSIONS_DIR={}\"&& set \"KEEPANE_CONFIG={}\"&& set \"KEEPANE_LOG_DIR={}\"&& \"{}\" -L {} new -d -s t-{breakaway_ok} cmd.exe",
             sessions_dir(),
             empty_config(),
+            log_dir(),
             env!("CARGO_BIN_EXE_keepane"),
             socket
         );

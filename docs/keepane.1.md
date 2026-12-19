@@ -747,7 +747,10 @@ numbers there, sends a message to `host:port/%7`, reads its inbox and
 its session's tasks there, shows its agent's model, cost, tokens and
 context as that machine has them (`#{agent_cost}` and the rest; empty
 from a keepane there before 1.15), and says in place of a list why it cannot
-show it (no connection, an older keepane there). Looking at it never resizes it there. When the connection
+show it (no connection, an older keepane there). The board never waits
+for that machine: a key is shown at once, and what is asked of it there
+is shown when it comes (the last answer, or "waiting for the answer…",
+until then), however slow the connection or gone that machine. Looking at it never resizes it there. When the connection
 to that machine is lost, its sessions stay here as last seen while it is
 tried again: a client in one is told at once, and after `link-lost-after`
 seconds (30; 0 waits as long as it takes) goes to this machine's session
