@@ -237,29 +237,7 @@
 - 275. 时钟的时间画法：`clock-mode-face`（blocks / smooth / segments / analog），整分钟数字滚动（2026-12-12）
 - 276. pane 自己的环境变量：`set-environment -t`、`-e NAME=value`，随 pane 保存、恢复、删除（2026-12-14）
 - 277. 主题有了形状：Y2K 主题的线型、pane 标题栏、窗口列表位置；你自己设的形状换主题时保留（2026-12-14）
-## 278. 主题按组列出：`pick-theme`、设置面板、手机页面共用一张分组表；`list-themes -J`（2026-12-14）
-
-用户 2026-12-14："主题现在很多了，网页主题列表能不能分页显示""或者分组显示"；看过方案（分组不分页；齿轮菜单一行进面板；五组；色样；终端里也分组）后："主题列表分组，一起改，改吧"。同日："难道这要CI两次吗？""又没有多大的功能变化，这么浪费CI。"——277 的提交 9c89ad4 已推送但没打 tag，它的 CI 取消；277 和 278 一起发 1.14.0，只推一次（记入 memory push-once-per-release）。
-
-- **原因**：18 个主题平铺在齿轮菜单里（手机上要滚三屏），终端 `pick-theme` 和设置面板也是一长串，看不出哪些是一类。根源：主题只有名字，没有"属于哪一类"的数据，三处各自平铺。
-- **改动**：
-  - `config.rs`：`THEME_GROUPS`（id、标题、内置主题）：keepane's own（paper-dark、paper、terminal）、classics（tokyo-night … dracula）、two accents（prism … synth-day）、Y2K、yours (theme-path)；`theme_group(name)`，不是内置的归最后一组。`THEMES`、`THEME_NAMES` 按组重排（nord … dracula 移到 prism 前），测试保证三者顺序一致。`theme_swatch(name)`：主题合并后的 `@paper`、`@bar`、`@accent`、`@accent2`，只收 `#rrggbb`，其余（terminal 的 default、空）为 null。
-  - `list-themes -J`：每个主题的 name、group、title 和四个颜色；读不了的用户主题照样列出，颜色为 null。opencli、补全的参数表跟着加 `-J`。
-  - `pick-theme`：每组前一行 `── 标题`（Separator，不能选中），主题行缩进两格；打开时光标在当前主题那一行（行号不再等于主题序号，改成按 `ChooserItem::Theme(i)` 找）。
-  - 设置面板 `theme` 一行：只显示当前主题所在组，前面写组名（`Y2K: y2k-sky · … `）；`custom` 时显示第一组；←/→ 仍然在全部主题里走，走出这组就显示下一组。
-  - `/api/theme` 多一个 `themes`（来自 `list-themes -J`）；旧服务器没有 `-J` 时退回只给 `names`，页面照样能用（每个名字，不分组）。
-  - 网页：齿轮菜单的 17 行换成一行"终端主题：Y2K Sky ›"，点开是 `Sheet`（手机从底部，宽屏从右边）：组标题 + 每个主题一行（色样：纸色底、底部一条状态栏色、一个强调色圆点，两种强调色时是渐变；terminal 是虚线空框）+ 当前项打勾。点一个立刻换，面板不关，可以接着试；去掉了每次换主题的成功提示（勾和颜色已经说明）。主题显示名从 App.tsx 移到 components/Themes.tsx，并补上漏掉的 Terminal。
-  - 文档：手册主题一段、README 两份。
-- 会不会引入新 bug：`list-themes` 和 ←/→ 的顺序变了（行为变化，写进发布说明）；`a_theme_draws_the_panes…` 里 `names` 的期望跟着改。`show-settings -J` 不变。
-
-| 轮 | 视角 | 做了什么 / 数字 | 结论 |
-|---|---|---|---|
-| 实现中 | 真实页面（ego lite，隔离的临时服务器，390×844 手机视口和宽屏） | 菜单一行、面板五组 18 个主题（含临时 theme-path 里的 sea-glass）、色样；手机底部弹出可滚动；点 Y2K Goth：面板不关，勾移过去，服务器 `show -gv theme` = y2k-goth，页面换成深色。途中一度以为"指针点不开面板"并加了延迟打开——核实是检查脚本的 `/终端主题/` 先匹配到"跟随终端主题"（第 0 项）；改成 `^终端主题：` 后，原代码的指针和触摸都能打开（各 5/5 次采样），延迟改动撤回。 | 不是代码的问题（依据：选中项文字是"跟随终端主题"，键盘选中正确项时能打开） |
-| 1 | 代码正确性（读 diff） | 列表行缩进不影响数字跳行（按行号，标题行本来就跳不到）；custom 时光标落在第一个主题；旧服务器回退；页面每 10 s 解析 17 个主题，开销可忽略。测试：fmt 0、clippy 0；Windows lib 933 / 3 ignored、e2e 全量 220 / 1 ignored、console 16；Linux clippy 0、lib 911、e2e 22（范围内）。全过。 | 干净（1/3） |
-| 2 | 机制通路存活（变异 9 个） | 先补一条断言：主题是 nord 时打开 picker 直接 Enter，主题仍是 nord（抓"光标按主题序号而不是行号"）。变异：全部归最后一组、picker 无组标题、光标按序号、面板显示全部主题、面板无组名、页面不给 rows、`-J` 只列内置、色样收非十六进制、custom 归自己的组：8/9 抓到；**G9 漏掉**——custom 那条测试在写入时只落了第一行。补上（custom 时面板行以 `keepane's own: paper-dark · paper · terminal  (` 开头）后 G9、G1（第一次因 fmt 换行没找到目标，改目标后）都抓到。 | 有问题（测试缺口），补上，重新计数 |
-| 3 | 边界与退化输入 | 新加进 e2e：theme-path 是空目录时 picker 到底也没有"yours"组；一个读不了的用户主题（`set -g mouse on`）在 `-J` 里照样列出，group own，颜色 null。测试：Windows lib 933、e2e 全量 220、console 16；Linux lib 911、e2e 22。全过。 | 干净（1/3） |
-| 4 | 静态一致性 + 可复现 | `list-themes -J` 连取两次逐字节相同（2282 字节，18 行，5 组）；名字顺序和不带 `-J` 的一致；terminal 颜色全 null、prism 有 accent2、sea-glass 在 own。手册"classics（tokyo-night 到 dracula）、two accents（prism 到 synth-day）"与 `THEME_GROUPS` 一致；compatibility.md 讲的是主题文件兼容，不受影响；首页测试数 1169 → 1170。范围内 e2e 4 个连跑 3 次全过，lib 相关模块 90 过。 | 干净（2/3） |
-| 5 | 逻辑不变量（每个入口的组都连续） | 临时用户主题 `a-first`（按字母排在内置主题前）：`-J` 的组顺序 keepane > classic > two-accents > y2k > own，各组连续，a-first 在最后一组。工具脚本和网页 e2e 没有依赖旧菜单（`ui.e2e.ts` 点的"跟随终端主题"是页面颜色）。测试：web check 0；Windows lib 933；e2e 全量 219 过 1 失败——`the_clock_draws_the_time_in_the_face_set`（秒针须在一秒开始 200 ms 内动）在全量并行负载下超时，单独重跑 3/3 过，这次没改时钟代码（mod.rs 只动了 picker 和 list-themes）：判为负载，不是代码问题（推断部分：负载导致延迟）；Linux lib 911、e2e 22。 | 干净（3/3），验收通过 |
+- 278. 主题按组列出：`pick-theme`、设置面板、手机页面共用一张分组表；`list-themes -J`（2026-12-14）
 
 ## 279. 1.15.0：网页样式九套；时钟 owl、bees、train，三种画法，节日；pane 的环境变量到另一台机器；远程 agent 的数字；done-webhook 只显示主机；0.0.0.0 链接；分享页预览为主（2026-12-15）
 
@@ -613,3 +591,38 @@
 验收通过，发 1.18.2。遗留：
 - `agentsync` 传会话时整读对话记录（临时，峰值约为文件大小的 2–3 倍），另作一条。
 - 用户的 server 要升级并重启后，内存才会降下来。
+
+## 288. 瘦身：pane 历史、传会话、命令启动、程序大小；文档、测试（2026-12-20）
+
+用户："这个项目里面的文档应该特别多，很多都容易干扰记忆……留一些关键节点就行了。"；"很多不需要的测试用例也可以清理掉了。"；"总之，把这个项目瘦身一下吧。我希望它的性能更高、占资源更少、响应更快。" 选了：文档"中等"、测试"只删重复和过时的"、程序"再查内存、响应速度、缩小可执行文件"；之后"后面这种你按推荐来就行了"。
+
+做了什么：
+1. 文档（提交 166a591）：验收记录只留最近 10 条全文，更早的每条一行做索引，全文在 `git show e2b5feb:docs/acceptance.md`；删掉做完的设计稿（7 个 html/md），改了 6 篇设计文档里过时的说法。
+2. 测试：1278 个测试里，函数体相同的只有 2 组，都是 Unix 和 Windows 各一份、各自只在一个系统上编译，不算重复。测了已删代码的测试编译不过，所以不会留着。删掉 1.10 宣传片的 6 个录制（`tests/demo_frames.rs`，685 行；视频已发布，不再录）。其余 13 个 ignored 录制给 `make-demos` 用，留着。按覆盖率删"被别的测试覆盖的"不做：覆盖只说明代码跑过，不说明断言了什么，回归测试常和大测试走同样的行。
+3. pane 历史的内存（根源）：vt100 的 `Row` 用 `Vec<Cell>` 存满一行的宽度，每格 32 字节；一行进了历史就只读不改，后面没写过的格子也一直占着。200 列宽的 pane，一行 `ls` 输出也占 6.4 KB。改法：行进历史时 `Row::pack` 去掉末尾没写过的格子（`cell::BLANK`），`Row` 另记宽度 `width`，读到没留的格子当空白；要改这一行时先 `unpack` 补回。快照写出的仍是整行（格式不变，新旧版本互通），读回来的历史行也 pack。新 `Screen::scrollback_cells` 数留下的格子。
+4. 传会话（agentsync）的内存：发送方把要发的对话记录改写后写到包旁边的临时文件（`out.chatN`），再从文件流式打包、算哈希；接收方先存成 `path.keepane-came`，再逐行 `swap_id`、查 JSON，写 `path.keepane-part`，最后改名或追加。临时文件由 `Scratch` 在 Drop 时删。对话记录不再整份进内存。
+5. 命令启动（Windows）：keepane.exe 启动时载入 shell32、user32、ole32、oleaut32、propsys、combase、pdh、mmdevapi、powrprof、iphlpapi，大多数命令用不到。`build.rs` 对 MSVC 的可执行文件加 `/DELAYLOAD`（只对 bins，不影响构建脚本和测试程序），第一次调用时才载入。
+6. 程序大小：网页只内嵌 gzip（`PAGE_GZ`），不收 gzip 的客户端第一次请求时解压一次（`OnceLock`）。试过 LTO：fat 19.6 MB、thin 19.9 MB，构建时间 140 s → 400 s 以上，不做。
+
+定性：
+- 个性还是共性：pane 历史是共性——所有 pane、所有平台都走 vt100 的同一个 `Row`。搜了 vt100 里所有建行、进历史的地方：`Grid::set_size` 缩小时推进历史、`Grid::scroll_up` 推进历史、快照读回历史，3 处都 pack；屏幕上的行要改，不 pack。agentsync 的整读与 287 的 `Tail::read` 是同一个假设（"文件小到能整读"），这次把它的两端都改掉。
+- 结构还是边界：结构。内存和"行宽 × 行数"成正比，不和写了多少字成正比；改成按写了多少存。
+
+会不会引入新 bug：
+- 读出来的一样：历史行的格子、颜色、擦到行尾的底色、宽字符（包括正好占最后两列的）、换行标记、敲进去的空格、只有最后一格有反显，画出来、取文字、算差分重画，都和在屏幕上时一样；快照字节再写一次一样。
+- 屏幕上的行不 pack，`get_mut` 等改动前先 `unpack`，所以改行的路径不变。
+- 代价：纯滚动时解析慢约 5%（300 000 行、23 MB：581.8 → 611.0 ms，各取 5 次最好的一次）。
+- 延迟载入：这些都是系统 DLL，一定在；第一次调用多一次载入。测试程序不带这个设置，e2e 用的 keepane.exe 带。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 代码 review + 全量 | 读整批 diff；fmt、clippy；Windows 全量 | review 找到 3 处注释与代码不符（web.rs 两处、build.rs 开头没提延迟载入），只改注释，不重计。全量 lib 980/0、console 16/0、e2e 220/1：`under_the_clock_something_moves_with_the_machine` 0.8 s 里 2 帧（要 ≥3），单跑 5/5 过，285 条记过 1.17.1 在负载下也这样失败，不是代码的问题 | 干净 |
+| R2 | 机制通路（变异） | 8 个变异，按字节恢复并核对哈希 | 第一次：5 个被抓，3 个漏（`cells()` 只走留下的格子、`get()` 对没留的格子给 None、读回的历史不 pack）——测试缺了差分重画、`cell()`、留下格子数的检查。补上（留下的格子数按屏幕上每行最后一个非空格子精确算），加 P8（pack 什么都不做），9/9 被抓 | 发现问题，不计数，重新开始 |
+| R1' | 全量 | Windows 全量（最终代码） | lib 980/0、console 16/0、e2e 220/1：`panes_the_system_ends_before_a_shutdown_is_told_are_saved` 等"没有关机就消失"超时。算一下：pane 在 pwsh 启动 + 0.3 s 后结束，再过 `SYSTEM_END_HOLD` 10 s 和至多一次 tick 才去掉；测试从开窗口起只等 3 + 10 s，余量 1.7 s 减 pwsh 启动时间，满负载下不够。单跑 5/5 过。错在测试的时间，不是代码的问题；加固：这一步自己等到 25 s。改后单跑过 | 干净（1/3） |
+| R2' | 另一个系统 + 端到端 | WSL Linux 全量；隔离的临时 server（`-L`、空配置、自己的 sessions/日志目录）里一个 200×50 的 pane 打 30 000 行、`history-limit 20000`，旧版 1.18.2 和新版对照；启动时间中位数（41 次，3 组）；200 MB 对话记录传会话的峰值 | Linux fmt 0、clippy 0、1174/0（18 ignored）。历史：旧版 +132.8 MB，新版 +13.4 MB（R1 前另一次 133.3 / 13.5）。启动：cmd 22 ms；`-V` 旧 37.6 新 26.7 ms；`list-sessions` 旧 43.1 新 28.5 ms（单看延迟载入，同一份代码对照约 −5 ms）。exe 20.84 → 19.96 MB。传会话峰值工作集 15 MB（旧 614 MB） | 干净（2/3） |
+| R3' | 可复现 + 边界 | Windows 全量再跑；新测试和窄屏/宽字符边界测试连跑 20 次 | lib 980/0、console 16/0、e2e 221/0；边界 4 个测试 20/20 | 干净（3/3） |
+
+验收通过，发 1.18.3。遗留：
+- 用户的 server 要升级并重启后才用上（`scoop update keepane`，再 `keepane restart`）。
+- agentsync 里仓库文件（不是对话记录）仍整读进内存，它们是工作区文件，大小有限，记下不改。
+- 历史里每行仍是 32 字节一格；再省要改 Cell 的存法，代价大，这次不做。
