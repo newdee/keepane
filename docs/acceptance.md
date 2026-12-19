@@ -8262,3 +8262,7 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 | 轮 | 视角 | 做了什么 | 数字 | 结论 |
 |---|---|---|---|---|
 | R1 | 静态一致性 | `quiet_relay` 只被那个测试用（2 处：定义和调用），两处 cfg 相同；fmt、clippy；测试数和改前比 | fmt 0、clippy 0；Windows e2e 221、Linux e2e 216（和改前相同：测试没被 cfg 掉）；Linux lib 954。本机交叉检查 macOS 不行（`ring` 要 C 编译器）；用户的 Mac 上没有源码，在那里开的 2 个 pane 已关 | 干净（1/3） |
+| R2 | 另一个系统（真 macOS） | 推送后看 CI 三个系统（本机做不了 macOS 检查） | CI 50473583754：macOS、Windows、Ubuntu 的 fmt、clippy、test 全过，网页检查过 | 干净（2/3） |
+| R3 | 可复现 | 新测试连跑：Windows 3 次、Linux 3 次 | Windows 3/3：打开 152–275 ms，断线时按键 25–113 ms，退出 60–69 ms；Linux 3/3（各 13.4 s） | 干净（3/3） |
+
+验收通过，发 1.18.1（tag 在 c14c5ab）。
