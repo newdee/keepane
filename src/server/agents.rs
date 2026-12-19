@@ -588,6 +588,12 @@ impl Tail {
 
     /// What was written since the last read, whole lines only. A file that
     /// got shorter was written anew: read from the start.
+    ///
+    /// Read a piece (`TAIL_PIECE`) at a time, the whole lines of each piece
+    /// taken at once: what is held is a piece and the line not ended, never
+    /// all that was written (a transcript is hundreds of MB, read whole when
+    /// its agent is first seen). The room a long line took is given back
+    /// after (`TAIL_KEEP`).
     pub fn read(&mut self) {
         let Ok(mut f) = std::fs::File::open(&self.path) else { return };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -599,26 +605,53 @@ impl Tail {
         if len == self.offset || f.seek(SeekFrom::Start(self.offset)).is_err() {
             return;
         }
-        let mut buf = Vec::new();
-        if (&mut f).take(len - self.offset).read_to_end(&mut buf).is_err() {
-            return;
+        let mut f = f.take(len - self.offset);
+        let mut piece = vec![0; TAIL_PIECE];
+        loop {
+            let n = match f.read(&mut piece) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            self.offset += n as u64;
+            let new = self.partial.len();
+            self.partial.extend_from_slice(&piece[..n]);
+            self.take_lines(new);
         }
-        self.offset += buf.len() as u64;
-        self.partial.extend(buf);
-        // One pass over the lines, then what is left of the last one kept
-        // (a line taken off the front each time would move the rest each
-        // time: a long transcript read in minutes, not a moment).
-        let mut start = 0;
-        while let Some(i) = self.partial[start..].iter().position(|b| *b == b'\n') {
-            if let Ok(s) = std::str::from_utf8(&self.partial[start..start + i]) {
+        if self.partial.capacity() > TAIL_KEEP {
+            self.partial.shrink_to(self.partial.len().max(TAIL_KEEP));
+        }
+    }
+
+    /// The whole lines held, read; what is left of the last one kept. No
+    /// line ends before `new` (the bytes there were looked at already: a
+    /// line longer than a piece is not looked over again for each piece).
+    fn take_lines(&mut self, new: usize) {
+        let Some(first) = self.partial[new..].iter().position(|b| *b == b'\n') else { return };
+        // One pass over the lines (a line taken off the front each time
+        // would move the rest each time: a long transcript read in minutes,
+        // not a moment).
+        let (mut start, mut end) = (0, new + first);
+        loop {
+            if let Ok(s) = std::str::from_utf8(&self.partial[start..end]) {
                 feed(self.kind, s.trim_end(), &mut self.usage, &mut self.seen);
                 self.steps.feed(self.kind, s.trim_end());
             }
-            start += i + 1;
+            start = end + 1;
+            match self.partial[start..].iter().position(|b| *b == b'\n') {
+                Some(i) => end = start + i,
+                None => break,
+            }
         }
         self.partial.drain(..start);
     }
 }
+
+/// How much of a transcript is read at a time.
+const TAIL_PIECE: usize = 1 << 20;
+/// The room kept for the line not ended between reads; more is given back.
+const TAIL_KEEP: usize = 64 * 1024;
 
 /// How Claude Code names a project's folder: each character of the path
 /// that is not a letter or a digit a `-`.
@@ -1802,6 +1835,42 @@ mod tests {
         std::fs::write(&f, format!("{}\n", reply("c"))).unwrap();
         t.read();
         assert_eq!(t.usage.turns, 1, "written anew: read from the start");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_long_transcript_is_read_without_being_held() {
+        let dir = std::env::temp_dir().join(format!("keepane-tail-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s.jsonl");
+        let reply = |id: &str| claude_reply(id, "m", &[], r#"{"input_tokens":1,"output_tokens":2}"#);
+        // A line longer than a piece (a picture in it), then lines enough to
+        // cross piece ends many times, the last one half written.
+        let long = reply("long").replacen('{', &format!(r#"{{"pad":"{}","#, "x".repeat(TAIL_PIECE * 2 + 7)), 1);
+        let mut text = format!("{long}\n");
+        let mut n = 1;
+        while text.len() < TAIL_PIECE * 5 {
+            text.push_str(&reply(&format!("r{n}")));
+            text.push('\n');
+            n += 1;
+        }
+        let last = reply("last");
+        text.push_str(&last[..last.len() / 2]);
+        std::fs::write(&f, &text).unwrap();
+        let mut t = Tail::new(Kind::Claude, f.clone());
+        t.read();
+        assert_eq!(t.usage.turns, n, "every whole line, the long one too");
+        assert_eq!(t.usage.tokens.output, 2 * n);
+        assert_eq!(t.offset, text.len() as u64);
+        assert_eq!(t.partial, last.as_bytes()[..last.len() / 2], "the half line waits");
+        assert!(t.partial.capacity() <= TAIL_KEEP, "room given back: {} bytes held", t.partial.capacity());
+        // The rest of it comes: the line read once, whole.
+        text.push_str(&last[last.len() / 2..]);
+        text.push('\n');
+        std::fs::write(&f, &text).unwrap();
+        t.read();
+        assert_eq!(t.usage.turns, n + 1);
+        assert!(t.partial.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
