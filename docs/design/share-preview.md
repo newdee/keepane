@@ -45,7 +45,7 @@ User, 2026-11-29: "keepane share的文件，远程是否可以通过浏览器预
 - 沙箱说明和"Shared from keepane"那句收进 ⓘ（`<details>`，不用脚本）：要知道时点开，平时不占地方。
 - HTML、PDF、视频不留边距、不加边框，铺满细条以上的全部空间（`main.fill`）；文字、Markdown、文件夹在上面那块里滚动。
 
-## 重新设计（1.16.0，用户 2026-12-15 看过本地 demo `docs/design/share-redesign-demo.html` 后说"我都接受"）
+## 重新设计（1.16.0，用户 2026-12-15 看过本地 demo（git 历史 `e2b5feb:docs/design/share-redesign-demo.html`）后说"我都接受"）
 
 - 底部细条换成居中、浮起的"码头"（最宽 780 px）：类型徽章（扩展名大写，如 MD、PDF；图片、文件夹用图标）、文件名、种类·大小·剩余时间、Page/Source、ⓘ、Download（文件夹是 Download zip）。窄于 560 px 时副行只留种类和"works once"，Download 只剩图标。
 - 每种文件各有样子：Markdown 是一张纸（衬线标题，第一段放大）；文字和代码是编辑器样式，行号淡、指到的行有底色（不做语法高亮）；图片放在棋盘格舞台上铺满；文件夹是带图标、类型、大小的列表，表头写项数和总大小；HTML、PDF、视频仍然铺满。

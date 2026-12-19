@@ -268,10 +268,3 @@ value = { command = "keepane", args = ["mcp"] }
    - 工具要批准时，`tool_call_before` 先触发，`waiting_for_user` 后触发。第 3 步做 `pane-step` 时，等批准的时间不能算成工具在运行。
 2. `restore-agents` 的默认值：本稿用 `on`。
 3. 用户定义的 agent 能不能覆盖内置的：本稿第 1 步不允许，第 4 步再定。
-
-## 13. PR #1 怎么处理
-
-- codewhale 的支持：改成交 `agents/codewhale.toml`（第 1 步做完以后）。
-- `.cmd`/`.bat` 改用 `cmd.exe /c` 启动：影响 Windows 上所有不是 PowerShell 的程序，单独提一个 PR，补上参数里有 `&`、`|`、`^`、`%`、空格、引号时的测试，以及 pane 前台程序名变成 `cmd` 之后的影响。
-- `docs/quickstart.zh-CN.md`：和 README 重复，不合并。
-- PR 里"没装 hook 也能从会话记录判断空闲"这句和代码不符（它的解析代码不设置 `turn`）：在 PR 上指出。

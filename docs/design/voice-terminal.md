@@ -1,7 +1,7 @@
 # Speaking into a pane from the terminal
 
-Decided 2026-12-09 ("用浮框加状态栏，右Ctrl"). The look was chosen from
-`voice-terminal-demo.html` (popup + status bar).
+Decided 2026-12-09 ("用浮框加状态栏，右Ctrl"). The look was chosen from a local demo (popup + status bar; in git history at
+`e2b5feb:docs/design/voice-terminal-demo.html`).
 
 ## What it does
 
