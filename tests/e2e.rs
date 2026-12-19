@@ -19137,7 +19137,8 @@ async fn right_ctrl_held_with_the_real_speech_to_text() {
 /// A way between two machines that can go quiet: listening at `at`, passing
 /// everything to `to` while it speaks; quiet, it lets each connection in
 /// and passes nothing on, either way, as a network that drops what it
-/// carries or a machine asleep.
+/// carries or a machine asleep. (Where its test runs: not on macOS.)
+#[cfg(not(target_os = "macos"))]
 async fn quiet_relay(at: &str, to: String) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     use std::sync::atomic::Ordering;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

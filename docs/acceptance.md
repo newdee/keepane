@@ -8256,3 +8256,9 @@ deslop-please（Windows 配置，默认特性）报 193 条，全是结构问题
 - 内存：用户的 server 1.2 GB（峰值 2.0 GB），这天 Mac 断线重连 13 次、快照 4 次、Claude 对话记录绑定 19 次；用户说后续再查。
 - M2 的 40 ms 窗口没有自动测试。
 - 跨机器镜像几个测试仍共用 15 s 的等待；这次只给洪水单独放宽。
+
+发版时（1.18.1）：CI 的 macOS 任务在 clippy 失败：`function quiet_relay is never used`。新测试带 `#[cfg(not(target_os = "macos"))]`（macOS 默认没有 127.0.0.2），它的辅助函数没带；Windows、Linux 都用到它，本地两个系统的 clippy 抓不到。是被验收的代码的问题（只是编译配置，行为不变），修后重新计轮，范围是"macOS 下 `tests/e2e.rs` 编得过、别的系统上这个测试仍在跑"：
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 静态一致性 | `quiet_relay` 只被那个测试用（2 处：定义和调用），两处 cfg 相同；fmt、clippy；测试数和改前比 | fmt 0、clippy 0；Windows e2e 221、Linux e2e 216（和改前相同：测试没被 cfg 掉）；Linux lib 954。本机交叉检查 macOS 不行（`ring` 要 C 编译器）；用户的 Mac 上没有源码，在那里开的 2 个 pane 已关 | 干净（1/3） |
