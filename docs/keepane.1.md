@@ -430,7 +430,11 @@ rules are read a few seconds after it starts serving, again later, then
 every 10 minutes: a block of keepane on a network this machine is on (what
 the firewall's question left unticked, Tailscale being Private) is said on
 the status line and in the log, and `web-status` gives the PowerShell
-command that lifts it, run as administrator. Without `--bind`, this
+command that lifts it, run as administrator. The firewall knows a program
+by the path of its file and asks about each new one; a Scoop install keeps
+each version in a folder of its own, so its server runs from a copy in
+`%LOCALAPPDATA%\keepane\server`, made when the server starts after an
+update: the firewall asks about it once, not after every update. Without `--bind`, this
 machine's addresses are looked at again every 10 seconds while it serves:
 it is served on those that came and no longer on those gone. `#{web_url}`
 is its
@@ -1309,7 +1313,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `log-history-dir` | *(data directory)*`/history` | Where. |
 | `undo-kill-time` | `10` | Seconds a killed pane or window waits for `undo-kill`. |
 | `keep-zoom` | `on` | A zoomed window stays zoomed when another of its panes is selected. |
-| `animation` | `on` | A frame flies to the pane the keys now go to. |
+| `animation` | `on` | A frame flies to the pane the keys now go to; in a list, the line the pick left keeps its highlight a moment, drawn back. |
 | `animation-time` | `160` | Its milliseconds (0: off). |
 | `message-hop-limit` | `8` | The most hops a chain of messages may take. |
 | `message-envelope` | `fields` | A message's header: `fields` or `json`. |

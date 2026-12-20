@@ -4752,6 +4752,78 @@ async fn repeatable_keys_chain_without_the_prefix() {
     h.cli(&["kill-server"]).await;
 }
 
+/// `animation` in a list (prefix w): `j` picks the next line at once, the
+/// line left keeps the highlight, drawn back from its right end, and is
+/// plain once `animation-time` is over; off, the line left is plain at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_line_a_lists_pick_left_is_drawn_back() {
+    // 80 columns drawn back over 4 seconds: a frame each 50 ms, 60 in 3
+    // seconds; redrawn only with the rest of the screen, 4 (once a second).
+    const TRAIL_FRAMES: usize = 15;
+    let h = Harness::start("trail").await;
+    let mut c = h.connect().await;
+    c.attach(&["new", "-s", "t"]).await;
+    c.wait_for("prompt", |s| s.contents().contains("keepane>")).await;
+    for name in ["two", "three"] {
+        h.cli(&["new-window", "-d", "-t", "t", "-n", name]).await;
+    }
+    h.cli(&["set", "-g", "choose-tree-style", "list"]).await;
+    h.cli(&["set", "-g", "mode-style", "fg=black,bg=magenta"]).await;
+    // Nothing else redrawn meanwhile (the status line's clock): the trail
+    // moves by frames of its own.
+    h.cli(&["set", "-g", "status", "off"]).await;
+    // Slow, to be seen between two looks also on a busy machine.
+    h.cli(&["set", "-g", "animation-time", "4000"]).await;
+    c.prefix('w').await;
+    let bg = vt100::Color::Idx(5);
+    let lit = |s: &vt100::Screen, bg: vt100::Color| -> Vec<(u16, u16)> {
+        let (rows, cols) = s.size();
+        // The list's rows: not its key line nor the status line under it.
+        (0..rows.saturating_sub(2))
+            .map(|y| (y, (0..cols).filter(|&x| s.cell(y, x).is_some_and(|c| c.bgcolor() == bg)).count() as u16))
+            .filter(|&(_, n)| n >= 3)
+            .collect()
+    };
+    c.wait_for("the list, a line picked", |s| s.contents().contains("three") && !lit(s, bg).is_empty()).await;
+    let first = lit(c.screen.screen(), bg);
+    assert_eq!(first.len(), 1, "one line picked: {first:?}");
+    let (from, width) = first[0];
+    c.type_str("j").await;
+    c.wait_for("the next line picked, the one left still lit", |s| lit(s, bg).len() == 2).await;
+    let rows = lit(c.screen.screen(), bg);
+    assert!(rows.iter().any(|&(y, n)| y != from && n == width), "the new line whole at once: {rows:?}");
+    // Drawn back frame after frame while it lasts, not now and then with
+    // whatever else is redrawn: counted over 3 of its 4 seconds.
+    let (t0, mut frames, mut partly) = (Instant::now(), 0, false);
+    while t0.elapsed() < Duration::from_millis(3000) {
+        if let Ok(Ok(Some(ServerMsg::Output(b)))) =
+            tokio::time::timeout(Duration::from_millis(100), read_frame::<_, ServerMsg>(&mut c.rd)).await
+        {
+            c.screen.process(&b);
+            frames += 1;
+            partly |= lit(c.screen.screen(), bg).iter().any(|&(y, n)| y == from && n < width && n > 0);
+        }
+    }
+    eprintln!("trail frames in 3 s: {frames}");
+    assert!(partly, "drawn back: part of the line left");
+    assert!(frames >= TRAIL_FRAMES, "a moving trail, {frames} frames in 3 seconds");
+    c.wait_for("over: one line lit", |s| lit(s, bg).len() == 1 && lit(s, bg)[0].0 != from).await;
+    // Off: the line left is plain at once.
+    h.cli(&["set", "-g", "animation", "off"]).await;
+    c.type_str("k").await;
+    let t0 = Instant::now();
+    c.wait_for("back up", |s| lit(s, bg).iter().any(|&(y, _)| y == from)).await;
+    while t0.elapsed() < Duration::from_millis(1500) {
+        if let Ok(Ok(Some(ServerMsg::Output(b)))) =
+            tokio::time::timeout(Duration::from_millis(50), read_frame::<_, ServerMsg>(&mut c.rd)).await
+        {
+            c.screen.process(&b);
+        }
+        assert_eq!(lit(c.screen.screen(), bg).len(), 1, "no trail with animation off");
+    }
+    h.cli(&["kill-server"]).await;
+}
+
 /// `animation`: a frame flies to the pane the keys now go to (selecting a
 /// pane, zooming, switching windows), then leaves the screen as it was; off,
 /// there is none.
@@ -17564,6 +17636,178 @@ async fn a_held_key_merged_by_the_console_moves_the_board_that_many_rows() {
     assert_eq!(row(&t), Some(11), "{t}");
     h.cli(&["kill-server"]).await;
 }
+/// A Scoop install's server runs from its own copy, in a folder that never
+/// changes (the firewall knows a program by its file's path): the copy is
+/// made with the console host beside it, the server runs from it, the
+/// panes' PATH has the installed keepane's folder first (not the copy's),
+/// and the next server of the same program does not copy it again.
+/// Scoop's folder here is a scratch one; the copy's folder too.
+#[cfg(windows)]
+#[test]
+fn a_scoop_installs_server_runs_from_its_own_copy() {
+    let root = std::env::temp_dir().join(format!("keepane-scoopcopy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join(r"scoop\apps\keepane\9.9.9");
+    std::fs::create_dir_all(&app).unwrap();
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_keepane"));
+    for name in ["keepane.exe", "conpty.dll", "OpenConsole.exe"] {
+        let from = built.with_file_name(name);
+        if from.is_file() {
+            std::fs::copy(&from, app.join(name)).unwrap();
+        }
+    }
+    let exe = app.join("keepane.exe");
+    let copies = root.join("server");
+    let config = root.join("empty.conf");
+    std::fs::write(&config, "").unwrap();
+    let socket = format!("scoopcopy{}", std::process::id());
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new(&exe)
+            .args(["-L", &socket])
+            .args(args)
+            .env("KEEPANE_TEST_SERVER_COPY_DIR", &copies)
+            .env("KEEPANE_SESSIONS_DIR", root.join("sessions"))
+            .env("KEEPANE_LOG_DIR", root.join("logs"))
+            .env("KEEPANE_HISTORY_DIR", root.join("history"))
+            .env("KEEPANE_CONFIG", &config)
+            .output()
+            .unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let out = root.join("path.txt");
+    let (ok, _, err) =
+        run(&["new", "-d", "-s", "s", "-c", &root.to_string_lossy(), "cmd", "/k", "echo", "%PATH%>path.txt"]);
+    assert!(ok, "{err}");
+    let copy = copies.join("keepane.exe");
+    assert!(copy.is_file(), "the copy is made");
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&exe).unwrap(), "of the program");
+    if app.join("conpty.dll").is_file() {
+        assert!(copies.join("conpty.dll").is_file(), "with the console host beside it");
+    }
+    // The server runs from the copy: it holds the file.
+    assert!(std::fs::remove_file(&copy).is_err(), "the copy is the running server's");
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !out.is_file() || std::fs::read_to_string(&out).unwrap_or_default().trim().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the pane wrote its PATH");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let path = std::fs::read_to_string(&out).unwrap();
+    let first = path.trim().split(';').next().unwrap_or_default().to_lowercase();
+    assert_eq!(first, app.to_string_lossy().to_lowercase(), "the installed keepane's folder first: {path}");
+    let stamp = std::fs::read_to_string(copies.join("from.txt")).unwrap();
+    run(&["kill-server"]);
+    // Gone, the server lets the copy go; started again, it is not copied again.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::fs::OpenOptions::new().write(true).open(&copy).is_err() {
+        assert!(std::time::Instant::now() < deadline, "the server let its copy go");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let written = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    let (ok, _, err) = run(&["new", "-d", "-s", "again"]);
+    assert!(ok, "{err}");
+    assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), written, "not copied again");
+    assert_eq!(std::fs::read_to_string(copies.join("from.txt")).unwrap(), stamp);
+    run(&["kill-server"]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::fs::remove_dir_all(&root).is_err() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The dashboard as keepane's lists: `j` picks the next pane at once, the
+/// line left keeps the highlight (`mode-style`), drawn back over
+/// `animation-time`, then is plain; with `animation off`, no line keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_line_the_boards_pick_left_is_drawn_back() {
+    let h = Harness::start("boardtrail").await;
+    h.cli(&["new", "-d", "-s", "work"]).await;
+    for _ in 0..3 {
+        h.cli(&["new-window", "-d", "-t", "work"]).await;
+    }
+    h.cli(&["set", "-g", "mode-style", "fg=black,bg=magenta"]).await;
+    h.cli(&["set", "-g", "animation-time", "4000"]).await;
+    let exe = env!("CARGO_BIN_EXE_keepane");
+    let magenta = vt100::Color::Idx(5);
+    // The left half: the panes' list, not the main panel, which shows a
+    // pane's screen (the board's own, at first).
+    let lit = |s: &vt100::Screen| -> Vec<(u16, u16)> {
+        let (rows, cols) = s.size();
+        (0..rows)
+            .map(|y| {
+                (y, (0..cols / 2).filter(|&x| s.cell(y, x).is_some_and(|c| c.bgcolor() == magenta)).count() as u16)
+            })
+            .filter(|&(_, n)| n >= 3)
+            .collect()
+    };
+    let row_text = |s: &vt100::Screen, y: u16| s.rows(0, s.size().1 / 2).nth(usize::from(y)).unwrap_or_default();
+    // The first pane of the list picked (`g`), the trail of that move over:
+    // one line lit, the first pane's.
+    let (_, first, _) = h.cli(&["display", "-p", "-t", "work:0.0", "#{pane_id}"]).await;
+    let first = format!("{} ", first.trim());
+    // Off (a board started under `animation off`, which it reads before it
+    // first draws): the pick goes from the last pane to the first, and no
+    // other line keeps the highlight meanwhile.
+    h.cli(&["set", "-g", "animation", "off"]).await;
+    let (code, _, err) = h.cli(&["new", "-d", "-s", "off", "-x", "120", "-y", "30", exe, "dashboard"]).await;
+    assert_eq!(code, 0, "{err}");
+    h.wait_capture("off:0", "the board", |t| t.contains("[1] Panes")).await;
+    let mut c = h.connect().await;
+    c.attach(&["attach", "-t", "off"]).await;
+    c.wait_for("the board, a line picked", |s| !lit(s).is_empty()).await;
+    c.type_str("G").await;
+    c.wait_for("the last pane picked", |s| {
+        let now = lit(s);
+        now.len() == 1 && !row_text(s, now[0].0).contains(&first)
+    })
+    .await;
+    c.type_str("g").await;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(1500) {
+        if let Ok(Ok(Some(ServerMsg::Output(b)))) =
+            tokio::time::timeout(Duration::from_millis(50), read_frame::<_, ServerMsg>(&mut c.rd)).await
+        {
+            c.screen.process(&b);
+        }
+        assert!(lit(c.screen.screen()).len() <= 1, "no trail with animation off");
+    }
+    c.wait_for("the first pane picked", |s| lit(s).iter().any(|&(y, _)| row_text(s, y).contains(&first))).await;
+    h.cli(&["kill-session", "-t", "off"]).await;
+    // On, a board started anew.
+    h.cli(&["set", "-g", "animation", "on"]).await;
+    let (code, _, err) = h.cli(&["new", "-d", "-s", "board", "-x", "120", "-y", "30", exe, "dashboard"]).await;
+    assert_eq!(code, 0, "{err}");
+    h.wait_capture("board:0", "the board", |t| t.contains("[1] Panes")).await;
+    let mut c = h.connect().await;
+    c.attach(&["attach", "-t", "board"]).await;
+    c.wait_for("the board, a line picked", |s| !lit(s).is_empty()).await;
+    c.type_str("g").await;
+    c.wait_for("the first pane picked, alone", |s| {
+        let now = lit(s);
+        now.len() == 1 && row_text(s, now[0].0).contains(&first)
+    })
+    .await;
+    let before = lit(c.screen.screen());
+    c.type_str("j").await;
+    // A row lit whole before shows only part of it now: the line left,
+    // drawn back; meanwhile a row not lit before is, as wide (picked at once).
+    let partly = |s: &vt100::Screen| {
+        let now = lit(s);
+        before
+            .iter()
+            .find(|&&(y, w)| now.iter().any(|&(ny, n)| ny == y && n < w))
+            .copied()
+            .filter(|&(_, w)| now.iter().any(|&(ny, n)| n == w && !before.iter().any(|&(by, _)| by == ny)))
+    };
+    c.wait_for("drawn back: part of the line left, the next line whole", |s| partly(s).is_some()).await;
+    let (left, _) = partly(c.screen.screen()).expect("the line left");
+    c.wait_for("over: the line left plain", |s| !lit(s).iter().any(|&(y, _)| y == left)).await;
+    h.cli(&["kill-server"]).await;
+}
+
 /// A held key the client's console merged into one record is as many presses
 /// for what keepane does with keys itself, not one: the key list (prefix ?)
 /// scrolled by j, five rows for a record of five.

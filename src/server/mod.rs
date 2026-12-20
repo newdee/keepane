@@ -852,6 +852,9 @@ struct Client {
     /// Its terminal is UnifyTerm (`ClientMsg::Terminal`): told of each
     /// command that ends in its pane (`terminal-command-end auto`).
     unifyterm: bool,
+    /// Its list's picked line as last drawn, and the trail of the one the
+    /// pick left (`crate::trail`).
+    pick_trail: render::PickTrail,
     /// A bell from a background window, to ring at the next render.
     pending_bell: bool,
     /// Control messages that did not fit in the output queue yet.
@@ -3243,6 +3246,7 @@ impl Server {
                 swallow_up: HashSet::new(),
                 graphics: kitty::ClientImages::unknown(),
                 unifyterm: false,
+                pick_trail: render::PickTrail::default(),
                 pending_bell: false,
                 pending: std::collections::VecDeque::new(),
                 window_hits: Vec::new(),
@@ -10800,11 +10804,17 @@ impl Server {
             return false;
         }
         let last = Duration::from_millis(self.opts.animation_time) + FRAME * 2;
-        self.clients
-            .values()
-            .filter_map(|c| c.session)
-            .filter_map(|sid| self.session(sid).and_then(|s| s.windows.get(s.cur)))
-            .any(|w| w.anim.is_some_and(|a| a.start().elapsed() < last))
+        let now = Instant::now();
+        // A list's trail (a frame past its end too, which takes it off).
+        let then = now.checked_sub(FRAME * 2).unwrap_or(now);
+        let trails = self.clients.values().any(|c| c.pick_trail.going(then, self.opts.animation_time));
+        trails
+            || self
+                .clients
+                .values()
+                .filter_map(|c| c.session)
+                .filter_map(|sid| self.session(sid).and_then(|s| s.windows.get(s.cur)))
+                .any(|w| w.anim.is_some_and(|a| a.start().elapsed() < last))
     }
 
     /// Draw every attached client; how soon an animation wants the next
@@ -11684,6 +11694,14 @@ impl Server {
             }
             cursor = None;
         }
+        // The line the list's pick left, drawn back (`animation`).
+        match c.chooser.as_ref().map(|ch| ch.sel) {
+            Some(sel) => {
+                let ms = if self.opts.animation { self.opts.animation_time } else { 0 };
+                c.pick_trail.step(&mut grid, area, sel, ms, Instant::now());
+            }
+            None => c.pick_trail = render::PickTrail::default(),
+        }
         // An overlay (a hook's message, a `run-shell` result) draws over the
         // picker, because the next key goes to the overlay, not the picker;
         // under the status line's prompt or message, so that its own search
@@ -11901,10 +11919,13 @@ fn clip_segments(segs: &mut Vec<crate::format::Segment>, max: usize) {
     segs.retain(|s| !s.text.is_empty());
 }
 
-/// PATH with the directory of the running executable prepended (once).
+/// PATH with the directory of the keepane installed prepended (once): the
+/// running executable's, or, for a server running from its own copy, the
+/// one it was copied from (`takeover::installed_exe`), so `keepane update`
+/// in a pane is the installed one's.
 fn path_with_self() -> String {
     let path = std::env::var("PATH").unwrap_or_default();
-    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) else {
+    let Some(dir) = crate::takeover::installed_exe().and_then(|p| p.parent().map(|d| d.to_path_buf())) else {
         return path;
     };
     let already = std::env::split_paths(&path).any(|p| p == dir);
@@ -13424,6 +13445,7 @@ mod tests {
             swallow_up: HashSet::new(),
             graphics: kitty::ClientImages::unknown(),
             unifyterm: false,
+            pick_trail: render::PickTrail::default(),
             pending_bell: false,
             pending: std::collections::VecDeque::new(),
             window_hits: Vec::new(),

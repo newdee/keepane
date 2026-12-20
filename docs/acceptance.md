@@ -239,25 +239,8 @@
 - 277. 主题有了形状：Y2K 主题的线型、pane 标题栏、窗口列表位置；你自己设的形状换主题时保留（2026-12-14）
 - 278. 主题按组列出：`pick-theme`、设置面板、手机页面共用一张分组表；`list-themes -J`（2026-12-14）
 - 279. 1.15.0：网页样式九套；时钟 owl、bees、train，三种画法，节日；pane 的环境变量到另一台机器；远程 agent 的数字；done-webhook 只显示主机；0.0.0.0 链接；分享页预览为主（2026-12-15）
+- 280. 柔光浮雕：回车键和我的气泡看不清（2026-12-15）
 
-## 280. 柔光浮雕：回车键和我的气泡看不清（2026-12-15）
-
-用户报："柔光浮雕主题，web的回车键看不到文字"。
-
-定性：共性写法、结构缺陷。soft 用 `.button:not(.button--ghost)` 和 `.bubble` 给所有按钮、所有气泡换浮雕底色，只换 `background-color`；HeroUI 按 `--button-bg`/`--button-fg` 成对上色，实心的（primary：`#send` 回车/Send、对话框确认；danger；`bubble-mine`）丢了底色、留着为底色选的字色。日间白字配近白底，`#send` 1.06:1；暗色主题里 accent 的深色字配深底同理。全仓搜"样式改底色不改字色"：tui、sketch 同时给底色和字色，glass 给 `bubble-mine` 自己的 accent——但 glass 的 accent 只有 68% 不透明，日间浅底透上来，2.44:1（新测试顺带抓到）。
-
-修：soft 的浮雕底只给中性按钮（secondary/tertiary/outline，用 HeroUI 的 `--button-bg*` 变量，悬停按下照常）和别人的气泡；实心的保留底色，只加凸起阴影。glass `bubble-mine` 改 90%。`STYLES` 移到 `web/src/pageStyles.ts`（hooks.ts 照旧导出），测试取同一张表。新测试助手 `illegible()`：每种样式、当前明暗下，所有可见的有底色的按钮和气泡，字（或图标）对底色 ≥3:1（WCAG 控件），半透明底叠在页面底色上算，读之前停掉过渡和动画。ui 测试（pane 页，夜间+日间）和 chat 回复测试（有我的气泡，夜间+日间）调用它。
-
-会不会引入新 bug：只动 soft 和 glass 的选择器/透明度；默认等其他 7 套不变（`illegible` 对它们同样 0）。中性按钮的悬停、按下在 soft 里现在有反馈（原来被浮雕底盖住）。
-
-| 轮 | 视角 | 做了什么 | 数字 | 结论 |
-|---|---|---|---|---|
-| R1 | 机制通路 | 旧 CSS 跑新测试；新 CSS 再跑；查 HeroUI 默认 variant 真的带 `button--primary` | 旧：ui `soft: #send "回车" 1.06`，chat `soft … 1.06`、`glass … 2.44`；新：2/2；全量网页 64/66 | 干净 |
-| R2 | 边界 | 临时测试：17 个内置主题逐个设上（等屏幕底色等于该主题 paper），9 样式全查 | 16 个主题 × 9 样式 0 处；`terminal` 无自有颜色跳过（页面用日/夜间，已由正式测试覆盖） | 干净 |
-| R3 | 可复现 | 连建两次；ui+chat 两个文件连跑两次 | 两次哈希都是 AB3539EC…/44E746EB…；9/9、9/9 | 干净 |
-| R4 | 代码正确性 | 读 `illegible`：恢复原样式、移除冻结样式；读不出的颜色按黑算（偏向报错）；半透明字先叠底；全量网页 | 64/66 | 干净 |
-
-两轮全量的 2 个失败是已知的本机那对（"copying under a prompt…" 两个变体），report 里都是 capture-pane 里 `Write-Output kpW3` 和 `kpW3` 在同一行，页面还没打开就失败，未改代码时也失败（7841 行）；不是代码问题，照常计数。R2 里 tokyo-day 有一次 10 s 内没换上（换成 15 s 通过），是页面取主题慢，和这次改动无关，记下未追。
 ## 281. 分享页重做、分享列表改表格、分割线可拖（2026-12-15）
 
 用户："keepane share页面是否可以重新设计一下"；看过本地 demo 后"刚刚设计的html的demo，我都接受"；分享列表"用表格方案，改吧"；"web端的左侧边栏和右边的显示预览窗是否可以通过拖动边界调整比例"；"全部做完了一起发版吧"。
@@ -633,3 +616,38 @@ UnifyTerm 的维护 agent 在 #unifyterm-keepane 提出：把当前 pane 的 `OS
 - R1 那次 lib 测试停住 6 小时，原因没查到（5 次重跑没有再现）。以后后台测试一律加超时；再停住时不带 `-q` 跑，找出停在哪个测试。
 - UnifyTerm 那边拿真的 keepane 1.19.0 验 ST 结尾和"只告诉活动 pane"，两边再一起发。
 - 用户的 server 要升级并重启后才用上（`scoop update keepane`，再 `keepane restart`）。
+
+## 290. 列表选中条移动时留拖尾；Scoop 安装的 server 从固定位置运行，防火墙不再每次更新都问（2026-12-20）
+
+用户问 prefix w、prefix v 里选中条跳转能不能有动画，选了"keepane 做"，又问"为啥每次更新完 keepane，kill 之后重新打开都弹一下权限确认框"，选方案 A。用户："改吧，一起全部改完了发版"。
+
+定性：
+- 拖尾：新功能。共性做法：server 画完列表后，在画出的格子里按 `mode-style` 的底色找选中条（`trail::runs`），和上一帧比，找出"选中条离开、那一行文字没变"的段（`trail::left_behind`），所以 choose-tree、菜单、所有列表都有，不用每个列表报告自己的选中位置。dashboard 是独立进程，画的是字符串，用同一个 `trail` 模块，在 `picked()` 画的位置记下选中段。
+- 外观从提议的"渐渐变淡"改成"从右端往回收"：用户的主题是 `terminal`（列表底色是终端自己的 `default`），keepane 不知道这个颜色，算不出中间色。
+- 防火墙：根源是 Windows 防火墙按程序文件的真实路径（junction 解开后）认程序；Scoop 每个版本一个目录，每次更新 server 都是新程序。用户机器上 1.10.0 到 1.19.0 每个版本一条规则，12-02 给 `current` 加的规则不起作用。结构问题：在唯一的入口 `__server` 处，Scoop 安装就复制到 `%LOCALAPPDATA%\keepane\server` 再从那里启动（`platform::serverexe`）。复制件用 `from.txt`（路径、大小、修改时间）判断是不是同一个程序，同一版本不重复复制。
+- 复制件要分清"运行的程序"和"安装的程序"：pane 的 `PATH`、toast 登记用安装的那个（`takeover::installed_exe`，由 `__server --installed PATH` 告诉，不用环境变量，免得 pane 继承）；防火墙检查用运行的那个（复制件，就是在监听的程序）。`takeover::installed_self` 不把复制件当安装（pane 里的 `view` 从复制件运行，否则可能把登录启动项改成复制件）。
+
+会不会引入新 bug：
+- 非 Scoop 安装（MSI、zip、cargo、macOS、Linux）：`relaunched` 第一步就返回 false，和以前一样。
+- 复制不成（另一个 socket 的 server 正在用复制件）：等 2 秒重试，仍不成就从 Scoop 目录运行并写日志，和以前一样。
+- `animation off` 或 `animation-time 0`：没有拖尾（e2e 两处）。列表滚动、翻页、过滤：那一行文字变了，没有拖尾（单元测试）。
+- 终端缩小后再移动选中条：R4 review 发现会越界 panic（`Grid::get` 不检查边界），改为尺寸变了就丢掉上一帧的记录。
+
+影响范围内的测试（按 11-25 的规则不跑全量）：lib 全部；console `choose_tree_through_the_real_keyboard`；e2e 54 个（名字里或正文里有 choose-tree、菜单、dashboard、`animation`、`mode-style`、PATH、takeover 的测试，加 3 个新测试，清单在 scratchpad `round-trail.ps1`）；Linux 同一批（只在 Windows 编译的除外，50 个）。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 代码 review + 测试 | 读 server/main/takeover 的 diff；Windows lib、console、e2e 54 | review：`KEEPANE_INSTALLED_EXE` 环境变量会被所有 pane 继承，改成 `--installed` 参数；toast 登记改用安装的程序。e2e 53/1：新的 dashboard 测试把"离开的那一行"取错（按 `g` 本身也会产生拖尾）。Linux 两个新测试都失败：列表测试在第 0 列找不到高亮（平台主题不同），dashboard 同上 | 发现问题，不计数 |
+| R2 | 静态一致性 | 查文档和代码；环境变量清单 | `KEEPANE_SERVER_COPY_DIR` 通过常量读取，`man.rs` 的环境变量检查看不到它，改名 `KEEPANE_TEST_SERVER_COPY_DIR` 并直接写字面量；README 说"`scoop update` 被运行中的 server 挡住"——attach 着的客户端也在 Scoop 目录里运行，所以仍会被挡，改了说法；README/中文 README/`config.rs` 补拖尾说明 | 发现问题，不计数 |
+| R2' | 同上，改完重跑 | Windows lib、console、e2e；Linux lib、e2e | Windows 989/0、1/0、54/0；Linux 966/0、50/0 | 干净（1/3） |
+| R3 | 机制通路（变异） | 12 个变异，每个限时 15 分钟 | 10 个被抓；2 个存活：A1（不给拖尾排帧）——状态栏每秒重画也会推进拖尾，测试分不出；D3（dashboard 忽略 `animation off`）——没有测试。列表测试改为 `status off` 并数帧：真实 60 帧/3 秒，变异 4 帧，门槛 15；dashboard 测试加一段"`animation off` 下启动，`G` 再 `g`，1.5 秒内最多一行高亮" | 发现问题，计数归零 |
+| R4 | 逻辑与边界 review | 读 `PickTrail` 在窗口尺寸变化时的行为；读复制件进程会不会接管登记 | 两个真 bug：终端缩小后移动选中条，`cells_of` 读到新网格外的行，server panic（新单元测试在旧代码上 `index out of bounds: the len is 36 but the index is 48`）；`view` 从复制件运行时，登记的 keepane 不在了（`scoop cleanup`）会把登录启动项改成复制件，改在 `installed_self` 判定（新测试 `the_servers_copy_is_not_an_install`） | 发现问题，计数归零 |
+| R5 | 代码正确性 + 变异 | review 错误路径和资源；Windows、Linux 测试；15 个变异 | Windows 991/0、1/0、54/0；Linux 967/0、50/0。变异 12 抓 / 2 存活：D3（变异清单里还用 lib 测试，脚本问题）、D4（dashboard 的尺寸判断从不改变结果：画的是字符串不会越界，文字比对已经挡住拖尾——是死代码，删掉）。第 11 个之后脚本恢复 `takeover.rs` 失败（xerj 映射了文件），手工恢复并核对 diff；脚本加重试 | 发现问题，计数归零 |
+| R6 | 机制通路 + 可复现 | Windows、Linux 测试；14 个变异；3 个新 e2e 连跑 3 次 | Windows 991/0、1/0、54/0；Linux 967/0、50/0；变异 14/14 被抓；3 次都是 3/3，列表拖尾每次 60 帧/3 秒 | 干净（1/3） |
+| R7 | 退化输入 | 新单元测试：`mode-style` 只有字色（没有底色）、1 行高的列表、0 列宽和在屏幕外的区域；`from.txt` 写坏、复制件被删；Windows、Linux 测试 | 0 处问题：没有拖尾、不越界、复制件重新做出。Windows 992/0、1/0、54/0；Linux 968/0、50/0 | 干净（2/3） |
+| R8 | 真实流程 + 文档对代码 | 临时 Scoop 目录放 9.9.9 和 9.9.10（同一程序加 1 字节），隔离的 socket 和目录：从 9.9.9 启动，再用 9.9.10 `restart-server`（旧 server 还占着复制件）；对照手册、两份 README、发版说明；Windows 测试 | 两次 server 都从 `…\server\keepane.exe` 运行；换版本 1444 ms，复制件大小 31357440 变 31357441，`from.txt` 指向 9.9.10，会话 `s` 恢复，临时目录已删。文档说法与代码一致。Windows 992/0、1/0、54/0 | 干净（3/3） |
+
+验收通过，发 1.20.0。遗留：
+- 用户升级后要 `keepane restart-server`（或 `keepane update`）一次，防火墙会对 `%LOCALAPPDATA%\keepane\server\keepane.exe` 最后问一次。旧版本的防火墙规则（约 160 条，含测试程序的）由用户以管理员身份清理。
+- 卸载 keepane 时 `%LOCALAPPDATA%\keepane\server` 里的复制件不会被 Scoop 删掉（和日志、会话目录一样留在 `%LOCALAPPDATA%\keepane` 下）。
+- 两个 socket 的 server 同时运行时，更新后第二个 server 的复制会失败，从 Scoop 目录运行（日志里有说明），这台机器上防火墙会再问一次。

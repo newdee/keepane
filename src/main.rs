@@ -380,6 +380,17 @@ fn main() {
         std::panic::set_hook(Box::new(|info| {
             log::error!("panic: {info}");
         }));
+        // A Scoop install's server runs from its own copy, which the
+        // firewall asks about once (platform::serverexe).
+        #[cfg(windows)]
+        if keepane::platform::serverexe::relaunched() {
+            std::process::exit(0);
+        }
+        if let Some(at) = args.iter().position(|a| a == keepane::takeover::INSTALLED_ARG)
+            && let Some(exe) = args.get(at + 1)
+        {
+            keepane::takeover::set_installed(exe.into());
+        }
         let restore = args.iter().skip(1).any(|a| a == "--restore");
         let options = server::RunOptions { force_restore: restore, config: None };
         let code = match rt.block_on(server::run_with(socket, options)) {

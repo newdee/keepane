@@ -298,7 +298,8 @@ mod toast {
 
     fn registered() -> bool {
         *REGISTERED.get_or_init(|| {
-            let Ok(exe) = std::env::current_exe() else { return false };
+            // The keepane installed, not a server's own copy of it.
+            let Some(exe) = crate::takeover::installed_exe() else { return false };
             match super::registration::register(super::AUMID, super::PROTOCOL, &exe.to_string_lossy()) {
                 Ok(()) => true,
                 Err(e) => {

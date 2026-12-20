@@ -104,7 +104,12 @@ pub const OPTIONS: &[OptInfo] = &[
     o("clock-mode-face", 0, Choice, "How the time is drawn: `blocks`, `smooth`, `segments`, `analog`."),
     o("choose-tree-style", 0, Choice, "How `choose-tree` shows at first: `chart`, `tree` or `list`."),
     o("dashboard-icons", 0, Choice, "The dashboard's `[0] Files` marks: `emoji` or `nerd`."),
-    o("animation", 0, Bool, "A frame flies to the pane the keys now go to."),
+    o(
+        "animation",
+        0,
+        Bool,
+        "A frame flies to the pane the keys now go to; in a list, the line the pick left keeps its highlight a moment, drawn back.",
+    ),
     o("animation-time", 0, Number(20), "Its milliseconds (0: off)."),
     // 2 Status line
     o("status", 1, Choice, "The status line."),

@@ -773,6 +773,14 @@ pub struct Board {
     /// shares are first read.
     fallback: Option<String>,
     share_wanted: Option<u32>,
+    /// The picked lines of the last frame, each with its text, and the
+    /// trail of one the pick left (`crate::trail`).
+    trail_last: Vec<(crate::trail::Run, String)>,
+    trail: Option<crate::trail::Fade<String>>,
+    /// The last frame's rows, drawn again under a trail.
+    trail_rows: Vec<String>,
+    /// `animation-time`, 0 with `animation` off: how long a trail lasts.
+    pub trail_ms: u64,
 }
 
 /// The board's pages: the panes, the group chat, the shares (the chat
@@ -1061,6 +1069,10 @@ impl Board {
             keeps_place: false,
             fallback: None,
             share_wanted: None,
+            trail_last: Vec::new(),
+            trail: None,
+            trail_rows: Vec::new(),
+            trail_ms: 160,
         }
     }
 
@@ -2936,14 +2948,30 @@ impl Board {
     /// the window's width, each put at its row (never a line feed, which on
     /// a window shorter than this board thinks would scroll it).
     pub fn frame(&self) -> String {
+        self.frame_parts().0
+    }
+
+    /// The frame; the picked lines of its lists, where they are and their
+    /// text (for the trail, `crate::trail`); and each row as drawn, the
+    /// window's width.
+    fn frame_parts(&self) -> (String, Vec<(crate::trail::Run, String)>, Vec<String>) {
         let (w, h) = (usize::from(self.cols), usize::from(self.height));
         let layout = self.layout();
         let body = h.saturating_sub(1);
         let mut rows: Vec<String> = vec![String::new(); body];
+        let mut picks = Vec::new();
         let mut place = |r: Option<Rect>, lines: Vec<String>| {
             if let Some(r) = r {
                 for (i, l) in lines.into_iter().enumerate().take(r.h) {
                     if let Some(row) = rows.get_mut(r.y + i) {
+                        if let Some((x, text)) = picked_part(&l) {
+                            let x = width_of(row) + x;
+                            let cut = width_of(&text).min(w.saturating_sub(x));
+                            if x < w && cut >= usize::from(crate::trail::SHORTEST) {
+                                let run = crate::trail::Run { y: (r.y + i) as u16, x: x as u16, w: cut as u16 };
+                                picks.push((run, text));
+                            }
+                        }
                         row.push_str(&l);
                     }
                 }
@@ -2975,13 +3003,104 @@ impl Board {
         } else {
             place(m, m.map(|r| self.main_box(r)).unwrap_or_default());
         }
+        // The main panel shows a pane's screen, whose own reverse video is
+        // not a pick.
+        if let Some(m) = m {
+            picks.retain(|(r, _)| !(m.y..m.y + m.h).contains(&usize::from(r.y)) || usize::from(r.x) < m.x);
+        }
         let mut s = String::from("\x1b[?25l");
+        let mut drawn = Vec::with_capacity(rows.len() + 1);
         for (y, row) in rows.iter().chain(std::iter::once(&self.foot())).enumerate() {
+            let row = fit(row, w);
             s.push_str(&format!("\x1b[{};1H", y + 1));
-            s.push_str(&fit(row, w));
+            s.push_str(&row);
+            drawn.push(row);
+        }
+        (s, picks, drawn)
+    }
+
+    /// After a frame: a trail starts when `moved` (keys were read) and a
+    /// picked line of the last frame was left; `picks` and `rows` are
+    /// the new frame's (`frame_parts`).
+    fn trail_from(&mut self, moved: bool, picks: Vec<(crate::trail::Run, String)>, rows: Vec<String>, now: Instant) {
+        if self.trail_ms == 0 {
+            self.trail = None;
+        } else if moved {
+            let runs: Vec<crate::trail::Run> = picks.iter().map(|(r, _)| *r).collect();
+            let at = |r: crate::trail::Run| {
+                rows.get(usize::from(r.y))
+                    .map(|row| cols_text(row, usize::from(r.x), usize::from(r.w)))
+                    .unwrap_or_default()
+            };
+            let left = crate::trail::left_behind(&self.trail_last, &runs, at, |t: &String| t.clone());
+            if let Some(f) = crate::trail::Fade::new(left, now) {
+                self.trail = Some(f);
+            }
+        }
+        self.trail_last = picks;
+        self.trail_rows = rows;
+    }
+
+    /// The trail as it is at `now`: its rows of the last frame drawn again,
+    /// then what is left of each line the pick left, in the highlight. When
+    /// it is over, the rows alone (taking it off), and no trail after.
+    fn trail_frame(&mut self, now: Instant) -> String {
+        let Some(fade) = &self.trail else { return String::new() };
+        let t = fade.at(now, self.trail_ms);
+        let mut s = String::new();
+        for (r, text) in &fade.runs {
+            if let Some(row) = self.trail_rows.get(usize::from(r.y)) {
+                s.push_str(&format!("\x1b[{};1H{row}", r.y + 1));
+            }
+            if let Some(t) = t {
+                let (part, used) = clip(text, usize::from(crate::trail::kept(r.w, t)));
+                if used > 0 {
+                    s.push_str(&format!("\x1b[{};{}H{}", r.y + 1, r.x + 1, picked(&part)));
+                }
+            }
+        }
+        if t.is_none() {
+            self.trail = None;
         }
         s
     }
+
+    /// While a trail is drawn: how soon its next frame is due.
+    fn trail_due(&self) -> Option<Duration> {
+        self.trail.as_ref().map(|_| TRAIL_FRAME)
+    }
+}
+
+/// How often a trail is drawn again: 60 a second, keepane's own rate.
+const TRAIL_FRAME: Duration = Duration::from_millis(16);
+
+/// Where in `line` (a panel's, with its styles) a picked line starts, in
+/// columns, and its text: what `picked` drew.
+fn picked_part(line: &str) -> Option<(usize, String)> {
+    PICK.with(|p| {
+        let p = p.borrow();
+        let at = line.find(p.as_str())?;
+        let after = &line[at + p.len()..];
+        let text = &after[..after.find("\x1b[0m").unwrap_or(after.len())];
+        Some((width_of(&line[..at]), strip(text)))
+    })
+}
+
+/// The text of `row` (with its styles) in columns `x` to `x + w`.
+fn cols_text(row: &str, x: usize, w: usize) -> String {
+    let mut col = 0;
+    let mut out = String::new();
+    for c in strip(row).chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if col >= x && col + cw <= x + w {
+            out.push(c);
+        }
+        col += cw;
+        if col >= x + w {
+            break;
+        }
+    }
+    out
 }
 
 impl Board {
@@ -3886,14 +4005,17 @@ const ACT_WAIT: Duration = Duration::from_millis(500);
 /// While answers are still to come, how often the board looks for them.
 const ANSWER_POLL: Duration = Duration::from_millis(50);
 
-/// Draws the board, the pictures it shows for the first time before it.
-fn draw(board: &mut Board, console: &crate::console::Console) {
-    let frame = board.frame();
+/// Draws the board, the pictures it shows for the first time before it,
+/// and the trail of a line the pick left (`moved`: after keys).
+fn draw(board: &mut Board, console: &crate::console::Console, moved: bool) {
+    let (frame, picks, rows) = board.frame_parts();
     let sent = board.files.pictures.take();
     if !sent.is_empty() {
         console.write_bytes(&sent);
     }
-    console.write_str(&frame);
+    let now = Instant::now();
+    board.trail_from(moved, picks, rows, now);
+    console.write_str(&(frame + &board.trail_frame(now)));
 }
 
 /// What a panel says while its first answer is still to come.
@@ -4075,6 +4197,12 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
             if let Some((code, mode, _)) = look(&owned(&["show-options", "-gv", "mode-style"])) {
                 set_pick(if code == 0 { pick_sgr(&mode) } else { REVERSE.to_string() });
             }
+            // How long the trail of a line the pick left lasts, as keepane's lists.
+            if let Some((0, on, _)) = look(&owned(&["show-options", "-gv", "animation"]))
+                && let Some((0, ms, _)) = look(&owned(&["show-options", "-gv", "animation-time"]))
+            {
+                board.trail_ms = if on.trim() == "on" { ms.trim().parse().unwrap_or(0) } else { 0 };
+            }
             if let Some((code, bar, _)) = look(&owned(&["show-options", "-gv", "@bar"])) {
                 board.files.pictures.fill = if code == 0 { pictures::ground(&bar) } else { String::new() };
             }
@@ -4109,10 +4237,25 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
                 }
             }
             keep_place(&mut board, ask);
-            draw(&mut board, &console);
+            draw(&mut board, &console, false);
             // A key, or a second without one, or an answer that was still to
-            // come: then the board is read again.
-            let Ok(first) = asker.wait_input(&rx, Duration::from_secs(1), ANSWER_POLL) else { return Ok(()) };
+            // come: then the board is read again. While a trail is drawn,
+            // its frames in the wait.
+            let first = loop {
+                match board.trail_due() {
+                    Some(step) => match rx.recv_timeout(step) {
+                        Ok(e) => break Some(e),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            console.write_str(&board.trail_frame(Instant::now()))
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                    },
+                    None => match asker.wait_input(&rx, Duration::from_secs(1), ANSWER_POLL) {
+                        Ok(first) => break first,
+                        Err(()) => return Ok(()),
+                    },
+                }
+            };
             // A record of a held key the console merged is that many presses.
             let events = first.into_iter().chain(rx.try_iter()).flat_map(|ev| match ev {
                 InputEvent::Key(k) => crate::keys::each_press(k).map(InputEvent::Key).collect::<Vec<_>>(),
@@ -4173,7 +4316,7 @@ pub fn run(socket: &str, rt: &tokio::runtime::Runtime, popup: bool, here: Option
             if board.page == CHAT_PAGE {
                 keep_pick(&mut board, ask);
             }
-            draw(&mut board, &console);
+            draw(&mut board, &console, true);
         }
     })();
     console.restore();
@@ -4225,6 +4368,58 @@ mod tests {
             row("%3", "ops", "", "normal", false, 0),
         ]);
         b
+    }
+
+    /// `j` in the panes' list: the next pane is picked at once; the line
+    /// left keeps the highlight, drawn back from its right over
+    /// `animation-time`, then its row is drawn plain and the trail is over.
+    /// No trail without keys (a round's redraw), nor with `animation` off.
+    #[test]
+    fn the_line_the_pick_left_in_a_panel_is_drawn_back() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let shown = |b: &mut Board, moved: bool| {
+            let (_, picks, rows) = b.frame_parts();
+            let texts: Vec<String> = picks.iter().map(|(_, t)| t.clone()).collect();
+            b.trail_from(moved, picks, rows, t0);
+            texts
+        };
+        let mut b = board();
+        b.trail_ms = 160;
+        let first = shown(&mut b, false);
+        assert!(first.iter().any(|t| t.contains("lead")), "{first:?}");
+        b.key(Key::ch('j'));
+        let now = shown(&mut b, true);
+        assert!(now.iter().any(|t| t.contains("tester")), "{now:?}");
+        let start = strip(&b.trail_frame(at(0)).replace(REVERSE, "[R]"));
+        assert!(start.contains("[R]") && start.contains("lead"), "the line left, lit: {start}");
+        let half = b.trail_frame(at(80));
+        let lit = half.split(REVERSE).nth(1).map(|s| width_of(s.split("\x1b[0m").next().unwrap_or(""))).unwrap();
+        let whole = width_of(&first.iter().find(|t| t.contains("lead")).unwrap().clone());
+        assert!(lit < whole && lit >= whole / 2 - 1, "half drawn back: {lit} of {whole}");
+        let end = b.trail_frame(at(160));
+        assert!(!end.contains(REVERSE) && strip(&end).contains("lead"), "its row plain again: {end:?}");
+        assert!(b.trail_due().is_none(), "over");
+        // A redraw without keys, or with the animation off: no trail.
+        b.key(Key::ch('j'));
+        shown(&mut b, false);
+        assert!(b.trail_due().is_none(), "no keys read: no trail");
+        b.trail_ms = 0;
+        b.key(Key::ch('k'));
+        shown(&mut b, true);
+        assert!(b.trail_due().is_none(), "animation off");
+        // The window resized, then the pick moved: the panels are of
+        // another width, the line left reads otherwise where it was, so
+        // no trail of it.
+        b.trail_ms = 160;
+        shown(&mut b, false);
+        b.cols -= 10;
+        b.key(Key::ch('j'));
+        shown(&mut b, true);
+        assert!(b.trail_due().is_none(), "resized: no trail");
+        b.key(Key::ch('k'));
+        shown(&mut b, true);
+        assert!(b.trail_due().is_some(), "same size again: a trail");
     }
 
     /// Another machine's pane: shown by its numbers there, a message to it

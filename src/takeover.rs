@@ -172,13 +172,54 @@ pub(crate) fn said(what: &str, me: &Path, old: &Path, why: &Stale) -> String {
 /// `logger::uses_real_dirs` says), and not from cargo's target folder. A
 /// keepane just built is newer than the installed one whenever the version
 /// was raised for a release: it must not take the installed one's place
-/// (`cargo clean` would then leave logon with nothing to start).
+/// (`cargo clean` would then leave logon with nothing to start). Nor from
+/// the server's own copy (what runs `view` in a pane runs from it): logon
+/// would then start that copy, which no update reaches.
 pub(crate) fn installed_self() -> Option<PathBuf> {
     if !crate::logger::uses_real_dirs() {
         return None;
     }
-    let me = std::env::current_exe().ok()?;
-    (!is_cargo_build(&me)).then_some(me)
+    installable(installed_exe()?)
+}
+
+/// `me`, unless it is a cargo build or the server's own copy.
+fn installable(me: PathBuf) -> Option<PathBuf> {
+    (!is_cargo_build(&me) && !is_server_copy(&me)).then_some(me)
+}
+
+/// Whether `exe` is the server's own copy (`platform::serverexe`).
+fn is_server_copy(exe: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        // Windows' paths are the same in any case.
+        let same = |a: &Path, b: &Path| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy());
+        crate::platform::serverexe::dir().zip(exe.parent()).is_some_and(|(d, p)| same(&d, p))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        false
+    }
+}
+
+/// The argument a server running from its own copy of keepane
+/// (`platform::serverexe` on Windows) is told the program installed by,
+/// the one it was copied from: `__server --installed PATH`. What is
+/// registered and put on the panes' PATH is that one, not the copy. An
+/// argument, not the environment, which the panes would inherit.
+pub const INSTALLED_ARG: &str = "--installed";
+
+static INSTALLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// This process runs from a copy of `exe` (`INSTALLED_ARG`).
+pub fn set_installed(exe: PathBuf) {
+    let _ = INSTALLED.set(exe);
+}
+
+/// The keepane installed: the one this is a copy of (`set_installed`),
+/// when it is still there; else this program.
+pub fn installed_exe() -> Option<PathBuf> {
+    INSTALLED.get().filter(|p| p.is_file()).cloned().or_else(|| std::env::current_exe().ok())
 }
 
 /// Whether `exe` is in cargo's build output: a folder above it has the
@@ -388,6 +429,24 @@ mod tests {
         assert!(is_cargo_build(&made.join("debug").join("deps").join("keepane.exe")));
         let _ = std::fs::remove_dir_all(&made);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The server's own copy is never the keepane installed, in whatever
+    /// case its path is written; the program it was copied from is.
+    #[cfg(windows)]
+    #[test]
+    fn the_servers_copy_is_not_an_install() {
+        let Some(dir) = crate::platform::serverexe::dir() else { return };
+        assert!(is_server_copy(&dir.join("keepane.exe")));
+        let upper = std::path::PathBuf::from(dir.to_string_lossy().to_uppercase());
+        assert!(is_server_copy(&upper.join("keepane.exe")), "{}", upper.display());
+        assert!(!is_server_copy(&dir.join("sub").join("keepane.exe")));
+        assert!(!is_server_copy(Path::new(r"C:\scoop\apps\keepane\1.20.0\keepane.exe")));
+        // So it takes no registration over; the program installed does.
+        assert_eq!(installable(dir.join("keepane.exe")), None);
+        let installed = scratch("copied-from").join("keepane.exe");
+        assert_eq!(installable(installed.clone()), Some(installed.clone()));
+        let _ = std::fs::remove_dir_all(installed.parent().unwrap());
     }
 
     #[test]

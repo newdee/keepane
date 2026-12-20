@@ -652,12 +652,16 @@ scoop reset keepane
 ```
 
 Scoop updates an app only while none of its programs runs ("Running
-process detected, skip updating."), and keepane's server always does: a
-bare `scoop update keepane` changes nothing. `keepane update` steps aside
-for it: a copy of keepane outside Scoop's folder saves the sessions, stops
-the server (the programs in the panes start again, as with
-`restart-server`), runs Scoop, and starts the server again with the
-sessions; it writes what it did to `update.log` beside `server.log`.
+process detected, skip updating."). Since 1.20.0 the server of a Scoop
+install runs from its own copy in `%LOCALAPPDATA%\keepane\server`, out of
+Scoop's folder: Windows Firewall knows a program by its file's path, so it
+asks about that copy once, not after every update. A keepane attached in a
+terminal still runs from Scoop's folder, so a bare `scoop update keepane`
+changes nothing while one is. `keepane update` steps aside for it: a copy of
+keepane outside Scoop's folder saves the sessions, stops the server (the
+programs in the panes start again, as with `restart-server`), runs Scoop,
+and starts the server again with the sessions; it writes what it did to
+`update.log` beside `server.log`.
 
 Over SSH, the per-machine MSI's permission prompt appears on a desktop where
 nobody can answer it; `keepane update` says so and stops. Use the per-user
@@ -807,8 +811,11 @@ binding.
 
 Zooming, unzooming and moving the focus are animated, for 160 ms by
 default. Programs are resized once, to the size they end up at, so nothing
-waits for the animation. `set -g animation off` turns it off, and
-`animation-time` sets the milliseconds.
+waits for the animation. In a list (prefix w, the menus, the dashboard's
+panels), the line the pick moves to is picked at once, and the line it
+left keeps its highlight for the same time, drawn back from its right end,
+so the eye sees where the pick came from. `set -g animation off` turns
+both off, and `animation-time` sets the milliseconds.
 
 Under the clock (prefix t), in the rows the time and its lines leave, something
 moves with the machine and with keepane (`clock-mode-animation`):
@@ -2469,7 +2476,7 @@ set -g undo-kill-time 10          # seconds a killed pane or window can come bac
 set -g keep-zoom off              # moving to another pane unzooms, as in tmux (on: the zoom moves with you)
 set -g pane-border-lines single   # the lines between panes: heavy (the default), single, double or simple (ASCII)
 set -g pane-frames on             # each pane in a rounded frame of its own, its pane-border-format text on top (off by default: the frame takes a column and a row on each side)
-set -g animation off              # no frame flying to where the keys go (animation-time 160: its milliseconds, 0-10000)
+set -g animation off              # no frame flying to where the keys go, no trail of a list's pick (animation-time 160: its milliseconds, 0-10000)
 set -g clock-mode-animation bars  # under the clock: pulse, matrix, bars, fire, starfield, sharks, bonsai, sea, cat, dino, penguins, synthwave, fireworks, owl, bees, train, random (the default), cycle or off
 set -g clock-mode-look dots       # drawn in dots, blocks, binary, ascii, lines or dither; plain (the default) is its own characters
 set -g clock-mode-face analog     # the time as a dial; or smooth, segments, blocks (the default)

@@ -35,6 +35,7 @@ pub mod share_page;
 pub mod shellhook;
 pub mod sysinfo;
 pub mod takeover;
+pub mod trail;
 pub mod truecolor;
 pub mod vtinput;
 pub mod web;

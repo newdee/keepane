@@ -216,6 +216,91 @@ impl Grid {
     }
 }
 
+/// A highlight's runs, each with the cells drawn in it.
+type PickedRuns = Vec<(crate::trail::Run, Vec<Cell>)>;
+
+/// A list's picked line on one client's screen as last drawn, and the
+/// trail of the line the pick left (`crate::trail`): `choose-tree`, the
+/// menus, every list keepane draws. Found in what was drawn, by the
+/// highlight's colour (`mode-style`), so no list needs to say where its
+/// pick is.
+#[derive(Clone, Debug, Default)]
+pub struct PickTrail {
+    /// The item picked, the screen's size and the highlight's runs, with
+    /// their cells, last frame.
+    last: Option<(usize, (u16, u16), PickedRuns)>,
+    fade: Option<crate::trail::Fade<Vec<Cell>>>,
+}
+
+impl PickTrail {
+    /// After a list is drawn into `g` over `area` with item `sel` picked:
+    /// starts a trail when the pick moved since the last frame, and draws
+    /// the trail going over the list. `ms`: `animation-time`, 0 with
+    /// `animation` off (no trail).
+    pub fn step(&mut self, g: &mut Grid, area: Rect, sel: usize, ms: u64, now: std::time::Instant) {
+        use crate::trail;
+        let mode = g.ui.mode;
+        let picked = |c: &Cell| {
+            if mode.bg != Color::Default { c.style.bg == mode.bg } else { mode.inverse && c.style.inverse }
+        };
+        let cols = area.x.min(g.cols)..area.x.saturating_add(area.w).min(g.cols);
+        let rows = area.y.min(g.rows)..area.y.saturating_add(area.h).min(g.rows);
+        let runs = trail::runs(rows, cols, |x, y| picked(g.get(x, y)));
+        let cells_of = |g: &Grid, r: &trail::Run| (r.x..r.x + r.w).map(|x| g.get(x, r.y).clone()).collect::<Vec<_>>();
+        let text = |cells: &[Cell]| cells.iter().filter(|c| !c.cont).map(Cell::text).collect::<String>();
+        // The last frame's runs and a trail are of a screen of that size:
+        // on another (the terminal resized), there is none to go by.
+        let size = (g.cols, g.rows);
+        if self.last.as_ref().is_some_and(|(_, was, _)| *was != size) {
+            self.last = None;
+            self.fade = None;
+        }
+        if ms == 0 {
+            self.fade = None;
+        } else if let Some((was, _, old)) = &self.last
+            && *was != sel
+        {
+            let left = trail::left_behind(old, &runs, |r| text(&cells_of(g, &r)), |c: &Vec<Cell>| text(c));
+            self.fade = trail::Fade::new(left, now);
+        }
+        self.last = Some((sel, size, runs.iter().map(|r| (*r, cells_of(g, r))).collect()));
+        let Some(fade) = &self.fade else { return };
+        let Some(t) = fade.at(now, ms) else {
+            self.fade = None;
+            return;
+        };
+        for (r, cells) in &fade.runs {
+            let mut k = usize::from(trail::kept(r.w, t)).min(cells.len());
+            // A wide character is kept whole or not at all.
+            if k > 0 && cells[k - 1].wide {
+                k -= 1;
+            }
+            if k == 0 {
+                continue;
+            }
+            // Half of a wide character of the new frame left at either end
+            // of what is put back: a blank there instead.
+            if r.x > 0 && g.get(r.x, r.y).cont {
+                let style = g.get(r.x - 1, r.y).style;
+                g.set(r.x - 1, r.y, Cell::blank(style));
+            }
+            let end = r.x + k as u16;
+            if end < g.cols && g.get(end, r.y).cont {
+                let style = g.get(end, r.y).style;
+                g.set(end, r.y, Cell::blank(style));
+            }
+            for (i, c) in cells[..k].iter().enumerate() {
+                g.set(r.x + i as u16, r.y, c.clone());
+            }
+        }
+    }
+
+    /// Whether a trail is still being drawn at `now`, so another frame is due.
+    pub fn going(&self, now: std::time::Instant, ms: u64) -> bool {
+        self.fade.as_ref().is_some_and(|f| f.at(now, ms).is_some())
+    }
+}
+
 /// Produce VT output turning `prev` (None = unknown/cleared) into `cur`, then
 /// placing the cursor at `cursor` (None = hidden).
 pub fn diff(prev: Option<&Grid>, cur: &Grid, cursor: Option<(u16, u16)>) -> Vec<u8> {
@@ -2442,6 +2527,166 @@ fn draw_hint_bar(g: &mut Grid, r: Rect, hint: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    /// The columns of row `y` in the highlight (`mode-style`'s ground).
+    fn picked_cols(g: &Grid, y: u16) -> Vec<u16> {
+        (0..g.cols).filter(|&x| g.get(x, y).style.bg == g.ui.mode.bg).collect()
+    }
+
+    /// No half of a wide character alone: a second half after its first,
+    /// a first half before its second.
+    fn wide_whole(g: &Grid) -> bool {
+        (0..g.rows).all(|y| {
+            (0..g.cols).all(|x| {
+                let c = g.get(x, y);
+                let second_ok = !c.cont || (x > 0 && g.get(x - 1, y).wide);
+                let first_ok = !c.wide || (x + 1 < g.cols && g.get(x + 1, y).cont);
+                second_ok && first_ok
+            })
+        })
+    }
+
+    /// The pick moves: the new line is picked whole at once, the line it
+    /// left keeps the highlight drawn back from its right end over
+    /// `animation-time`, then plain; another frame is due till then.
+    #[test]
+    fn the_line_a_pick_left_is_drawn_back_over_the_animation_time() {
+        let lines: Vec<String> = ["alpha", "beta", "gamma", "delta"].iter().map(|s| s.to_string()).collect();
+        let area = Rect { x: 0, y: 0, w: 20, h: 5 };
+        let t0 = std::time::Instant::now();
+        let frame = |trail: &mut PickTrail, sel: usize, at: u64| {
+            let mut g = Grid::new(20, 5);
+            draw_chooser(&mut g, area, &lines, sel, 0, "Enter select", "");
+            trail.step(&mut g, area, sel, 160, t0 + Duration::from_millis(at));
+            g
+        };
+        let mut trail = PickTrail::default();
+        let g = frame(&mut trail, 1, 0);
+        assert_eq!(picked_cols(&g, 1).len(), 20, "beta picked");
+        assert!(!trail.going(t0, 160), "nothing moved yet");
+        let g = frame(&mut trail, 2, 0);
+        assert_eq!(picked_cols(&g, 2).len(), 20, "gamma picked whole at once");
+        assert_eq!(picked_cols(&g, 1).len(), 20, "beta still lit at the start");
+        assert!(trail.going(t0, 160));
+        let g = frame(&mut trail, 2, 80);
+        assert_eq!(picked_cols(&g, 1), (0..10).collect::<Vec<_>>(), "half way: the left half");
+        assert_eq!(picked_cols(&g, 2).len(), 20);
+        let g = frame(&mut trail, 2, 160);
+        assert!(picked_cols(&g, 1).is_empty(), "over: plain");
+        assert!(!trail.going(t0 + Duration::from_millis(160), 160));
+        // The text under the trail is the line's own.
+        let g = frame(&mut trail, 3, 200);
+        let row: String = (0..5).map(|x| g.get(x, 2).text().to_string()).collect();
+        assert_eq!(row, "gamma");
+    }
+
+    /// Degenerate: a `mode-style` with no ground (a colour for the text
+    /// only), a list one row high, an area with no columns or past the
+    /// screen: no trail, nothing drawn outside, no panic.
+    #[test]
+    fn no_trail_where_nothing_tells_the_pick() {
+        let lines: Vec<String> = (0..4).map(|i| format!("line {i}")).collect();
+        let t0 = std::time::Instant::now();
+        let mut fg_only = PickTrail::default();
+        for sel in [0, 1] {
+            let mut g = Grid::new(20, 5);
+            g.ui.mode = Style { fg: Color::Idx(1), ..Style::default() };
+            let area = Rect { x: 0, y: 0, w: 20, h: 5 };
+            draw_chooser(&mut g, area, &lines, sel, 0, "Enter select", "");
+            fg_only.step(&mut g, area, sel, 160, t0);
+        }
+        assert!(!fg_only.going(t0, 160), "no ground: no trail");
+        for area in
+            [Rect { x: 0, y: 0, w: 20, h: 1 }, Rect { x: 5, y: 0, w: 0, h: 5 }, Rect { x: 30, y: 9, w: 9, h: 9 }]
+        {
+            let mut trail = PickTrail::default();
+            for sel in [0, 1, 2] {
+                let mut g = Grid::new(20, 5);
+                draw_chooser(&mut g, area, &lines, sel, 0, "Enter select", "");
+                trail.step(&mut g, area, sel, 160, t0);
+            }
+        }
+    }
+
+    /// The terminal made smaller, then the pick moved: the last frame's
+    /// line (on a row the screen no longer has) is not read, and there is
+    /// no trail; at the same size again, there is.
+    #[test]
+    fn no_trail_from_a_screen_of_another_size() {
+        let lines: Vec<String> = (0..6).map(|i| format!("line {i}")).collect();
+        let t0 = std::time::Instant::now();
+        let frame = |trail: &mut PickTrail, sel: usize, w: u16, h: u16| {
+            let mut g = Grid::new(w, h);
+            let area = Rect { x: 0, y: 0, w, h };
+            draw_chooser(&mut g, area, &lines, sel, 0, "Enter select", "");
+            trail.step(&mut g, area, sel, 160, t0);
+            g
+        };
+        let mut trail = PickTrail::default();
+        frame(&mut trail, 4, 30, 7);
+        let g = frame(&mut trail, 0, 12, 3);
+        assert!(!trail.going(t0, 160), "resized: no trail");
+        assert_eq!(picked_cols(&g, 0).len(), 12, "the new pick drawn");
+        frame(&mut trail, 1, 12, 3);
+        assert!(trail.going(t0, 160), "same size again: a trail");
+    }
+
+    /// No trail with `animation` off (`ms` 0), nor where the list scrolled
+    /// and another line stands on the row the pick left.
+    #[test]
+    fn no_trail_when_off_or_when_the_list_scrolled() {
+        let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+        let area = Rect { x: 0, y: 0, w: 20, h: 4 };
+        let t0 = std::time::Instant::now();
+        let frame = |trail: &mut PickTrail, sel: usize, top: usize, ms: u64| {
+            let mut g = Grid::new(20, 4);
+            draw_chooser(&mut g, area, &lines, sel, top, "Enter select", "");
+            trail.step(&mut g, area, sel, ms, t0);
+            g
+        };
+        let mut off = PickTrail::default();
+        frame(&mut off, 0, 0, 0);
+        let g = frame(&mut off, 1, 0, 0);
+        assert!(picked_cols(&g, 0).is_empty() && !off.going(t0, 0), "off: no trail");
+        let mut scrolled = PickTrail::default();
+        frame(&mut scrolled, 2, 0, 160);
+        // Down past the last row shown: the list moves up one line.
+        let g = frame(&mut scrolled, 3, 1, 160);
+        assert_eq!(picked_cols(&g, 2).len(), 20, "line 3 picked, on row 2");
+        assert!(picked_cols(&g, 1).is_empty(), "row 1 is line 2 now, not where the pick was: {:?}", g.get(0, 1));
+        assert!(!scrolled.going(t0, 160));
+    }
+
+    /// A menu's trail too (its bar has `▌` at the left); a trail cut in a
+    /// wide character keeps no half of one.
+    #[test]
+    fn a_menus_trail_and_wide_characters_are_kept_whole() {
+        let lines: Vec<String> =
+            ["选择", "(a) 窗口一二三四五六", "(b) 面板七八九十", "(c) 关闭"].iter().map(|s| s.to_string()).collect();
+        let area = Rect { x: 0, y: 0, w: 40, h: 12 };
+        let t0 = std::time::Instant::now();
+        let mut trail = PickTrail::default();
+        let frame = |trail: &mut PickTrail, sel: usize, at: u64| {
+            let mut g = Grid::new(40, 12);
+            draw_menu(&mut g, area, &lines, sel, 0, true);
+            trail.step(&mut g, area, sel, 160, t0 + Duration::from_millis(at));
+            g
+        };
+        let first = frame(&mut trail, 1, 0);
+        let from_row = (0..12).find(|&y| !picked_cols(&first, y).is_empty()).unwrap();
+        for at in (0..=160).step_by(7) {
+            let g = frame(&mut trail, 2, at);
+            assert!(wide_whole(&g), "at {at} ms");
+            let left = picked_cols(&g, from_row).len();
+            if at == 0 {
+                assert!(left > 10, "the menu line it left still lit: {left}");
+            }
+            if at >= 160 {
+                assert_eq!(left, 0);
+            }
+        }
+    }
 
     /// Four panes around a cross, in each `pane-border-lines`: every join
     /// drawn with that set's piece, an unknown name the default (heavy).

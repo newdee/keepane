@@ -267,7 +267,7 @@ scoop config no_junction true
 scoop reset keepane
 ```
 
-Scoop 只在一个应用的程序都没在运行时才更新它（否则提示"Running process detected, skip updating."），而 keepane 的 server 一直在运行，所以直接 `scoop update keepane` 什么也不会变。`keepane update` 会为它让路：一个放在 Scoop 目录外的 keepane 副本保存会话、停掉 server（pane 里的程序会重新启动，和 `restart-server` 一样），运行 Scoop，再带着这些会话启动 server；做了什么写在 `server.log` 旁边的 `update.log` 里。
+Scoop 只在一个应用的程序都没在运行时才更新它（否则提示"Running process detected, skip updating."）。从 1.20.0 起，Scoop 安装的 server 从 `%LOCALAPPDATA%\keepane\server` 里它自己的副本运行，不在 Scoop 的目录里：Windows 防火墙按程序文件的路径认程序，所以只对这个副本问一次，不再每次更新后都问。终端里 attach 着的 keepane 仍从 Scoop 的目录运行，所以有它在时，直接 `scoop update keepane` 什么也不会变。`keepane update` 会为它让路：一个放在 Scoop 目录外的 keepane 副本保存会话、停掉 server（pane 里的程序会重新启动，和 `restart-server` 一样），运行 Scoop，再带着这些会话启动 server；做了什么写在 `server.log` 旁边的 `update.log` 里。
 
 通过 SSH 时，按机器安装的 MSI 需要在桌面上确认权限，没人能点；`keepane update` 遇到这种情况会直接说明，请改用按用户安装的 MSI、zip 或 Scoop。
 
@@ -381,7 +381,7 @@ pane 里再跑一个 keepane（比如 ssh 到服务器上跑的）时，它的�
 
 开着中文、日文、韩文输入法时，按出来的全角字符（`[` 出来 `【`，`:` 出来 `：`，`y` 出来 `ｙ`）照样当作那个键：前缀之后、copy mode、选择列表和菜单、y/n 确认、dashboard 里都是。打进 pane 的字，以及提示框里输入的文字（比如窗口名）保持原样；如果你把全角字符本身绑成了键，就按你的绑定来。
 
-pane 放大、还原及焦点切换带有动画，默认持续 160 毫秒。程序仅按动画结束后的尺寸调整，不必等待动画完成。用 `set -g animation off` 关闭动画，或通过 `animation-time` 调整时长（毫秒）。
+pane 放大、还原及焦点切换带有动画，默认持续 160 毫秒。程序仅按动画结束后的尺寸调整，不必等待动画完成。在列表里（prefix w、菜单、dashboard 的各个面板），选中条移到的那一行立即选中，离开的那一行在同样的时长里保留高亮，从右端往回收，让眼睛看到选中条从哪里来。用 `set -g animation off` 关闭这两种动画，或通过 `animation-time` 调整时长（毫秒）。
 
 时钟（prefix t）下方剩余的行里有一段随机器负载和 keepane 自身活动变化的动画（`clock-mode-animation`）：
 
@@ -1014,7 +1014,7 @@ set -g undo-kill-time 10          # 关掉的 pane / 窗口保留几秒可以找
 set -g keep-zoom off              # 切到别的 pane 就取消最大化，和 tmux 一样（on：最大化跟着走）
 set -g pane-border-lines single   # pane 之间的分隔线：heavy（默认，粗线）、single、double 或 simple（ASCII）
 set -g pane-frames on             # 每个 pane 一个圆角边框，pane-border-format 的文字写在上边框（默认关：边框四周各占 1 格）
-set -g animation off              # 不要焦点框飞过去的动画（animation-time 160：毫秒数，0 到 10000）
+set -g animation off              # 不要焦点框飞过去的动画，也不要列表选中条的拖尾（animation-time 160：毫秒数，0 到 10000）
 set -g clock-mode-animation bars  # 时钟下方：pulse、matrix、bars、fire、starfield、sharks、bonsai、sea、cat、dino、penguins、synthwave、fireworks、owl、bees、train、random（默认）、cycle 或 off
 set -g clock-mode-look dots       # 用 dots、blocks、binary、ascii、lines 或 dither 字符画；plain（默认）用动画自己的字符
 set -g clock-mode-face analog     # 时间画成表盘；也可以是 smooth、segments、blocks（默认）

@@ -12,6 +12,7 @@ pub mod private;
 pub mod proccwd;
 pub mod process;
 pub mod random;
+pub mod serverexe;
 pub mod shell;
 pub mod shutdown;
 pub mod startup;

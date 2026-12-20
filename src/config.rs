@@ -181,7 +181,8 @@ pub struct Options {
     pub link_lost_after: u32,
     /// A frame flies to the pane the keys now go to: on selecting a pane,
     /// zooming, and switching windows or sessions. Drawn over content that
-    /// is already in place, so nothing waits for it.
+    /// is already in place, so nothing waits for it. In a list, the line
+    /// the pick left keeps its highlight a moment (`crate::trail`).
     pub animation: bool,
     /// How long it takes, in milliseconds (at most 10000); 0 is the same as off.
     pub animation_time: u64,
