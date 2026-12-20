@@ -640,6 +640,34 @@ impl Conn {
         self.screen.screen().contents()
     }
 
+    /// What the first `OSC 633;P;UtCommandEnded=` told within `ms` says
+    /// (`<exit>,<ms>`), the screen drawn meanwhile; none told, None. An
+    /// `OSC 133;D` (the terminal's own shell's word) is never sent.
+    async fn told_ended(&mut self, ms: u64) -> Option<String> {
+        const TOLD: &str = "\x1b]633;P;UtCommandEnded=";
+        let end = Instant::now() + Duration::from_millis(ms);
+        let mut raw = Vec::new();
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match tokio::time::timeout(left, read_frame::<_, ServerMsg>(&mut self.rd)).await {
+                Ok(Ok(Some(ServerMsg::Output(b)))) => {
+                    self.screen.process(&b);
+                    raw.extend_from_slice(&b);
+                }
+                Ok(Ok(Some(_))) => {}
+                Ok(_) => panic!("server closed"),
+                Err(_) => break,
+            }
+            let text = String::from_utf8_lossy(&raw);
+            assert!(!text.contains("\x1b]133;D"), "an OSC 133;D went to the terminal");
+            if let Some(i) = text.find(TOLD)
+                && let Some(j) = text[i..].find("\x1b\\")
+            {
+                return Some(text[i + TOLD.len()..i + j].to_string());
+            }
+        }
+        None
+    }
+
     /// How many frames (output messages) arrive in `ms` milliseconds, each
     /// drawn on the screen.
     async fn frames_for(&mut self, ms: u64) -> usize {
@@ -14104,6 +14132,54 @@ async fn an_agents_work_is_told_with_what_it_did_in_its_repository() {
     let _ = std::fs::remove_dir_all(&repo);
 }
 
+/// A command that ends in the pane a client is in is told to the client's
+/// terminal when it is UnifyTerm (`terminal-command-end auto`, the default)
+/// as UnifyTerm's `OSC 633;P;UtCommandEnded=<exit>,<ms>`, never as 133;D: to
+/// a client in another terminal not at all; a pane no client is in tells
+/// nobody; `on` tells every client, `off` none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_ends_is_told_to_unifyterm() {
+    let h = Harness::start("cmdend").await;
+    h.cli(&[&["new", "-d", "-s", "ce"], HOOKED_SHELL].concat()).await;
+    let p = pane_id(&h, "ce:0.0").await;
+    let t = format!("%{p}");
+    h.cli(&["set-work-mode", "-t", &t, "shell"]).await;
+    wait_format(&h, p, "#{pane_idle}", "1").await;
+    assert_eq!(h.cli(&["show", "-gv", "terminal-command-end"]).await.1.trim(), "auto");
+    assert_ne!(h.cli(&["set", "-g", "terminal-command-end", "sometimes"]).await.0, 0);
+    let mut ut = h.connect().await;
+    ut.attach(&["attach", "-t", "ce"]).await;
+    ut.send(ClientMsg::Terminal { kitty: false, unifyterm: true }).await;
+    let mut other = h.connect().await;
+    other.attach(&["attach", "-t", "ce"]).await;
+    other.send(ClientMsg::Terminal { kitty: false, unifyterm: false }).await;
+    let fails = if cfg!(windows) { "cmd /c exit 3" } else { "(exit 3)" };
+    h.cli(&["send-keys", "-t", &t, fails, "Enter"]).await;
+    let told = ut.told_ended(15_000).await.expect("UnifyTerm told");
+    let (code, ms) = told.split_once(',').expect("<exit>,<ms>");
+    // PowerShell's hook says only that it failed (1); bash gives the code.
+    assert_eq!(code, if cfg!(windows) { "1" } else { "3" }, "{told}");
+    assert!(ms.parse::<u64>().is_ok_and(|ms| ms < 60_000), "{told}");
+    assert_eq!(other.told_ended(1_000).await, None, "another terminal is not told");
+    // A pane no client is in: nobody told.
+    h.cli(&[&["split-window", "-d", "-t", "ce"], HOOKED_SHELL].concat()).await;
+    let q = pane_id(&h, "ce:0.1").await;
+    h.cli(&["set-work-mode", "-t", &format!("%{q}"), "shell"]).await;
+    wait_format(&h, q, "#{pane_idle}", "1").await;
+    h.cli(&["send-keys", "-t", &format!("%{q}"), fails, "Enter"]).await;
+    assert_eq!(ut.told_ended(3_000).await, None, "a pane it is not in");
+    // `on`: every client; `off`: none.
+    h.cli(&["set", "-g", "terminal-command-end", "on"]).await;
+    h.cli(&["send-keys", "-t", &t, fails, "Enter"]).await;
+    assert!(other.told_ended(15_000).await.is_some(), "on: every terminal");
+    assert!(ut.told_ended(5_000).await.is_some(), "on: UnifyTerm too");
+    h.cli(&["set", "-g", "terminal-command-end", "off"]).await;
+    h.cli(&["send-keys", "-t", &t, fails, "Enter"]).await;
+    h.wait_capture("ce:0.0", "the fourth run", |s| s.matches(fails).count() >= 3).await;
+    assert_eq!(ut.told_ended(3_000).await, None, "off");
+    h.cli(&["kill-server"]).await;
+}
+
 /// What counts: a pane with no name in `normal` mode only with `done-panes
 /// all`; a command shorter than `done-after` not at all; a program exiting
 /// only when `done-events` has `exit`; nothing with `none`.
@@ -18430,7 +18506,7 @@ async fn a_kitty_picture_is_kept_and_sent_to_a_terminal_that_shows_them() {
     assert_eq!(kept.len(), 1, "kept once: {kept:?}");
     let mut c = h.connect().await;
     c.attach(&["attach", "-t", "k"]).await;
-    c.send(ClientMsg::Terminal { kitty: true }).await;
+    c.send(ClientMsg::Terminal { kitty: true, unifyterm: false }).await;
     let mut raw = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {

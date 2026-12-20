@@ -461,6 +461,16 @@ set -g image-disk-limit 1G   # 保存的图片在磁盘上最多占多少
 - dashboard 在 `[0]`、频道的群文件和分享的预览里用它画 PNG。每张图都放在同样大小的框里（和面板一样宽，最多 64 列，长宽比 4:3）：横图和竖图占的地方一样大，居中显示，空出的地方用主题的 `@bar` 填上。别的图片由 UnifyTerm 的 `ut view` 画，也放进同一个框。
 - 别的机器的 pane（`link-mirror`）里的图片也能显示：显示时向那台机器要，存到本机（每张最多 8 MiB；更大的在那边显示成标签）。
 - 开着时 pane 里有 `KEEPANE_GRAPHICS=kitty`，给按环境变量判断的程序看；向终端询问的程序会得到回答。
+
+## 在 UnifyTerm 里用
+
+keepane 在 [UnifyTerm](https://github.com/newdee/unifyterm) 里运行时，你所在的 pane 里每结束一条命令，都会告诉 UnifyTerm：它让窗口边缘亮一下（成功是绿色，失败是红色），你在别处时结束的长命令会在那个标签上做个记号。keepane 发的是 `OSC 633;P;UtCommandEnded=<退出码>,<毫秒>`，不是 shell 自己的 `OSC 133;D`：UnifyTerm 会把 133;D 当成它自己的 shell 跑的那条命令（也就是 `keepane`）结束了。退出码：bash、zsh 给的是命令自己的；PowerShell 的钩子只说失败没有，失败一律是 1。
+
+```tmux
+set -g terminal-command-end auto   # 默认：只在 UnifyTerm 里；on：任何终端；off：不发
+```
+
+要让 UnifyTerm 会动的背景透过 pane 显示：用 `terminal` 主题，或者在别的主题之后设 `set -g window-style bg=default`（保留主题的颜色，背景交给 UnifyTerm；这时 `pane-dim` 没有颜色可以调暗，不起作用）。
 - Windows 上，pane 里程序发的图片要经过新版控制台宿主（`keepane.exe` 旁边的 `conpty.dll` 和 `OpenConsole.exe`）才到得了 keepane，Windows 自带的会把它丢掉。
 
 ## 命令时间和历史

@@ -190,6 +190,12 @@ pub const OPTIONS: &[OptInfo] = &[
     o("done-webhook", 5, Text, "An HTTP(S) address told each time."),
     o("done-webhook-format", 5, Choice, "Its body: `json`, `text`, `feishu`, `wecom`, `dingtalk`, `slack`, `discord`."),
     o("done-webhook-secret", 5, Secret, "The secret a Feishu or DingTalk bot checks signatures with."),
+    o(
+        "terminal-command-end",
+        5,
+        Choice,
+        "Tell the terminal keepane runs in of each command that ends in your pane: `auto` (UnifyTerm only), `on`, `off`.",
+    ),
     // 7 Agents and messages
     o(
         "agent-pane-limit",

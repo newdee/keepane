@@ -223,6 +223,10 @@ pub struct Options {
     /// The secret a Feishu or DingTalk bot checks its messages are signed
     /// with (its "signature" security setting); empty, not signed.
     pub done_webhook_secret: String,
+    /// Whether the terminal a client runs in is told of each command that
+    /// ends in the pane the client is in (`terminal-command-end`): `auto`
+    /// when it is UnifyTerm, `on` whatever it is, `off`.
+    pub terminal_command_end: String,
     /// A Feishu (Lark) app of one's own (docs/design/feishu.md): its id and
     /// secret, and which open platform (`feishu`, `lark`, or an address).
     /// With both set, keepane keeps its long connection: messages come in,
@@ -318,6 +322,9 @@ pub const DASHBOARD_ICONS: &[&str] = &["emoji", "nerd"];
 
 /// What `web-asr-source` can be.
 pub const ASR_SOURCES: &[&str] = &["huggingface", "hf-mirror"];
+
+/// What `terminal-command-end` can be.
+pub const TERMINAL_COMMAND_ENDS: &[&str] = &["auto", "on", "off"];
 
 /// What `chat-layout` can be.
 pub const CHAT_LAYOUTS: &[&str] = &["plain", "im"];
@@ -761,6 +768,7 @@ pub const SHOWABLE: &[&str] = &[
     "done-webhook",
     "done-webhook-format",
     "done-webhook-secret",
+    "terminal-command-end",
     "feishu-app-id",
     "feishu-app-secret",
     "feishu-domain",
@@ -912,6 +920,7 @@ impl Default for Options {
             done_webhook: String::new(),
             done_webhook_format: "json".into(),
             done_webhook_secret: String::new(),
+            terminal_command_end: "auto".into(),
             feishu_app_id: String::new(),
             feishu_app_secret: String::new(),
             feishu_domain: "feishu".into(),
@@ -1189,6 +1198,7 @@ pub const KNOWN: &[&str] = &[
     "status-right-length",
     "status-style",
     "synchronize-panes",
+    "terminal-command-end",
     "theme",
     "theme-path",
     "undo-kill-time",
@@ -1356,6 +1366,7 @@ pub fn option_values(name: &str) -> &'static [&'static str] {
         "status-justify" => &["absolute-centre", "centre", "left", "right"],
         "window-size" => &["largest", "latest", "manual", "smallest"],
         "done-panes" => &["all", "named"],
+        "terminal-command-end" => TERMINAL_COMMAND_ENDS,
         "message-envelope" => &["fields", "json"],
         "done-webhook-format" => DONE_WEBHOOK_FORMATS,
         "feishu-domain" => &["feishu", "lark"],
@@ -1756,6 +1767,7 @@ impl Options {
             "done-panes" => {
                 self.done_panes = one_of(name, value, &["named", "all"])?;
             }
+            "terminal-command-end" => self.terminal_command_end = one_of(name, value, TERMINAL_COMMAND_ENDS)?,
             "git-command" => {
                 if value.contains(['\n', '\r', '\0']) {
                     return Err("bad git-command: one line, a path or a program's name".into());
@@ -2006,6 +2018,7 @@ impl Options {
             "done-after" => self.done_after.to_string(),
             "done-lines" => self.done_lines.to_string(),
             "done-panes" => self.done_panes.clone(),
+            "terminal-command-end" => self.terminal_command_end.clone(),
             // An address shows its host only: the rest may hold a token.
             "done-webhook" => address_shown(&self.done_webhook),
             "git-command" => self.git_command.clone(),

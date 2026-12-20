@@ -58,10 +58,13 @@ pub enum ClientMsg {
     },
     Detach,
     /// What the attached client's terminal can do: whether it shows kitty's
-    /// pictures (kitty.rs). Sent only to a server of the client's own
-    /// version (an older one does not know this message), after `Attached`.
+    /// pictures (kitty.rs), and whether it is UnifyTerm (told of commands
+    /// that end, `terminal-command-end`). Sent only to a server of the
+    /// client's own version (an older one does not know this message, nor
+    /// its fields), after `Attached`.
     Terminal {
         kitty: bool,
+        unifyterm: bool,
     },
 }
 

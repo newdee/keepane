@@ -238,33 +238,7 @@
 - 276. pane 自己的环境变量：`set-environment -t`、`-e NAME=value`，随 pane 保存、恢复、删除（2026-12-14）
 - 277. 主题有了形状：Y2K 主题的线型、pane 标题栏、窗口列表位置；你自己设的形状换主题时保留（2026-12-14）
 - 278. 主题按组列出：`pick-theme`、设置面板、手机页面共用一张分组表；`list-themes -J`（2026-12-14）
-
-## 279. 1.15.0：网页样式九套；时钟 owl、bees、train，三种画法，节日；pane 的环境变量到另一台机器；远程 agent 的数字；done-webhook 只显示主机；0.0.0.0 链接；分享页预览为主（2026-12-15）
-
-用户 2026-12-15："都按推荐来，全部做完了发一次版本。"（待定设计页 6 项按推荐，加上 share 打印 0.0.0.0 的问题）；看过网页样式 demo 后："第7套不需要，可以加一版手绘风格的吗"；"可以了，这九套都做吧，做完发版"。同日追加分享预览页："上面那一栏太宽了，导致预览在特别下面……把文件名和那个按钮显示在底部或者其他不起眼的位置"，"因为用户的注意力基本上主要是在预览里面"。
-
-- **时钟**：`owl`、`bees`、`train` 三个场景（共 16 个），每个 pane 一只猫头鹰 / 一朵花 / 一节车厢，消息各有 `✉`；`clock-mode-look` 加 `ascii`、`lines`、`dither`（4x4 有序抖动，半格）；`random` 在元旦和春节（到 2034）选 `fireworks`，12 月在空格里下雪（按键换过场景的 pane 不下）。
-- **环境变量**：`create-pane -e`，MCP 的 `create_session`、`create_window`、`split_pane` 带 `env`；另一台机器的 pane（给了本机 `--full`）的 `set-environment -t`、`show-environment -t` 和 `new-window`/`split-window`/`respawn-pane -e` 转到那台机器去做，那边保存。
-- **远程 agent**：PaneShape 标签 20 `AgentShape`，看板和 `#{agent_cost}` 等显示那台机器给的数字（每项最多 64 个可打印字符）。
-- **done-webhook**：`show-options`、设置面板、日志里只显示主机（`ADDRESSES`、`address_shown`），设置文件存全文。
-- **0.0.0.0**：`web_host::reachable`：监听"所有地址"时，二维码、`web status`、分享链接写本机自己的地址。
-- **网页样式**：`usePageStyle`（`keepane-style`，`html[data-style]`），齿轮菜单"页面配色"和"页面样式"分开；九套（默认、清爽、紧凑、活泼、液态玻璃、强交互、手绘、终端、柔光浮雕）只改字体、圆角、疏密、阴影、图标、动效，不改颜色，不碰 pane 的终端（屏幕底色是内联的 `theme.bg`）。语义钩子 `.bar`、`.bubble`、`.bubble-mine`、`.composer`、`.send-btn`、`.note`、`.tag`。强交互：触点光环、触感、气泡右滑回复（`swipeToReply`，左边 `EDGE` 32 px 内归页面的返回手势，常量从 PaneView 移到 hooks 共用）。
-- **分享页**：预览从顶部开始占满，名字、种类大小、Page/Source、ⓘ（沙箱说明和页尾那句）、Download 收进底部一条 38 px 的细条；HTML、PDF、视频铺满（`main.fill`）。
-- 会不会引入新 bug：`default` 样式不设 `data-style`，所有样式规则都不生效，原页面不变（截图对比）；分享页的转义、无脚本不变（原测试）；`-e` 对远程 pane 从拒绝变成转发（行为变化，测试补上）。
-
-| 轮 | 视角 | 做了什么 / 数字 | 结论 |
-|---|---|---|---|
-| 实现中 | 真实页面（ego lite，隔离服务器 `e2e-web`，390×844 和 1280 宽） | 九套样式各截一张聊天页（手机、宽屏共 18 张），`data-style` 都对、气泡 3 个；柔光浮雕在深色上看不出浮雕（阴影比底色还暗）——底色混入 10% 前景色后改好。分享页：HTML、Markdown、图片三种，宽屏预览占 762/800 px，手机 806/844 px，细条 38 px，页面不滚动；ⓘ 打开后说明浮在细条上方。 | 实现中修正 |
-| 1 | 静态一致性 + 机制通路 | CSS 用到的 18 个类和变量逐个查到定义（HeroUI 7 个、页面 11 个）。**发现**：`swipeToReply` 把滑动状态放在每次渲染新建的闭包里，滑到一半来一条新消息，新处理函数看不到起点，气泡停在半路；也没处理 `touchcancel`。改为按元素存在 `WeakMap`，加 `onTouchCancel`；测试补"滑到一半来消息"一段。变异：改回每次新建的表，测试在"正在回复"可见处失败，改回后通过。**发现**：`ui.e2e.ts` 的"Tokyo Day"一步从 278（主题进了面板）起就找不到——测试过时，改成打开面板再点。分享页加单元测试 `the_preview_comes_first_and_the_rest_is_a_bar_under_it`。 | 有发现，不计 |
-| 2 | 不变量（样式不改颜色、不碰终端） | ui 测试：玻璃、手绘、终端、柔光四套各切一次，`--background --foreground --accent --surface` 逐字节不变，终端字体不变，刷新后保留，选默认后两处都清空。屏幕底色是内联 `theme.bg`，`.bg-surface` 规则碰不到。CSS 开头注释说"没有自己的颜色"，玻璃和柔光用了白光黑影——改注释（只是文档）；发布说明里"页面也只显示主机"没有依据，删掉。测试：fmt、clippy 0，`npm run check` 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（1/3） |
-| 3 | 代码正确性（错误路径） | `reachable` 空时退回 127.0.0.1、去重、保序，日志仍写真实监听地址。**发现**：`new-window`/`split-window`/`respawn-pane -e` 对另一台机器的 pane 原来拒绝，这次改成转发，但没有测试。`a_copy_of_another_machine_follows_it_over_an_encrypted_stream` 里的 split 加 `-e KP_SPLIT=there`，在那台机器上 `show-environment` 读到，通过。 | 有发现，不计 |
-| 4 | 边界与退化输入 | 减少动效：`*::before` 也被全局规则覆盖，玻璃的光不动；`EDGE` 边界：起点 = 32 算气泡滑动，< 32 归页面返回，两边不重叠；宽屏列表的左右滑只认 `aside` 或 x < 32，气泡都不是。`keepane-style` 存了不认识的值按默认（`STYLES.includes`）。测试：Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（1/3） |
-| 5 | 可复现性 | 网页连建两次：`index.html` 和 `.gz` 哈希相同（2138B1FD…、B8C28FD5…）；时钟 16 个场景"同样的步骤同样的画面"测试在；`clockanim` 里没有读时间或随机数的地方（grep `rand::`、`now()` 0 处），雪和画法都是纯函数。测试：fmt 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（2/3） |
-| 6 | 文档对代码 | 菜单 9 项 = `STYLES` 9 项同序；CSS 有 8 个非默认样式的块；`SPLASH` 是 `STYLES` 的子集；README 两份、手册、设计文档的分享页说法还是"旁边有 Download 按钮"，设计文档写约 34 px（实测 38）——改文档（只是文档，按用户 12-09 定，照常计数）。测试：fmt、clippy 0；Windows lib 942、e2e 25/25；网页 64/66；Linux lib 920、e2e 25/25。 | 干净（3/3），验收通过 |
-
-网页每轮失败的 2 个都是 `copying under a prompt and a command wider than the pane`（两个变体），失败处在打开页面之前，`capture-pane` 读到 `Write-Output kpW3` 和输出 `kpW3` 在同一行，四轮数据相同；1.11.2（第 7841 行）把网页改动 stash 掉重建后同样失败。判为这台机器上 PowerShell 的问题，不是这次的代码（依据：失败步骤只用服务器；推断部分：原因是 PSReadLine 的换行）。
-
-图片重拍（验收后，只动录制工具和数据）：`make-demos` 深浅两套 24 个录制全部重录（旧图停在 0.78）。途中两处问题：(1) 巡览的手机部分在 1.9 改版后没重录过，驱动还按旧页面点（打开就是 pane 列表、`#chat-toggle`）——`tools/phone-driver.mjs` 改为先进"Pane"、群聊走 `#nav-chat`。(2) 逐帧查绘出的文字，聊天和巡览里有 `you@` 加本机名：一处来自群聊夹具 `tests/fixtures/chat-unifyterm`（23 处，换成 `laptop`），一处是录制时现场说的话（服务器取本机名）——根源是只有宣传片的录制设了 `COMPUTERNAME=laptop`，改到所有录制共用的 `Demo::start_sized`。重录后四套帧（聊天、巡览，深浅）绘出的文字里本机名、用户目录 0 处；巡览 8 张手机截图逐张看过，没有本机名。浅色巡览第一次在开头超时一次，单独重录通过（以前也偶发，见 memory）。
+- 279. 1.15.0：网页样式九套；时钟 owl、bees、train，三种画法，节日；pane 的环境变量到另一台机器；远程 agent 的数字；done-webhook 只显示主机；0.0.0.0 链接；分享页预览为主（2026-12-15）
 
 ## 280. 柔光浮雕：回车键和我的气泡看不清（2026-12-15）
 
@@ -626,3 +600,36 @@
 - 用户的 server 要升级并重启后才用上（`scoop update keepane`，再 `keepane restart`）。
 - agentsync 里仓库文件（不是对话记录）仍整读进内存，它们是工作区文件，大小有限，记下不改。
 - 历史里每行仍是 32 字节一格；再省要改 Cell 的存法，代价大，这次不做。
+
+## 289. 在 UnifyTerm 里，pane 的命令结束告诉 UnifyTerm（`terminal-command-end`）（2026-12-20）
+
+UnifyTerm 的维护 agent 在 #unifyterm-keepane 提出：把当前 pane 的 `OSC 133;D` 转给外面的终端，好让 UnifyTerm 在命令结束时亮窗口边缘。用户（经它转达）："做吧，和 keepane 一起把 UtCommandEnded 做了"。
+
+定性：
+- 根源：`OSC 133` 属于外层 shell。keepane 自己就是外层 shell 跑的一条命令，转发 `133;D` 会让 UnifyTerm 以为 `keepane` 这条命令结束了。所以双方约定另一个序列 `OSC 633;P;UtCommandEnded=<exit>,<ms> ST`，两个值都可以空。
+- 个性还是共性：个性。只有"命令结束"这一处要告诉外层终端；kitty 图片已经走 `ClientMsg::Terminal` 告诉 server 外层终端能做什么，这次在同一条消息里加 `unifyterm`。
+- 结构还是边界：新功能，不是修 bug。
+
+做了什么：
+1. `pane::Finished` 加 `code`（shell 给的退出码；PowerShell 的钩子只给成败，成 0 败 1；只有 `133;D` 没有数字时为空）和 `ms`（命令用时）。
+2. 客户端看 `TERM_PROGRAM`（不分大小写等于 `unifyterm`）判断外层是不是 UnifyTerm，连上后在 `Terminal { kitty, unifyterm }` 里告诉 server。这条消息只发给同版本的 server，加字段不影响旧版本。
+3. 新选项 `terminal-command-end`：`auto`（默认，只告诉 UnifyTerm 里的客户端）、`on`（告诉所有客户端）、`off`。
+4. server 在命令结束时（重放快照时不发），只告诉"当前窗口的活动 pane 就是这个 pane"的客户端。切换 pane 时不补发。
+5. 手册、两份 README 加"在 UnifyTerm 里用"一节：选项、退出码的来源、透明背景（`terminal` 主题，或 `window-style bg=default`；这时 `pane-dim` 没有颜色可调暗，不起作用）。
+
+会不会引入新 bug：
+- `terminal-command-end` 默认 `auto`，不在 UnifyTerm 里的客户端收到的输出和以前一样（e2e：另一个客户端什么都没收到）。
+- 发出的是 `633;P`，不是 `133;D`（e2e：输出里没有 `\x1b]133;D`）。
+- `Finished` 的其他字段不变，完成通知、git 提示的测试照常通过。
+
+| 轮 | 视角 | 做了什么 | 数字 | 结论 |
+|---|---|---|---|---|
+| R1 | 代码 review + Windows 全量 | 读整批 diff；fmt、clippy；Windows 全量 | review 找到 1 处测试缺口：没有退出码时（只有 `133;D`）没测，补上。全量 lib 2 个失败：`every_option_is_listed_once`、`the_persons_options_and_the_secrets_are_options`——新选项插进了 `PERSONS`（agent 只读的那组），没进 `SHOWABLE`（两组都有 `done-webhook-secret`，插入时命中了第一处），`show-options` 看不到它。移到 `SHOWABLE`。另外这次全量在 lib 第 777 到 864 个测试之间停了 6 小时（05:03 到 11:16），等待没设超时；系统日志里这段时间没有睡眠、没有磁盘满的记录，原因不明 | 发现问题，不计数，重新开始 |
+| R1' | 可复现 + 影响范围内的测试 | lib 连跑 5 次，每次限时 3 分钟；e2e 只跑影响范围内的 8 个（新测试、kitty 图片、完成通知、完成条件、git 提示、等待和响铃、prefix y、Ctrl+C） | lib 5 次都是 981/0（4 ignored），每次 24 到 26 s，没有再停住；e2e 8/8，15 s。按用户 11-25 定的规则不再跑全量 | 干净（1/3） |
+| R2 | 机制通路（变异） | 9 个变异，每个限时 15 分钟，按字节恢复并核对哈希 | 9/9 被抓：`auto` 告诉所有客户端、`on` 只告诉 UnifyTerm、`off` 当 `auto`、不看活动 pane、没有退出码写成 0、用 BEL 结尾、`ms` 恒为 0、丢掉退出码、`UnifyTerm` 区分大小写 | 干净（2/3） |
+| R3 | 另一个系统 + 文档对代码 | WSL Linux：fmt、clippy、lib 全部、e2e 影响范围内的 8 个；对照 README、手册、ipc 注释和代码 | fmt 0、clippy 0、lib 959/0、e2e 7/0（`ctrl_c_stops_what_a_pane_runs` 只在 Windows 编译），新测试在 bash 上读到退出码 3。手册一行和 `optinfo` 逐字相同（有测试）；zsh 钩子 `printf '\e]133;D;%s'` 给的是 `$?`，与 README 说的"bash、zsh 给命令自己的退出码"一致；`themes/terminal.conf`、`window-style` 都在 | 干净（3/3） |
+
+验收通过，发 1.19.0。遗留：
+- R1 那次 lib 测试停住 6 小时，原因没查到（5 次重跑没有再现）。以后后台测试一律加超时；再停住时不带 `-q` 跑，找出停在哪个测试。
+- UnifyTerm 那边拿真的 keepane 1.19.0 验 ST 结尾和"只告诉活动 pane"，两边再一起发。
+- 用户的 server 要升级并重启后才用上（`scoop update keepane`，再 `keepane restart`）。

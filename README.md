@@ -1061,6 +1061,26 @@ set -g image-disk-limit 1G   # the most the kept pictures take on disk
   bigger one shows as a label there).
 - A pane says `KEEPANE_GRAPHICS=kitty` while it is on, for a program that
   decides by the environment; one that asks the terminal is answered.
+
+## Inside UnifyTerm
+
+When keepane runs in [UnifyTerm](https://github.com/newdee/unifyterm), each
+command that ends in the pane you are in is told to UnifyTerm too: it lights
+the window's edge (green when the command succeeded, red when it failed) and
+marks the tab of a long one that ends while you are elsewhere. keepane sends
+`OSC 633;P;UtCommandEnded=<exit>,<ms>`, not the shell's own `OSC 133;D`,
+which UnifyTerm would take for the end of the command its own shell ran
+(`keepane` itself). The exit is the command's own from bash and zsh, 1 for
+any failure from PowerShell (its hook says only that it failed).
+
+```tmux
+set -g terminal-command-end auto   # the default: in UnifyTerm only; on: any terminal; off: never
+```
+
+UnifyTerm's moving backgrounds show through the panes with the `terminal`
+theme, or with `set -g window-style bg=default` after another theme (its
+colours kept, the background left to UnifyTerm; `pane-dim` then has no
+colour to shade, so it changes nothing).
 - On Windows a pane's pictures reach keepane only through the newer console
   host, `conpty.dll` and `OpenConsole.exe` beside `keepane.exe` (Windows'
   own drops them).

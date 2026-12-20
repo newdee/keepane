@@ -849,6 +849,9 @@ struct Client {
     /// The pictures its terminal was given (kitty.rs), and whether it
     /// shows them at all (`ClientMsg::Terminal`).
     graphics: kitty::ClientImages,
+    /// Its terminal is UnifyTerm (`ClientMsg::Terminal`): told of each
+    /// command that ends in its pane (`terminal-command-end auto`).
+    unifyterm: bool,
     /// A bell from a background window, to ring at the next render.
     pending_bell: bool,
     /// Control messages that did not fit in the output queue yet.
@@ -2924,6 +2927,7 @@ impl Server {
                     // A command ended: its repository may have changed.
                     if !finished.is_empty() && !replaying {
                         self.git_moved(id);
+                        self.tell_terminals(id, &finished);
                     }
                     let after = self.opts.done_after;
                     for f in finished.into_iter().filter(|f| !replaying && f.secs >= after) {
@@ -3238,6 +3242,7 @@ impl Server {
                 selecting: None,
                 swallow_up: HashSet::new(),
                 graphics: kitty::ClientImages::unknown(),
+                unifyterm: false,
                 pending_bell: false,
                 pending: std::collections::VecDeque::new(),
                 window_hits: Vec::new(),
@@ -3345,8 +3350,9 @@ impl Server {
                 }
             }
             ClientMsg::Detach => self.detach(cid, "detached"),
-            ClientMsg::Terminal { kitty } => {
+            ClientMsg::Terminal { kitty, unifyterm } => {
                 let Some(c) = self.clients.get_mut(&cid) else { return };
+                c.unifyterm = unifyterm;
                 if c.graphics.kitty != Some(kitty) {
                     // Pictures drawn as labels (or the other way): all again.
                     c.graphics = kitty::ClientImages::new(kitty);
@@ -3587,6 +3593,35 @@ impl Server {
     /// The client whose popup owns this pane, if any.
     fn popup_of_pane(&self, id: PaneId) -> Option<ClientId> {
         self.clients.values().find(|c| c.popup.as_ref().is_some_and(|p| p.pane.id == id)).map(|c| c.id)
+    }
+
+    /// Commands that ran in pane `id` ended: the terminal of each client
+    /// whose pane it is (its session's window has it active) is told, if
+    /// `terminal-command-end` says so: `auto`, a client in UnifyTerm; `on`,
+    /// every client; `off`, none. Not with OSC 133;D: the terminal would
+    /// take it for the end of the command its own shell ran (keepane).
+    fn tell_terminals(&mut self, id: PaneId, finished: &[pane::Finished]) {
+        let every = match self.opts.terminal_command_end.as_str() {
+            "on" => true,
+            "auto" => false,
+            _ => return,
+        };
+        let told: Vec<u8> = finished.iter().flat_map(|f| command_ended(f.code, f.ms).into_bytes()).collect();
+        let ids: Vec<ClientId> = self
+            .clients
+            .values()
+            .filter(|c| every || c.unifyterm)
+            .filter(|c| {
+                let session = c.session.and_then(|sid| self.sessions.iter().find(|s| s.id == sid));
+                session.and_then(|s| s.window()).is_some_and(|w| w.active == id)
+            })
+            .map(|c| c.id)
+            .collect();
+        for cid in ids {
+            if let Some(c) = self.clients.get_mut(&cid) {
+                c.send(ServerMsg::Output(told.clone()));
+            }
+        }
     }
 
     fn session_of_pane(&self, id: PaneId) -> Option<SessionId> {
@@ -11967,6 +12002,15 @@ const ENDING_HOLDS: Duration = Duration::from_secs(60);
 /// a shutdown to be told (it comes within a second of the programs ending).
 const SYSTEM_END_HOLD: Duration = Duration::from_secs(10);
 
+/// What a terminal is told when a command that ran in the pane its client
+/// is in ends (`terminal-command-end`): UnifyTerm's `OSC 633;P;
+/// UtCommandEnded=<exit>,<ms>`, agreed with UnifyTerm for keepane. The
+/// exit is empty when the shell gave none.
+fn command_ended(code: Option<i32>, ms: u64) -> String {
+    let code = code.map(|c| c.to_string()).unwrap_or_default();
+    format!("\x1b]633;P;UtCommandEnded={code},{ms}\x1b\\")
+}
+
 /// The exit code Windows gives a program it ends itself (DBG_TERMINATE_PROCESS,
 /// as at a shutdown or logoff): not the program's own end, nor Ctrl+C
 /// (`STATUS_CONTROL_C_EXIT`, which a program also ends with when asked to).
@@ -12760,6 +12804,15 @@ fn clock_kind(opts: &Options, p: &Pane) -> Option<clockanim::Kind> {
 mod tests {
     use super::*;
 
+    /// UnifyTerm's word for a command that ended: its exit, empty when the
+    /// shell gave none, and its milliseconds; ended by ST.
+    #[test]
+    fn a_command_that_ended_is_told_in_unifyterms_words() {
+        assert_eq!(command_ended(Some(3), 1250), "\x1b]633;P;UtCommandEnded=3,1250\x1b\\");
+        assert_eq!(command_ended(Some(-1), 0), "\x1b]633;P;UtCommandEnded=-1,0\x1b\\");
+        assert_eq!(command_ended(None, 7), "\x1b]633;P;UtCommandEnded=,7\x1b\\");
+    }
+
     /// With no `sessions-dir` set, each server saves in its own directory,
     /// by its socket, and `show-options` says which; one set is kept as is.
     /// (Read only: nothing is written there.)
@@ -13370,6 +13423,7 @@ mod tests {
             selecting: None,
             swallow_up: HashSet::new(),
             graphics: kitty::ClientImages::unknown(),
+            unifyterm: false,
             pending_bell: false,
             pending: std::collections::VecDeque::new(),
             window_hits: Vec::new(),

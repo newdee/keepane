@@ -1325,6 +1325,7 @@ Set with `set -g` (`set -gu` back to the default) or on the settings board (pref
 | `done-webhook` | empty | An HTTP(S) address told each time. |
 | `done-webhook-format` | `json` | Its body: `json`, `text`, `feishu`, `wecom`, `dingtalk`, `slack`, `discord`. |
 | `done-webhook-secret` | empty | The secret a Feishu or DingTalk bot checks signatures with. |
+| `terminal-command-end` | `auto` | Tell the terminal keepane runs in of each command that ends in your pane: `auto` (UnifyTerm only), `on`, `off`. |
 | `feishu-app-id` | empty | A Feishu (Lark) app of one's own: its id. |
 | `feishu-app-secret` | empty | Its secret (`show-options` prints `(set)`). |
 | `feishu-domain` | `feishu` | `feishu`, `lark`, or an address. |

@@ -397,8 +397,9 @@ pub async fn run(socket: String, argv: Vec<String>) -> Result<i32> {
                     c.set_title(&title);
                     // What the terminal shows, told only to a server of this
                     // version: an older one does not know the message.
-                    let kitty = mismatch.is_none().then(|| outer_has_kitty(|k| std::env::var(k).ok()));
-                    match attached(Arc::clone(&c), &session, rd, &mut wr, &mut input, kitty).await {
+                    let get = |k: &str| std::env::var(k).ok();
+                    let terminal = mismatch.is_none().then(|| (outer_has_kitty(get), outer_is_unifyterm(get)));
+                    match attached(Arc::clone(&c), &session, rd, &mut wr, &mut input, terminal).await {
                         Ok(Detach::Restarting) => match reattach(&socket, &session, &c).await {
                             Ok((r, w, s)) => {
                                 (rd, wr, session) = (r, w, s);
@@ -550,7 +551,7 @@ async fn attached<R, W>(
     rd: R,
     wr: &mut W,
     rx: &mut mpsc::UnboundedReceiver<ClientMsg>,
-    kitty: Option<bool>,
+    terminal: Option<(bool, bool)>,
 ) -> Result<Detach>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -560,8 +561,8 @@ where
     // window changed while connecting.
     let s = console.size();
     write_frame(wr, &ClientMsg::Resize { cols: s.0, rows: s.1 }).await?;
-    if let Some(kitty) = kitty {
-        write_frame(wr, &ClientMsg::Terminal { kitty }).await?;
+    if let Some((kitty, unifyterm)) = terminal {
+        write_frame(wr, &ClientMsg::Terminal { kitty, unifyterm }).await?;
     }
 
     let reason: Option<String>;
@@ -618,6 +619,14 @@ pub fn outer_has_kitty(get: impl Fn(&str) -> Option<String>) -> bool {
         || (program == "keepane" && get("KEEPANE_GRAPHICS").as_deref() == Some("kitty"))
 }
 
+/// Whether the terminal a client runs in is UnifyTerm, which is told of
+/// each command that ends in the pane the client is in
+/// (`terminal-command-end auto`). The client tells the server
+/// (`ClientMsg::Terminal`).
+pub fn outer_is_unifyterm(get: impl Fn(&str) -> Option<String>) -> bool {
+    get("TERM_PROGRAM").is_some_and(|p| p.eq_ignore_ascii_case("unifyterm"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,6 +644,9 @@ mod tests {
         assert!(!outer_has_kitty(env(&[("TERM_PROGRAM", "keepane")])), "a keepane pane with them off");
         assert!(!outer_has_kitty(env(&[("WT_SESSION", "x")])), "Windows Terminal has none");
         assert!(!outer_has_kitty(env(&[])));
+        assert!(outer_is_unifyterm(env(&[("TERM_PROGRAM", "UnifyTerm")])));
+        assert!(!outer_is_unifyterm(env(&[("TERM_PROGRAM", "WezTerm")])));
+        assert!(!outer_is_unifyterm(env(&[])));
     }
 
     #[test]

@@ -238,6 +238,11 @@ pub struct Finished {
     pub secs: u64,
     pub failed: bool,
     pub exit: Option<i32>,
+    /// What the shell said of how it ended: its code, 0 or 1 from
+    /// PowerShell's word, none when it said nothing (`OSC 133;D` alone).
+    pub code: Option<i32>,
+    /// How long it ran, in milliseconds.
+    pub ms: u64,
 }
 
 /// Each screen column of a row's text (as `Pane::line_text` gives it), as
@@ -1804,7 +1809,8 @@ impl Pane {
                 m.command = typed;
                 // A command with its start known, told once.
                 if let Some(start) = m.start {
-                    let secs = (end - start).num_milliseconds().max(0) as u64 / 1000;
+                    let ms = (end - start).num_milliseconds().max(0) as u64;
+                    let secs = ms / 1000;
                     let command = m.command.clone();
                     let failed = exit.is_some_and(|c| c != 0);
                     self.finished.push(Finished {
@@ -1812,6 +1818,8 @@ impl Pane {
                         secs,
                         failed,
                         exit: exit.filter(|_| exact),
+                        code: exit,
+                        ms,
                     });
                     if !self.is_pending() {
                         // Where the shell said it ended; else (its word cut
@@ -3516,13 +3524,22 @@ mod tests {
         // Marked by a real prompt: the column comes with it.
         let mut p = quiet_pane(40, 6, 100);
         p.process_output(format!("PS C:\\> {B}echo hi\r\nhi\r\n{}PS C:\\> {B}", ran(1_000, 3_500, true)).as_bytes());
-        assert_eq!(p.finished, [Finished { command: "echo hi".into(), secs: 2, failed: false, exit: None }]);
+        assert_eq!(
+            p.finished,
+            [Finished { command: "echo hi".into(), secs: 2, failed: false, exit: None, code: Some(0), ms: 2500 }]
+        );
         // PowerShell's failure is a failure with no code; FTCS gives the code.
         p.process_output(format!("bad\r\n{}PS C:\\> {B}", ran(4_000, 5_000, false)).as_bytes());
-        assert_eq!(p.finished[1], Finished { command: "bad".into(), secs: 1, failed: true, exit: None });
+        assert_eq!(
+            p.finished[1],
+            Finished { command: "bad".into(), secs: 1, failed: true, exit: None, code: Some(1), ms: 1000 }
+        );
         let mut q = quiet_pane(40, 6, 100);
         q.process_output(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\false\x1b]133;C\x1b\\\r\n\x1b]133;D;3\x1b\\");
-        assert_eq!((q.finished[0].failed, q.finished[0].exit), (true, Some(3)));
+        assert_eq!((q.finished[0].failed, q.finished[0].exit, q.finished[0].code), (true, Some(3), Some(3)));
+        // A D that says nothing of how it ended: no code at all.
+        q.process_output(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\sleep 1\x1b]133;C\x1b\\\r\n\x1b]133;D\x1b\\");
+        assert_eq!((q.finished[1].failed, q.finished[1].exit, q.finished[1].code), (false, None, None));
     }
 
     /// What the journal is told of a pane: every byte, in order, with where
@@ -3765,7 +3782,11 @@ mod tests {
         p.write_input(b"make\r");
         p.write_input(b"\r"); // typed ahead: the first Enter is the start
         p.process_output(format!("make\r\nbuilt\r\n{}{a}$ {b}", d(2)).as_bytes());
-        assert_eq!(p.finished, [Finished { command: "make".into(), secs: 0, failed: true, exit: Some(2) }]);
+        let f = &p.finished;
+        assert_eq!(
+            (f.len(), f[0].command.as_str(), f[0].secs, f[0].failed, f[0].exit, f[0].code),
+            (1, "make", 0, true, Some(2), Some(2))
+        );
         // The command's line keeps its mark (stamped, from Enter): the next
         // prompt does not take it, and a command's own lines end there.
         let ran: Vec<&Mark> = p.marks.iter().filter(|m| m.end.is_some()).collect();
