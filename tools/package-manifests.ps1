@@ -161,7 +161,7 @@ PublisherUrl: https://github.com/newdee
 PublisherSupportUrl: https://github.com/$Repo/issues
 PackageName: keepane
 PackageUrl: https://github.com/$Repo
-License: MIT
+License: MITNC-1.0
 LicenseUrl: https://github.com/$Repo/blob/master/LICENSE
 ShortDescription: "Persistent terminal panes, each with its own inbox: a terminal multiplexer with tmux's keys and commands."
 Description: |-

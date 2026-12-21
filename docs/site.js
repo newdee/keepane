@@ -14,7 +14,7 @@ const ZH = {
     "<p>保留熟悉的 tmux 快捷键、命令和配置文件。Windows、Linux、macOS 均可使用。</p>",
   "hero.download": "下载",
   "hero.source": "GitHub",
-  "hero.meta": "Rust · MIT License · 单文件安装",
+  "hero.meta": "Rust · MITNC-1.0 · 单文件安装",
   "hero.caption": "Pane 之间互发消息、Agent 通过 MCP 工作、dashboard、Agent 的群聊，以及在手机上查看 Pane。",
   "stat.exe": "个文件就够",
   "stat.deps": "依赖 Cygwin / WSL",
@@ -151,7 +151,7 @@ Ctrl-b d`,
   "close.p":
     "<p>keepane 从 tmux 熟悉的 Pane 和 Session 出发，增加了消息传递、Agent 协作、执行追踪和远程访问能力。</p>" +
     "<p>你可以继续像以前一样使用终端，也可以让多个 Agent 在不同 Pane 中分工，把它们的工作连接起来。</p>",
-  "footer.built": "MIT License · Built with Rust",
+  "footer.built": "MITNC-1.0 · Built with Rust",
   "ct.title": "换成你喜欢的样子",
   "ct.sub": "<p>内置 17 个主题。改一个选项，Pane、状态栏和边框一起换，手机网页也用同一套配色。</p>",
   "ct.code":
